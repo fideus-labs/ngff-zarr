@@ -1,6 +1,7 @@
-# oztest validate_zarr cases this port does not pass yet, with the status the
-# oztest runner gives each one. Format: <status> <slug>. Remove a line once
-# the case passes: the test fails on a listed case that passes.
+# oztest parse_attributes and validate_zarr cases this port does not pass yet,
+# with the status the oztest runner gives each one. Format: <status> <slug>.
+# Remove a line once the case passes: the test fails on a listed case that
+# passes.
 
 # A well read on its own: ngff-zarr reads a well through its plate.
 xfail validate_zarr/v0.4/core/valid/well/minimal_acquisitions
@@ -9,3 +10,44 @@ xfail validate_zarr/v0.5/core/valid/well/minimal_acquisitions
 xfail validate_zarr/v0.5/core/valid/well/minimal_no_acquisition
 xfail validate_zarr/v0.6/core/valid/well/minimal_no_acquisition
 xfail validate_zarr/v0.6/core/valid/well/minimal_path_special_char
+
+# A label image without multiscales: the label schema does not require them,
+# and the label-image rule runs only on a whole hierarchy.
+fail parse_attributes/v0.4/core/invalid/label/missing_multiscales
+fail parse_attributes/v0.5/core/invalid/label/missing_multiscales
+fail parse_attributes/v0.6/core/invalid/label/missing_multiscales
+
+# A plate rule outside the rule table (well path against rows and columns).
+fail parse_attributes/v0.4/core/invalid/plate/well_path_has_column_before_row
+fail parse_attributes/v0.5/core/invalid/plate/well_path_has_column_before_row
+fail parse_attributes/v0.6/core/invalid/plate/well_path_has_column_before_row
+
+# A scene rule outside the rule table (coordinate system references), and an
+# 'ome' block with no metadata ngff-zarr recognises (missing_scene).
+fail parse_attributes/v0.6/core/invalid/scene/missing_scene
+fail parse_attributes/v0.6/core/invalid/scene/unknown_coordinate_system
+
+# A transformation rule outside the rule table (mapAxis, projectAxis and
+# byDimension axis indices).
+fail parse_attributes/v0.6/transform_byDimension/invalid/transforms/byDimension_duplicate_axis
+fail parse_attributes/v0.6/transform_byDimension/invalid/transforms/byDimension_missing_axis
+fail parse_attributes/v0.6/transform_mapAxis/invalid/transforms/mapAxis_out_of_bounds
+fail parse_attributes/v0.6/transform_projectAxis/invalid/transforms/projectAxis_create_out_of_bounds
+fail parse_attributes/v0.6/transform_projectAxis/invalid/transforms/projectAxis_drop_out_of_bounds
+
+# The strict profile: SHOULD rules, which ngff-zarr does not check.
+fail parse_attributes/v0.4/strict/invalid/label/no_colors
+fail parse_attributes/v0.4/strict/invalid/label/no_version
+fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.4/strict/invalid/plate/missing_name
+fail parse_attributes/v0.4/strict/invalid/plate/missing_version
+fail parse_attributes/v0.4/strict/invalid/well/missing_version
+fail parse_attributes/v0.5/strict/invalid/label/no_colors
+fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.5/strict/invalid/plate/missing_name
+fail parse_attributes/v0.6/strict/invalid/label/no_colors
+fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.6/strict/invalid/plate/missing_name

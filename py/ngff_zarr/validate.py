@@ -240,6 +240,25 @@ def rule_problems(document: dict, version: str, path: str = "") -> list[Problem]
     ]
 
 
+def document_version(attributes: dict) -> str:
+    """The OME-Zarr version a group's attributes declare.
+
+    From 0.5 it is ``ome.version``; a missing one is reported by
+    :func:`schema_problems`. Up to 0.4 each kind of metadata carries its own
+    ``version``, and the spec defaults it to 0.4."""
+    ome = attributes.get("ome")
+    if isinstance(ome, dict):
+        tag = ome.get("version")
+        return tag if isinstance(tag, str) else NgffVersion.V05.value
+    for key in ("multiscales", "image-label", "plate", "well"):
+        value = attributes.get(key)
+        if key == "multiscales" and isinstance(value, list) and value:
+            value = value[0]
+        if isinstance(value, dict) and isinstance(value.get("version"), str):
+            return value["version"]
+    return NgffVersion.V04.value
+
+
 def group_problems(
     attributes: dict, version: str, path: str = "", model: str | None = None
 ) -> list[Problem]:

@@ -215,6 +215,27 @@ export function ruleProblems(
 }
 
 /**
+ * The OME-Zarr version a group's attributes declare. From 0.5 it is
+ * `ome.version`; a missing one is reported by {@link schemaProblems}. Up to
+ * 0.4 each kind of metadata carries its own `version`, and the spec defaults
+ * it to 0.4. Twin of the Python `document_version`.
+ */
+export function documentVersion(attributes: Record<string, unknown>): string {
+  if (isRecord(attributes.ome)) {
+    const tag = attributes.ome.version;
+    return typeof tag === "string" ? tag : NgffVersion.V05;
+  }
+  for (const key of ["multiscales", "image-label", "plate", "well"]) {
+    let value = attributes[key];
+    if (key === "multiscales" && Array.isArray(value)) value = value[0];
+    if (isRecord(value) && typeof value.version === "string") {
+      return value.version;
+    }
+  }
+  return NgffVersion.V04;
+}
+
+/**
  * Check a group's attributes against the JSON Schema and, once the schema
  * accepts them, against the rules beyond it ({@link ruleProblems}).
  */

@@ -92,8 +92,8 @@ def _retrying_downloader(
 
 #: The oztest conformance cases (https://github.com/German-BioImaging/oztest),
 #: pinned to a commit. The TypeScript tests read the same extracted copy.
-OZTEST_COMMIT = "077ebbe4e1996490516259d2c3ce40a055c72e04"
-OZTEST_SHA256 = "e285019629cbf02f725b1d05715810bf8d0a08f90217f8d605773c83db32a41d"
+OZTEST_COMMIT = "5be22402915d82e77f95fb4677362a1c77fb34fb"
+OZTEST_SHA256 = "a88822edf567f001020418b590a467b9c2b83d2b3344bb2a5180356cf67ff107"
 
 
 def oztest_cases_dir() -> Path:
