@@ -51,10 +51,10 @@ import {
 // The locked rule manifest: every active OME-Zarr structural rule, in canonical
 // declaration order. This identical literal list appears in the Python twin so
 // the two are directly comparable. The first thirteen entries are the
-// image/multiscales rules dispatched by validateStructural -- the first eleven
-// are the v0.4 rules and the next two (zarr-format, ome-namespace) are the v0.5
-// namespacing rules, inert for v0.4; the final two are the HCS plate/well rules
-// dispatched by validatePlate / validateWell.
+// image/multiscales rules, of which validateStructural still dispatches the three
+// orientation rules (9-11); the axis, dataset and OMERO rules are in the rule
+// table, the two v0.5 namespacing rules are removed, and the final two are the
+// HCS plate/well rules dispatched by validatePlate / validateWell.
 const CANONICAL_SPEC_RULE_IDS: string[] = [
   "axis-count",
   "axis-type",
@@ -91,10 +91,8 @@ const PRE_RFC4_VERSIONS: string[] = SUPPORTED_VERSIONS.map(
 // orchestrator (validateStructural). Each entry is the SpecRule the
 // orchestrator must raise when that rule -- and every rule after it -- is
 // violated at once. The axis, dataset and OMERO rules are in the rule table
-// and the JSON Schema. The two HCS rules are absent: they are not part of the
-// image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
-// ome-namespace) run last in the orchestrator but are inert for the v0.4
-// metadata exercised here, so they never appear in the observed order.
+// and the JSON Schema, and the two v0.5 namespacing rules are removed. The two
+// HCS rules are absent: they are not part of the image/multiscales orchestrator.
 const EXPECTED_EVALUATION_ORDER: SpecRule[] = [
   SpecRule.AxisOrientationAnatomicalType,
 ];

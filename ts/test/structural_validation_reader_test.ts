@@ -31,10 +31,7 @@ import {
 import * as zarr from "zarrita";
 import { fromOmeZarr, type MemoryStore } from "../src/io/from_ngff_zarr.ts";
 import { ValidationError } from "../src/utils/validate.ts";
-import {
-  fromZarrAttrsV04,
-  fromZarrAttrsV05,
-} from "../src/utils/from_zarr_attrs.ts";
+import { fromZarrAttrsV04 } from "../src/utils/from_zarr_attrs.ts";
 import { SpecRule } from "../src/utils/structural_validation.ts";
 
 /**
@@ -133,44 +130,6 @@ test("fromOmeZarr - valid v0.5 image passes strict validation", async () => {
   assertExists(multiscales);
 });
 
-test("fromOmeZarr - v0.5 ome-namespace violation throws only when validating", async () => {
-  // Leak the group-level `ome` wrapper key into the multiscale entry, where
-  // it must never appear -- a double-namespaced / malformed v0.5 document.
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" };
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.OmeNamespace,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  // The same store reads cleanly when validation is disabled.
-  const multiscales = await fromOmeZarr(store, { validate: false });
-  assertExists(multiscales);
-});
-
-test("fromOmeZarr - v0.5 zarr_format violation throws only when validating", async () => {
-  // Mis-embed a non-3 `zarr_format` byte inside the multiscale entry; it
-  // belongs on the enclosing Zarr v3 group, never on the entry, and a value
-  // other than 3 contradicts the v0.5 => Zarr v3 requirement.
-  const metadata = buildValidImageMetadataV05();
-  metadata.zarr_format = 2;
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.ZarrFormat,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  const multiscales = await fromOmeZarr(store, { validate: false });
-  assertExists(multiscales);
-});
-
 test("fromOmeZarr - valid v0.4 image passes strict validation", async () => {
   const store = await createImageStore(buildValidImageMetadata());
   const multiscales = await fromOmeZarr(store, { validate: true });
@@ -248,47 +207,6 @@ test("fromOmeZarr - a label name that leaves its group is not followed", async (
   });
 
   assertEquals((await fromOmeZarr(store, { validate: true })).images.length, 2);
-});
-
-test("fromZarrAttrsV05 - v0.5 namespacing validated when ome.version missing", async () => {
-  // A malformed v0.5 store missing `ome.version` must still be validated with
-  // the v0.5 namespacing rules. fromZarrAttrsV05 definitionally handles v0.5,
-  // so it floors the spec version to "0.5" before the structural pass -- a
-  // leaked group-level wrapper key is therefore still caught, rather than
-  // silently treated as v0.4 (where the rule is inert).
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" }; // leaked group-level wrapper key
-  const store = await createImageStoreV05(metadata);
-
-  // An `ome` wrapper WITHOUT a version, mirroring a malformed v0.5 document.
-  const error = await assertRejects(
-    () => fromZarrAttrsV05({ ome: { multiscales: [metadata] } }, store, true),
-    Error,
-    SpecRule.OmeNamespace,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-});
-
-test("fromZarrAttrsV05 - v0.5 namespacing validated when ome.version is null", async () => {
-  // A malformed v0.5 store with an explicit `ome.version: null` must still be
-  // validated with the v0.5 namespacing rules: the nullish-coalescing floor
-  // treats null like a missing version and defaults it to "0.5", so a leaked
-  // group-level wrapper key is still caught rather than silently read as v0.4.
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" }; // leaked group-level wrapper key
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () =>
-      fromZarrAttrsV05(
-        { ome: { version: null, multiscales: [metadata] } },
-        store,
-        true,
-      ),
-    Error,
-    SpecRule.OmeNamespace,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
 });
 
 test("fromZarrAttrsV04 - serializer-written @type is not routed to extra", async () => {

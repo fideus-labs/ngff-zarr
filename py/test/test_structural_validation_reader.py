@@ -22,7 +22,6 @@ import numpy as np
 import pytest
 import zarr
 from ngff_zarr import from_ngff_zarr, to_multiscales, to_ngff_image, to_ngff_zarr
-from ngff_zarr.structural_validation import SpecRule, ValidationError
 from ngff_zarr.validate import ValidationError as MetadataValidationError
 from packaging import version
 
@@ -72,26 +71,6 @@ def test_valid_v05_roundtrip_passes_strict_validation(tmp_path):
 
 
 @requires_zarr_v3
-def test_v05_ome_namespace_violation_raises_only_when_validating(tmp_path):
-    store = _write_valid_2d_store_v05(tmp_path / "valid_v05.zarr")
-    # Leak the group-level ``ome`` wrapper key into the multiscale entry, where
-    # it must never appear -- a double-namespaced / malformed v0.5 document.
-    root = zarr.open_group(store, mode="r+")
-    attrs = root.attrs.asdict()
-    ome = attrs["ome"]
-    ome["multiscales"][0]["ome"] = {"version": "0.5"}
-    root.attrs["ome"] = ome
-
-    # validate=True surfaces the structural violation as a ValidationError.
-    with pytest.raises(ValidationError) as exc_info:
-        from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OME_NAMESPACE
-
-    # The same store reads cleanly when validation is disabled.
-    multiscales = from_ngff_zarr(store, validate=False)
-    assert multiscales is not None
-
-
 @pytest.mark.parametrize(
     "version", ["0.4", pytest.param("0.5", marks=requires_zarr_v3)]
 )
@@ -143,25 +122,6 @@ def test_v05_store_with_a_null_version_is_refused(tmp_path):
 
 
 @requires_zarr_v3
-def test_v05_zarr_format_violation_raises_only_when_validating(tmp_path):
-    store = _write_valid_2d_store_v05(tmp_path / "valid_v05.zarr")
-    # Mis-embed a non-3 ``zarr_format`` byte inside the multiscale entry; it
-    # belongs on the enclosing Zarr v3 group, never on the entry, and a value
-    # other than 3 contradicts the v0.5 => Zarr v3 requirement.
-    root = zarr.open_group(store, mode="r+")
-    attrs = root.attrs.asdict()
-    ome = attrs["ome"]
-    ome["multiscales"][0]["zarr_format"] = 2
-    root.attrs["ome"] = ome
-
-    with pytest.raises(ValidationError) as exc_info:
-        from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.ZARR_FORMAT
-
-    multiscales = from_ngff_zarr(store, validate=False)
-    assert multiscales is not None
-
-
 @requires_zarr_v3
 def test_v05_store_without_a_version_is_refused(tmp_path):
     # From 0.5 ``ome.version`` MUST be present.

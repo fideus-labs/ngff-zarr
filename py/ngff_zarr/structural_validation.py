@@ -444,82 +444,6 @@ def validate_axis_orientation(
         raise
 
 
-def validate_zarr_format_for_version(metadata: Metadata) -> None:
-    """Validate that a v0.5 multiscales entry implies a Zarr v3 store.
-
-    OME-Zarr v0.5 metadata MUST be backed by a Zarr v3 store
-    (``zarr_format == 3``). A v0.4 dataset is always Zarr v2 and carries no
-    ``zarr_format``, so this rule is inert below v0.5. The parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata` does not surface the group's
-    ``zarr_format`` byte -- its authoritative on-disk verification is a
-    store-backed concern -- but a ``zarr_format`` mis-embedded *inside* the
-    multiscale entry (captured in :attr:`~ngff_zarr.v04.zarr_metadata.Metadata.extra`)
-    is reachable here: it belongs on the enclosing Zarr v3 group, never on the
-    entry, and any value other than ``3`` is incompatible with v0.5.
-
-    The version is read defensively: only the v0.4 model carries a ``version``
-    field, so from v0.5 on -- where the spec version lives in the group-level
-    ``ome`` namespace rather than in the entry -- there is nothing to gate on
-    and the rule is inert.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.ZARR_FORMAT` when v0.5 metadata carries a
-        ``zarr_format`` other than ``3`` in its ``extra`` passthrough; location
-        ``multiscales[0]``.
-    """
-    if getattr(metadata, "version", None) != "0.5":
-        return
-    zarr_format = metadata.extra.get("zarr_format")
-    if zarr_format is not None and zarr_format != 3:
-        raise ValidationError(
-            SpecRule.ZARR_FORMAT,
-            f"OME-Zarr v0.5 requires a Zarr v3 store (zarr_format == 3), but "
-            f"the entry declares zarr_format = {zarr_format}.",
-            "multiscales[0]",
-        )
-
-
-def validate_ome_namespace(metadata: Metadata) -> None:
-    """Validate that a v0.5 multiscales entry is not double-namespaced.
-
-    At v0.5 the multiscales metadata lives under the top-level ``ome`` namespace
-    key of the group's ``zarr.json`` attributes, with the spec ``version``
-    hoisted to ``ome.version``. The reader unwraps that namespace into this
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata`, so the group-level wrapper
-    keys -- ``ome`` itself and the ``multiscales`` array -- must never reappear
-    *inside* a multiscale entry. A surviving wrapper key (captured in
-    :attr:`~ngff_zarr.v04.zarr_metadata.Metadata.extra`) means the document is
-    double-namespaced, was not unwrapped, or is otherwise malformed with respect
-    to the v0.5 ``ome`` namespacing. A v0.4 store keeps multiscales at the
-    ``.zattrs`` top level with no ``ome`` wrapper, so this rule is inert below
-    v0.5.
-
-    The version is read defensively, exactly as in
-    :func:`validate_zarr_format_for_version`: a model with no ``version`` field
-    leaves the rule inert.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.OME_NAMESPACE` when v0.5 metadata retains a
-        group-level ``ome`` or ``multiscales`` key in its ``extra`` passthrough;
-        location ``multiscales[0]``.
-    """
-    if getattr(metadata, "version", None) != "0.5":
-        return
-    for wrapper_key in ("ome", "multiscales"):
-        if wrapper_key in metadata.extra:
-            raise ValidationError(
-                SpecRule.OME_NAMESPACE,
-                f"v0.5 metadata entry retains the group-level '{wrapper_key}' "
-                f"key; the 'ome' namespace wraps the group attributes, not each "
-                f"multiscale entry.",
-                "multiscales[0]",
-            )
-
-
 def validate_plate_well_index_consistency(plate: Plate) -> None:
     """Validate each plate well's recorded indices against its ``path``.
 
@@ -630,12 +554,9 @@ def validate_structural(
     The rules run in this order:
 
     1. :func:`validate_axis_orientation`
-    2. :func:`validate_zarr_format_for_version`
-    3. :func:`validate_ome_namespace`
 
-    Rules 2 and 3 are the OME-Zarr v0.5 namespacing checks; they fire only for
-    v0.5 metadata and are inert (a no-op) for v0.4. The axis, dataset and OMERO
-    rules are in the rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
+    The axis, dataset and OMERO rules are in the rule table
+    (:mod:`ngff_zarr.rules`) and the JSON Schema.
 
     Parameters
     ----------
@@ -679,8 +600,6 @@ def validate_structural(
         return
     metadata = _flat_model(metadata)
     validate_axis_orientation(metadata, version)
-    validate_zarr_format_for_version(metadata)
-    validate_ome_namespace(metadata)
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:

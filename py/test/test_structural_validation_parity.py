@@ -39,10 +39,10 @@ from ngff_zarr.v04.zarr_metadata import (
 # The locked rule manifest: every active OME-Zarr structural rule, in canonical
 # declaration order. This identical literal list appears in the TypeScript mirror test
 # so the two are directly comparable. The first thirteen entries are the
-# image/multiscales rules dispatched by validate_structural -- the first eleven
-# are the v0.4 rules and the next two (zarr-format, ome-namespace) are the v0.5
-# namespacing rules, inert for v0.4; the final two are the HCS plate/well rules
-# dispatched by validate_plate / validate_well.
+# image/multiscales rules, of which validate_structural still dispatches the three
+# orientation rules (9-11); the axis, dataset and OMERO rules are in the rule
+# table, the two v0.5 namespacing rules are removed, and the final two are the
+# HCS plate/well rules dispatched by validate_plate / validate_well.
 CANONICAL_SPEC_RULE_IDS = [
     "axis-count",
     "axis-type",
@@ -84,10 +84,8 @@ PRE_RFC4_VERSIONS = [
 # orchestrator (validate_structural). Each entry is the SpecRule the
 # orchestrator must raise when that rule -- and every rule after it -- is
 # violated at once. The axis, dataset and OMERO rules are in the rule table
-# and the JSON Schema. The two HCS rules are absent: they are not part of the
-# image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
-# ome-namespace) run last in the orchestrator but are inert for the v0.4
-# metadata exercised here, so they never appear in the observed order.
+# and the JSON Schema, and the two v0.5 namespacing rules are removed. The two
+# HCS rules are absent: they are not part of the image/multiscales orchestrator.
 EXPECTED_EVALUATION_ORDER = [
     SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
 ]

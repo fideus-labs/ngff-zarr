@@ -70,8 +70,7 @@ The canonical `SpecRule` set, in evaluation order:
 14. `plate-row-index-consistency`
 15. `well-acquisition-missing`
 
-Entries 12–13 are the v0.5 namespacing rules; they fire only for v0.5 metadata
-and are inert for v0.4. Each suite pins this list as a `CANONICAL_SPEC_RULE_IDS`
+Entries 12–13 were the v0.5 namespacing rules; they are removed. Each suite pins this list as a `CANONICAL_SPEC_RULE_IDS`
 literal — byte-identical between the two languages so the tests are
 line-for-line comparable.
 
@@ -124,12 +123,11 @@ Each suite independently locks:
   given) and inert at every other supported version, asserted the same way,
   once per orientation rule.
 
-Four of the fifteen rules never appear in `EXPECTED_EVALUATION_ORDER`, each for
-its own reason. The two v0.5 namespacing rules (`zarr-format`, `ome-namespace`)
-run last in the image orchestrator but are inert for the v0.4 metadata the order
-test exercises. The two HCS rules (`plate-row-index-consistency`,
-`well-acquisition-missing`) are deliberately absent; they are dispatched by the
-separate plate/well orchestrators (see [[rule-reference]]).
+Only the orientation rules appear in `EXPECTED_EVALUATION_ORDER`. Rules 1–8
+are in the rule table, rules 12 and 13 are removed (their identifiers stay in
+the manifest until the structural API goes), and the two HCS rules
+(`plate-row-index-consistency`, `well-acquisition-missing`) are dispatched by
+the separate plate/well orchestrators (see [[rule-reference]]).
 
 ## Sanctioned TypeScript-only adaptations
 
