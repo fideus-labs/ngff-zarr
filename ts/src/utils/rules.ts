@@ -51,6 +51,8 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...omeroFindings(ome),
     ...plateFindings(ome),
     ...wellFindings(ome),
+    ...systemFindings(ome),
+    ...multiscaleTransformFindings(ome),
     ...transformationFindings(ome),
   ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
@@ -335,6 +337,126 @@ function* plateFindings(ome: Json): Generator<Finding> {
         "NGFF-PL-006",
         `${where}: the path '${String(path)}' and its indices name different wells`,
       ];
+    }
+  }
+}
+
+/** A value as the Python port's `repr` writes a name: quoted when a string. */
+function quote(value: unknown): string {
+  return typeof value === "string" ? `'${value}'` : String(value);
+}
+
+/** A list of names as the Python port's `repr` writes it. */
+function pyList(names: string[]): string {
+  return `[${names.map(quote).join(", ")}]`;
+}
+
+/** Check that the coordinate systems of each list carry unique names. */
+function* systemFindings(ome: Json): Generator<Finding> {
+  const lists: [string, unknown][] = [
+    ...records(ome.multiscales).map((entry, m): [string, unknown] => [
+      `multiscales[${m}].`,
+      entry,
+    ]),
+    ["scene.", ome.scene],
+    ["", ome],
+  ];
+  for (const [prefix, document] of lists) {
+    if (!isRecord(document)) continue;
+    const names = records(document.coordinateSystems).map(
+      (system) => system.name,
+    );
+    const repeated = names.find((name, i) => names.indexOf(name) < i);
+    if (repeated !== undefined) {
+      yield [
+        "NGFF-CS-003",
+        `${prefix}coordinateSystems: the name ${quote(repeated)} is repeated`,
+      ];
+    }
+  }
+}
+
+/** The transformations a multiscales entry may apply to a system of its labels. */
+const LABEL_TRANSFORMS = ["identity", "scale", "translation"];
+
+/**
+ * Whether `transform` may map an image to one of its labels: the multiscales
+ * text allows the three simple types, the labels text also a sequence of a
+ * scale and a translation.
+ */
+function labelTransform(transform: Json): boolean {
+  if (transform.type === "sequence") {
+    const steps = records(transform.transformations).map((step) => step.type);
+    return (
+      steps.length === 2 && steps[0] === "scale" && steps[1] === "translation"
+    );
+  }
+  return LABEL_TRANSFORMS.includes(transform.type as string);
+}
+
+/**
+ * Check that the datasets of each multiscales entry map to one coordinate
+ * system, the intrinsic one, and that each transformation of the entry from
+ * it joins a system of the entry or of one of its labels.
+ */
+function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
+  for (const [m, entry] of records(ome.multiscales).entries()) {
+    if (!("coordinateSystems" in entry)) continue;
+    const outputs: unknown[] = [];
+    for (const dataset of records(entry.datasets)) {
+      for (const transform of records(dataset.coordinateTransformations).slice(
+        0,
+        1,
+      )) {
+        const output = transform.output;
+        outputs.push(isRecord(output) ? output.name : undefined);
+      }
+    }
+    const distinct = [...new Set(outputs)];
+    if (distinct.length > 1) {
+      yield [
+        "NGFF-CT-010",
+        `multiscales[${m}].datasets: the datasets map to the coordinate systems ${pyList(distinct.map(String).sort())}`,
+      ];
+    }
+    const intrinsic = outputs[0];
+    const systems = systemsOf(entry);
+    for (const [i, transform] of records(
+      entry.coordinateTransformations,
+    ).entries()) {
+      const where = `multiscales[${m}].coordinateTransformations[${i}]`;
+      const ends = [transform.input, transform.output].map((end) =>
+        isRecord(end) ? end : {},
+      );
+      const own = ends.map((end) => !end.path && end.name === intrinsic);
+      // ponytail: NGFF-CT-012 asks one end to be the intrinsic system, which
+      // the standalone field images declareFieldTransform writes do not do;
+      // the rule waits for that layout to change.
+      if (!own.some(Boolean)) continue;
+      const other = own[0] ? ends[1] : ends[0];
+      if (other.path) {
+        const parts = String(other.path).split("/");
+        if (
+          parts.length !== 2 ||
+          parts[0] !== "labels" ||
+          ["", ".", ".."].includes(parts[1])
+        ) {
+          yield [
+            "NGFF-CT-013",
+            `${where}: the path ${quote(other.path)} names no labels group of the image`,
+          ];
+        } else if (!labelTransform(transform)) {
+          yield [
+            "NGFF-CT-014",
+            `${where}: a ${String(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
+          ];
+        }
+      } else if (!systems.has(other.name as string)) {
+        yield [
+          "NGFF-CT-013",
+          `${where}: the entry declares no coordinate system ${quote(other.name)}`,
+        ];
+      }
     }
   }
 }

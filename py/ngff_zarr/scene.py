@@ -173,14 +173,13 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
     if not scene.coordinateTransformations:
         raise ValueError("A scene declares at least one coordinate transformation.")
 
-    local: dict[str, CoordinateSystem] = {}
-    for system in scene.coordinateSystems or []:
-        if not system.name or system.name in local:
-            raise ValueError(
-                "Scene coordinateSystems names must be non-empty and unique; "
-                f"got {[s.name for s in scene.coordinateSystems]}."
-            )
-        local[system.name] = system
+    # A repeated name breaks NGFF-CS-003, which the rules report.
+    local = {system.name: system for system in scene.coordinateSystems or []}
+    if "" in local or None in local:
+        raise ValueError(
+            "Scene coordinateSystems names must be non-empty; "
+            f"got {[s.name for s in scene.coordinateSystems]}."
+        )
     _gate_axis_views(
         [
             (f"scene.coordinateSystems[{index}].axes", _AxisView(list(system.axes)))

@@ -294,7 +294,7 @@ def test_write_refuses_unresolved_or_disconnected_scenes(tmp_path, transforms, m
 def test_write_refuses_duplicate_or_empty_system_names(tmp_path):
     _, scene = _tiles_scene()
     scene.coordinateSystems = [_world(), _world()]
-    with pytest.raises(ValueError, match="non-empty and unique"):
+    with pytest.raises(ValidationError, match="NGFF-CS-003"):
         to_ome_zarr(tmp_path / "tiles.ome.zarr", scene)
 
 

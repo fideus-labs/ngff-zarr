@@ -273,10 +273,11 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
   }
 
   const local = new Map<string, CoordinateSystem>();
+  // A repeated name breaks NGFF-CS-003, which the rules report.
   for (const system of scene.coordinateSystems ?? []) {
-    if (system.name === "" || local.has(system.name)) {
+    if (system.name === "") {
       throw new Error(
-        "Scene coordinateSystems names must be non-empty and unique; got " +
+        "Scene coordinateSystems names must be non-empty; got " +
           `${JSON.stringify(scene.coordinateSystems!.map((s) => s.name))}.`,
       );
     }

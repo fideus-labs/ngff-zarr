@@ -42,6 +42,8 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _omero_findings(ome),
             _plate_findings(ome),
             _well_findings(ome),
+            _system_findings(ome),
+            _multiscale_transform_findings(ome),
             _transformation_findings(ome),
         )
         for code, message in findings
@@ -268,6 +270,86 @@ def _plate_findings(ome: dict) -> Iterator[Finding]:
         ):
             message = f"{where}: the path {path!r} and its indices name different wells"
             yield "NGFF-PL-006", message
+
+
+def _system_findings(ome: dict) -> Iterator[Finding]:
+    """Check that the coordinate systems of each list carry unique names."""
+    lists = [
+        (f"multiscales[{m}].", e)
+        for m, e in enumerate(_records(ome.get("multiscales")))
+    ]
+    lists += [("scene.", ome.get("scene")), ("", ome)]
+    for prefix, document in lists:
+        if not isinstance(document, dict):
+            continue
+        names = [
+            system.get("name") for system in _records(document.get("coordinateSystems"))
+        ]
+        repeated = [name for i, name in enumerate(names) if name in names[:i]]
+        if repeated:
+            message = f"{prefix}coordinateSystems: the name {repeated[0]!r} is repeated"
+            yield "NGFF-CS-003", message
+
+
+#: The transformations a multiscales entry may apply to a system of its labels.
+_LABEL_TRANSFORMS = ("identity", "scale", "translation")
+
+
+def _label_transform(transform: dict) -> bool:
+    """Whether ``transform`` may map an image to one of its labels: the
+    multiscales text allows the three simple types, the labels text also a
+    sequence of a scale and a translation."""
+    if transform.get("type") == "sequence":
+        steps = [
+            step.get("type") for step in _records(transform.get("transformations"))
+        ]
+        return steps == ["scale", "translation"]
+    return transform.get("type") in _LABEL_TRANSFORMS
+
+
+def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
+    """Check that the datasets of each multiscales entry map to one coordinate
+    system, the intrinsic one, and that each transformation of the entry from
+    it joins a system of the entry or of one of its labels."""
+    for m, entry in enumerate(_records(ome.get("multiscales"))):
+        if "coordinateSystems" not in entry:
+            continue
+        outputs = []
+        for dataset in _records(entry.get("datasets")):
+            for transform in _records(dataset.get("coordinateTransformations"))[:1]:
+                output = transform.get("output")
+                outputs.append(output.get("name") if isinstance(output, dict) else None)
+        if len(set(outputs)) > 1:
+            message = f"multiscales[{m}].datasets: the datasets map to the coordinate systems {sorted(set(map(str, outputs)))}"
+            yield "NGFF-CT-010", message
+        intrinsic = outputs[0] if outputs else None
+        systems = _systems(entry)
+        for i, transform in enumerate(_records(entry.get("coordinateTransformations"))):
+            where = f"multiscales[{m}].coordinateTransformations[{i}]"
+            ends = [transform.get(side) for side in ("input", "output")]
+            ends = [end if isinstance(end, dict) else {} for end in ends]
+            own = [not end.get("path") and end.get("name") == intrinsic for end in ends]
+            # ponytail: NGFF-CT-012 asks one end to be the intrinsic system,
+            # which the standalone field images declare_field_transform writes
+            # do not do; the rule waits for that layout to change.
+            if not any(own):
+                continue
+            other = ends[1] if own[0] else ends[0]
+            if other.get("path"):
+                parts = str(other["path"]).split("/")
+                if (
+                    len(parts) != 2
+                    or parts[0] != "labels"
+                    or parts[1] in ("", ".", "..")
+                ):
+                    message = f"{where}: the path {other['path']!r} names no labels group of the image"
+                    yield "NGFF-CT-013", message
+                elif not _label_transform(transform):
+                    message = f"{where}: a {transform.get('type')} maps to a labels group, which takes an identity, scale, translation or scale then translation"
+                    yield "NGFF-CT-014", message
+            elif other.get("name") not in systems:
+                message = f"{where}: the entry declares no coordinate system {other.get('name')!r}"
+                yield "NGFF-CT-013", message
 
 
 def _well_findings(ome: dict) -> Iterator[Finding]:

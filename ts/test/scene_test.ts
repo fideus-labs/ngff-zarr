@@ -264,7 +264,7 @@ test("write refuses duplicate or empty system names", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "non-empty and unique",
+      "NGFF-CS-003",
     );
   });
 });
