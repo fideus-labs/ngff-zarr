@@ -26,7 +26,6 @@
 
 import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
-import { pyRepr } from "./py_format.ts";
 import { ValidationError as ProblemsError } from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
@@ -238,78 +237,6 @@ export function validateSpatialAxisOrder(
 }
 
 /**
- * Validate each plate well's recorded indices against its `path`.
- *
- * Every `PlateWell` records a `path` of the form `"<row>/<column>"` (e.g.
- * `"B/03"`) alongside numeric `rowIndex` and `columnIndex` fields. OME-Zarr v0.4
- * requires these to agree: the row segment must name an entry in `plate.rows`
- * whose position equals `rowIndex`, and the column segment must name an entry in
- * `plate.columns` whose position equals `columnIndex`. The first offending well,
- * scanned in order, is reported.
- *
- * @param plate - The plate metadata whose wells are validated.
- * @throws {ValidationError} With {@link SpecRule.PlateRowIndexConsistency} for
- * the first well whose `path` is not `"<row>/<column>"`, whose row/column
- * segment is absent from `plate.rows`/`plate.columns`, or whose recorded
- * `rowIndex`/`columnIndex` disagrees with that segment's position; location
- * `plate.wells[i]`.
- */
-export function validatePlateWellIndexConsistency(plate: PlateMetadata): void {
-  const rowIndexByName = new Map<string, number>();
-  plate.rows.forEach((row, i) => rowIndexByName.set(row.name, i));
-  const columnIndexByName = new Map<string, number>();
-  plate.columns.forEach((column, i) => columnIndexByName.set(column.name, i));
-  for (let i = 0; i < plate.wells.length; i++) {
-    const well = plate.wells[i];
-    const location = `plate.wells[${i}]`;
-    const parts = well.path.split("/");
-    if (parts.length !== 2) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} must have the form '<row>/<column>'.`,
-        location,
-      );
-    }
-    const [rowName, columnName] = parts;
-    const expectedRow = rowIndexByName.get(rowName);
-    if (expectedRow === undefined) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} names row ${pyRepr(rowName)}, which ` +
-          `is not declared in plate.rows.`,
-        location,
-      );
-    }
-    const expectedColumn = columnIndexByName.get(columnName);
-    if (expectedColumn === undefined) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} names column ${pyRepr(columnName)}, ` +
-          `which is not declared in plate.columns.`,
-        location,
-      );
-    }
-    if (well.rowIndex !== expectedRow) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well ${pyRepr(well.path)} has rowIndex ${well.rowIndex}, but row ` +
-          `${pyRepr(rowName)} is at index ${expectedRow} in plate.rows.`,
-        location,
-      );
-    }
-    if (well.columnIndex !== expectedColumn) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well ${pyRepr(well.path)} has columnIndex ${well.columnIndex}, but ` +
-          `column ${pyRepr(columnName)} is at index ${expectedColumn} in ` +
-          `plate.columns.`,
-        location,
-      );
-    }
-  }
-}
-
-/**
  * Validate that well images reference an acquisition when required.
  *
  * When a plate declares more than one acquisition, every image in each of its
@@ -359,44 +286,14 @@ export function validateStructural(
 ): void {}
 
 /**
- * Run the structural HCS plate rules in canonical specification order.
- *
- * The plate-level counterpart to {@link validateStructural}: it orchestrates
- * the structural rules that operate on a parsed {@link PlateMetadata}. Like its
- * image/multiscales sibling it is fail-fast -- the first {@link ValidationError}
- * thrown propagates to the caller and later rules do not run. The rules run in
- * this order:
- *
- * 1. {@link validatePlateWellIndexConsistency}
- *
- * Per-well image rules (e.g. acquisition references) are the separate concern
- * of {@link validateWell}, called where each well's own metadata is loaded.
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw attributes
- * via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * @param plate - The parsed OME-Zarr v0.4 plate metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @throws {ValidationError} For the first structural plate rule violated,
- * carrying the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * Run no rule: the plate rules are checked on the plate document by
+ * {@link validate} (`utils/validate.ts`), in the rule table (`rules.ts`). Kept,
+ * with its signature, until the structural API is removed.
  */
 export function validatePlate(
-  plate: PlateMetadata,
-  options?: ValidateOptions,
-): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
-  }
-  validatePlateWellIndexConsistency(plate);
-}
+  _plate: PlateMetadata,
+  _options?: ValidateOptions,
+): void {}
 
 /**
  * Run the structural HCS well rules in canonical specification order.

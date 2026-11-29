@@ -24,8 +24,6 @@ from ngff_zarr.structural_validation import (
     ValidateOptions,
     ValidationError,
     ValidationLevel,
-    validate_plate,
-    validate_plate_well_index_consistency,
     validate_well,
     validate_well_acquisition,
 )
@@ -73,48 +71,6 @@ def build_multi_acquisition_plate() -> Plate:
 # ---------------------------------------------------------------------------
 
 
-def test_plate_well_index_consistency_valid():
-    validate_plate_well_index_consistency(build_valid_plate())
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        "row-index-mismatch",
-        "column-index-mismatch",
-        "unknown-row",
-        "unknown-column",
-        "malformed-path",
-    ],
-)
-def test_plate_well_index_consistency_invalid(case):
-    plate = build_valid_plate()
-    if case == "row-index-mismatch":
-        # path "A/1" => row "A" is index 0, but rowIndex claims 1.
-        plate.wells[0].rowIndex = 1
-    elif case == "column-index-mismatch":
-        # path "A/1" => column "1" is index 0, but columnIndex claims 1.
-        plate.wells[0].columnIndex = 1
-    elif case == "unknown-row":
-        # Row "Z" is not declared in plate.rows.
-        plate.wells[0] = PlateWell(path="Z/1", rowIndex=0, columnIndex=0)
-    elif case == "unknown-column":
-        # Column "9" is not declared in plate.columns.
-        plate.wells[0] = PlateWell(path="A/9", rowIndex=0, columnIndex=0)
-    else:  # malformed-path
-        # A path that is not "<row>/<column>".
-        plate.wells[0] = PlateWell(path="A-1", rowIndex=0, columnIndex=0)
-    with pytest.raises(ValidationError) as exc_info:
-        validate_plate_well_index_consistency(plate)
-    assert exc_info.value.rule == SpecRule.PLATE_ROW_INDEX_CONSISTENCY
-    assert exc_info.value.location == "plate.wells[0]"
-
-
-# ---------------------------------------------------------------------------
-# well-acquisition-missing
-# ---------------------------------------------------------------------------
-
-
 def test_well_acquisition_valid_no_or_single_acquisition():
     # Zero or one acquisition imposes no requirement, so a missing reference is OK.
     well = Well(images=[WellImage(path="0")])
@@ -153,16 +109,6 @@ def test_well_acquisition_invalid_missing_reference():
 # ---------------------------------------------------------------------------
 # Orchestrators: validate_plate / validate_well
 # ---------------------------------------------------------------------------
-
-
-def test_validate_plate_strict_and_schema_only():
-    plate = build_valid_plate()
-    plate.wells[0].rowIndex = 1  # trip plate-row-index-consistency
-    with pytest.raises(ValidationError) as exc_info:
-        validate_plate(plate)  # STRICT by default
-    assert exc_info.value.rule == SpecRule.PLATE_ROW_INDEX_CONSISTENCY
-    # SCHEMA_ONLY runs no structural rule, so the same plate passes.
-    validate_plate(plate, ValidateOptions(level=ValidationLevel.SCHEMA_ONLY))
 
 
 def test_validate_well_strict_and_schema_only():

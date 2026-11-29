@@ -51,7 +51,7 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 | 11| `axis-orientation-unique-axis` | RFC 4 orientation | Moved to the rule table as `NZ-AX-001` (0.9.dev1): an orientation value or its inverse appears once in a coordinate system. `NZ-` codes are ngff-zarr's own, for rules no ome/ngff#646 code covers yet. | RFC 4 (normative from 0.9.dev1): a value or its inverse MUST NOT appear more than once in a coordinate system. | `multiscales[0].axes` |
 | 12| `zarr-format` | images/multiscales (v0.5) | Removed: it read a `zarr_format` key inside the multiscales entry, which no text defines. That OME-Zarr from 0.5 is stored in Zarr v3 is a property of the store, checked once the rules read the node headers. | v0.5: OME-Zarr is implemented using version 3 of the Zarr specification. | `multiscales[0]` |
 | 13| `ome-namespace` | images/multiscales (v0.5) | Removed: no text forbids an `ome` or `multiscales` key inside a multiscales entry. | — | `multiscales[0]` |
-| 14| `plate-row-index-consistency` | HCS plate | Each well's `path` is `<row>/<column>`, naming declared row/column entries, with `rowIndex`/`columnIndex` equal to those entries' positions. | v0.4: well `rowIndex`/`columnIndex` match the named row/column positions in `plate.rows`/`plate.columns`. | `plate.wells[3]` |
+| 14| `plate-row-index-consistency` | HCS plate | Moved to the rule table as `NGFF-PL-032` (a well path is a row name, `/`, a column name), `NGFF-PL-004` and `NGFF-PL-005` (the indices are indices of the plate) and `NGFF-PL-006` (the path and the indices name the same well), at every version. | v0.4: well `rowIndex`/`columnIndex` match the named row/column positions in `plate.rows`/`plate.columns`. | `plate.wells[3]` |
 | 15| `well-acquisition-missing` | HCS well | When the plate declares more than one acquisition, every well image references one via `acquisition`. | v0.4: with multiple acquisitions, each well image references an acquisition. | `well.images[0].acquisition` |
 
 ## Evaluation order and orchestrators
@@ -63,8 +63,8 @@ rules:
 - **`validate_structural` / `validateStructural`** runs no rule: rules 1–9 and
   11 are in the rule table and the JSON Schema, and rules 10, 12 and 13 are
   removed. It stays, with its signature, until the structural API is removed.
-- **`validate_plate` / `validatePlate`** evaluates rule **14**
-  (`plate-row-index-consistency`).
+- **`validate_plate` / `validatePlate`** runs no rule: rule 14 is in the rule
+  table. It stays until the structural API is removed.
 - **`validate_well` / `validateWell`** evaluates rule **15**
   (`well-acquisition-missing`), in the context of its parent plate.
 

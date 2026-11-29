@@ -250,71 +250,6 @@ def validate_spatial_axis_order(
         )
 
 
-def validate_plate_well_index_consistency(plate: Plate) -> None:
-    """Validate each plate well's recorded indices against its ``path``.
-
-    Every :class:`~ngff_zarr.v04.zarr_metadata.PlateWell` records a ``path`` of
-    the form ``"<row>/<column>"`` (e.g. ``"B/03"``) alongside numeric
-    ``rowIndex`` and ``columnIndex`` fields. OME-Zarr v0.4 requires these to
-    agree: the row segment must name an entry in ``plate.rows`` whose position
-    equals ``rowIndex``, and the column segment must name an entry in
-    ``plate.columns`` whose position equals ``columnIndex``. The first
-    offending well, scanned in order, is reported.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.PLATE_ROW_INDEX_CONSISTENCY` for the first well
-        whose ``path`` is not ``"<row>/<column>"``, whose row/column segment is
-        absent from ``plate.rows``/``plate.columns``, or whose recorded
-        ``rowIndex``/``columnIndex`` disagrees with that segment's position;
-        location ``plate.wells[i]``.
-    """
-    row_index_by_name = {row.name: i for i, row in enumerate(plate.rows)}
-    column_index_by_name = {col.name: i for i, col in enumerate(plate.columns)}
-    for i, well in enumerate(plate.wells):
-        location = f"plate.wells[{i}]"
-        parts = well.path.split("/")
-        if len(parts) != 2:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} must have the form '<row>/<column>'.",
-                location,
-            )
-        row_name, column_name = parts
-        if row_name not in row_index_by_name:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} names row {row_name!r}, which is not "
-                f"declared in plate.rows.",
-                location,
-            )
-        if column_name not in column_index_by_name:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} names column {column_name!r}, which is "
-                f"not declared in plate.columns.",
-                location,
-            )
-        expected_row = row_index_by_name[row_name]
-        if well.rowIndex != expected_row:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well {well.path!r} has rowIndex {well.rowIndex}, but row "
-                f"{row_name!r} is at index {expected_row} in plate.rows.",
-                location,
-            )
-        expected_column = column_index_by_name[column_name]
-        if well.columnIndex != expected_column:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well {well.path!r} has columnIndex {well.columnIndex}, but "
-                f"column {column_name!r} is at index {expected_column} in "
-                f"plate.columns.",
-                location,
-            )
-
-
 def validate_well_acquisition(plate: Plate, well: Well) -> None:
     """Validate that well images reference an acquisition when required.
 
@@ -358,46 +293,9 @@ def validate_structural(
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
-    """Run the structural HCS plate rules in canonical spec order.
-
-    The plate-level counterpart to :func:`validate_structural`: it orchestrates
-    the structural rules that operate on a parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Plate`. Like its image/multiscales
-    sibling it is fail-fast -- the first :class:`ValidationError` propagates to
-    the caller and later rules do not run.
-
-    The rules run in this order:
-
-    1. :func:`validate_plate_well_index_consistency`
-
-    Per-well image rules (e.g. acquisition references) are the separate concern
-    of :func:`validate_well`, which is called where each well's own metadata is
-    loaded.
-
-    Parameters
-    ----------
-    plate:
-        The parsed OME-Zarr v0.4 plate metadata to validate.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural plate rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
-    """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
-        return
-    validate_plate_well_index_consistency(plate)
+    """Run no rule: the plate rules are checked on the plate document by
+    :func:`ngff_zarr.validate`, in the rule table (:mod:`ngff_zarr.rules`).
+    Kept, with its signature, until the structural API is removed."""
 
 
 def validate_well(

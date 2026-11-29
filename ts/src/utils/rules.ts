@@ -49,6 +49,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...axisFindings(ome),
     ...datasetFindings(ome),
     ...omeroFindings(ome),
+    ...plateFindings(ome),
     ...transformationFindings(ome),
   ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
@@ -279,6 +280,59 @@ function* omeroFindings(ome: Json): Generator<Finding> {
       yield [
         "NGFF-OM-001",
         `${where}: the color '${String(color)}' is not 6 hexadecimal digits`,
+      ];
+    }
+  }
+}
+
+/**
+ * Check that each well of a plate names a declared row and column, and that
+ * its path and its indices name the same well.
+ */
+function* plateFindings(ome: Json): Generator<Finding> {
+  if (!isRecord(ome.plate)) return;
+  const rows = records(ome.plate.rows).map((row) => row.name);
+  const columns = records(ome.plate.columns).map((column) => column.name);
+  for (const [w, well] of records(ome.plate.wells).entries()) {
+    const where = `plate.wells[${w}]`;
+    const [row, column] = [well.rowIndex, well.columnIndex];
+    let indexed = true;
+    for (const [code, index, names, field] of [
+      ["NGFF-PL-004", row, rows, "rowIndex"],
+      ["NGFF-PL-005", column, columns, "columnIndex"],
+    ] as const) {
+      if (
+        !(
+          Number.isInteger(index) &&
+          (index as number) >= 0 &&
+          (index as number) < names.length
+        )
+      ) {
+        indexed = false;
+        yield [
+          code,
+          `${where}: ${field} ${String(index)} is not an index of the plate`,
+        ];
+      }
+    }
+    const path = well.path;
+    const parts = typeof path === "string" ? path.split("/") : [];
+    if (
+      parts.length !== 2 ||
+      !rows.includes(parts[0]) ||
+      !columns.includes(parts[1])
+    ) {
+      yield [
+        "NGFF-PL-032",
+        `${where}: the path '${String(path)}' is not a row name, '/', a column name`,
+      ];
+    } else if (
+      indexed &&
+      (rows.indexOf(parts[0]) !== row || columns.indexOf(parts[1]) !== column)
+    ) {
+      yield [
+        "NGFF-PL-006",
+        `${where}: the path '${String(path)}' and its indices name different wells`,
       ];
     }
   }

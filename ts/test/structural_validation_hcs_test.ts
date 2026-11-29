@@ -28,8 +28,6 @@ import { test } from "vite-plus/test";
 import { assertEquals, assertThrows } from "./_assert.ts";
 import {
   SpecRule,
-  validatePlate,
-  validatePlateWellIndexConsistency,
   validateWell,
   validateWellAcquisition,
   ValidationError,
@@ -91,48 +89,6 @@ function assertRuleViolation(
 // plate-row-index-consistency
 // ---------------------------------------------------------------------------
 
-test("validatePlateWellIndexConsistency - accepts a consistent plate", () => {
-  validatePlateWellIndexConsistency(buildValidPlate());
-});
-
-test("validatePlateWellIndexConsistency - rejects a mismatched or malformed well", () => {
-  // Each mutation makes the first well's path disagree with its recorded
-  // indices (or be malformed); all trip the same rule at plate.wells[0].
-  const mutations: Array<(plate: PlateMetadata) => void> = [
-    // row-index-mismatch: path "A/1" => row "A" is index 0, but rowIndex
-    // claims 1.
-    (plate) => {
-      plate.wells[0].rowIndex = 1;
-    },
-    // column-index-mismatch: path "A/1" => column "1" is index 0, but
-    // columnIndex claims 1.
-    (plate) => {
-      plate.wells[0].columnIndex = 1;
-    },
-    // unknown-row: row "Z" is not declared in plate.rows.
-    (plate) => {
-      plate.wells[0] = { path: "Z/1", rowIndex: 0, columnIndex: 0 };
-    },
-    // unknown-column: column "9" is not declared in plate.columns.
-    (plate) => {
-      plate.wells[0] = { path: "A/9", rowIndex: 0, columnIndex: 0 };
-    },
-    // malformed-path: a path that is not "<row>/<column>".
-    (plate) => {
-      plate.wells[0] = { path: "A-1", rowIndex: 0, columnIndex: 0 };
-    },
-  ];
-  for (const mutate of mutations) {
-    const plate = buildValidPlate();
-    mutate(plate);
-    assertRuleViolation(
-      () => validatePlateWellIndexConsistency(plate),
-      SpecRule.PlateRowIndexConsistency,
-      "plate.wells[0]",
-    );
-  }
-});
-
 // ---------------------------------------------------------------------------
 // well-acquisition-missing
 // ---------------------------------------------------------------------------
@@ -169,18 +125,6 @@ test("validateWellAcquisition - rejects a missing acquisition reference", () => 
 // ---------------------------------------------------------------------------
 // Orchestrators: validatePlate / validateWell
 // ---------------------------------------------------------------------------
-
-test("validatePlate - strict rejects; schema_only skips", () => {
-  const plate = buildValidPlate();
-  plate.wells[0].rowIndex = 1; // trip plate-row-index-consistency
-  assertRuleViolation(
-    () => validatePlate(plate), // strict by default
-    SpecRule.PlateRowIndexConsistency,
-    "plate.wells[0]",
-  );
-  // schema_only runs no structural rule, so the same plate passes.
-  validatePlate(plate, { level: ValidationLevel.SchemaOnly });
-});
 
 test("validateWell - strict rejects; schema_only skips", () => {
   const plate = buildMultiAcquisitionPlate();

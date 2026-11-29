@@ -223,6 +223,66 @@
     ]
   },
   {
+    "code": "NGFF-PL-004",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L574-L575",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L509-L510",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1647-L1648",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1715-L1716"
+    ],
+    "examples": [
+      {"ome": {"version": "0.5", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "A/1", "rowIndex": 3, "columnIndex": 0}]}}}
+    ]
+  },
+  {
+    "code": "NGFF-PL-005",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L575-L576",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L510-L511",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1649-L1650",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1717-L1718"
+    ],
+    "examples": [
+      {"ome": {"version": "0.6", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 2}]}}}
+    ]
+  },
+  {
+    "code": "NGFF-PL-006",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L577",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L512",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1652",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1720"
+    ],
+    "examples": [
+      {"plate": {"version": "0.4", "rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "B/1", "rowIndex": 0, "columnIndex": 0}]}},
+      {"ome": {"version": "0.9.dev1", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "A/1", "rowIndex": 1, "columnIndex": 0}]}}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.6", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}, {"path": "B/1", "rowIndex": 1, "columnIndex": 0}]}}},
+      {"ome": {"version": "0.6", "plate": {"rows": [{"name": "A"}], "columns": [{"name": "1"}], "wells": [{"path": "A/1", "rowIndex": 0.0, "columnIndex": 0}]}}}
+    ]
+  },
+  {
+    "code": "NGFF-PL-032",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L571-L572",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L506-L507",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1642-L1645",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1710-L1713"
+    ],
+    "examples": [
+      {"plate": {"version": "0.4", "rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "1/A", "rowIndex": 0, "columnIndex": 0}]}},
+      {"ome": {"version": "0.5", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "1/A", "rowIndex": 0, "columnIndex": 0}]}}},
+      {"ome": {"version": "0.6", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "A/2", "rowIndex": 0, "columnIndex": 0}]}}},
+      {"ome": {"version": "0.9.dev1", "plate": {"rows": [{"name": "A"}, {"name": "B"}], "columns": [{"name": "1"}], "wells": [{"path": "C/1", "rowIndex": 0, "columnIndex": 0}]}}}
+    ]
+  },
+  {
     "code": "NZ-AX-001",
     "versions": ["0.9.dev1"],
     "spec": [

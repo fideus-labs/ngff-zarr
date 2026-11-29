@@ -442,10 +442,10 @@ def from_hcs_zarr(
 
     if validate:
         from .parse_metadata import _detect_version
-        from .validate import ValidationError, schema_problems
+        from .validate import ValidationError, group_problems
 
         version = _detect_version(root_attrs).value
-        if problems := schema_problems(root_attrs, version, model="plate"):
+        if problems := group_problems(root_attrs, version, model="plate"):
             raise ValidationError(problems)
 
     # Extract plate metadata
@@ -556,23 +556,6 @@ def from_hcs_zarr(
         field_count=field_count,
         name=name,
     )
-
-    if validate:
-        # Strict structural validation of the parsed plate, layered after the
-        # schema pass above (schema first, then structural). Per-well image
-        # rules run lazily in HCSPlate.get_well, where each well's own metadata
-        # is loaded. Imported lazily so the default validate=False path incurs
-        # no extra import cost. Unlike the image reader's structural pass, no
-        # >=0.4 version gate is needed here: these plate/well rules are
-        # version-agnostic and from_hcs_zarr only reads v0.4+ plates (there is
-        # no pre-0.4 plate layout to exempt).
-        from .structural_validation import (
-            ValidateOptions,
-            ValidationLevel,
-            validate_plate,
-        )
-
-        validate_plate(plate_metadata, ValidateOptions(level=ValidationLevel.STRICT))
 
     return HCSPlate(
         store, plate_metadata, well_cache_size, image_cache_size, validate=validate

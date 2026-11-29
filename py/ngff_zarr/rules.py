@@ -40,6 +40,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _axis_findings(ome),
             _dataset_findings(ome),
             _omero_findings(ome),
+            _plate_findings(ome),
             _transformation_findings(ome),
         )
         for code, message in findings
@@ -230,6 +231,37 @@ def _omero_findings(ome: dict) -> Iterator[Finding]:
                 "NGFF-OM-001",
                 f"{where}: the color {color!r} is not 6 hexadecimal digits",
             )
+
+
+def _plate_findings(ome: dict) -> Iterator[Finding]:
+    """Check that each well of a plate names a declared row and column, and
+    that its path and its indices name the same well."""
+    plate = ome.get("plate")
+    if not isinstance(plate, dict):
+        return
+    rows = [row.get("name") for row in _records(plate.get("rows"))]
+    columns = [column.get("name") for column in _records(plate.get("columns"))]
+    for w, well in enumerate(_records(plate.get("wells"))):
+        where = f"plate.wells[{w}]"
+        row, column = well.get("rowIndex"), well.get("columnIndex")
+        indexed = True
+        for code, index, names, field in (
+            ("NGFF-PL-004", row, rows, "rowIndex"),
+            ("NGFF-PL-005", column, columns, "columnIndex"),
+        ):
+            # JSON Schema's integer includes a number such as 0.0.
+            integral = isinstance(index, (int, float)) and not isinstance(index, bool)
+            if not (integral and index == int(index) and 0 <= index < len(names)):
+                indexed = False
+                yield code, f"{where}: {field} {index!r} is not an index of the plate"
+        path = well.get("path")
+        parts = path.split("/") if isinstance(path, str) else []
+        if len(parts) != 2 or parts[0] not in rows or parts[1] not in columns:
+            message = f"{where}: the path {path!r} is not a row name, '/', a column name"
+            yield "NGFF-PL-032", message
+        elif indexed and (rows.index(parts[0]), columns.index(parts[1])) != (row, column):
+            message = f"{where}: the path {path!r} and its indices name different wells"
+            yield "NGFF-PL-006", message
 
 
 def _transformation_findings(ome: dict) -> Iterator[Finding]:

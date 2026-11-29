@@ -27,8 +27,8 @@ Validation is **opt-in** on read and runs the official JSON Schema, then the
 rule table, on each group (see [[overview]]). Every check raises the same
 `ValidationError`. Its `problems` lists each way the metadata breaks the
 specification, as a `Problem` with a `code` (a rule code, or `schema` for the
-official JSON Schema), a `message` and the `path` of the group. The HCS rules
-raise a subclass that also carries `rule` and `location`.
+official JSON Schema), a `message` and the `path` of the group. The HCS well
+rule raises a subclass that also carries `rule` and `location`.
 
 ## Python
 
@@ -88,6 +88,5 @@ model?)`, which throws a `ValidationError`.
 | Validate on read | `from_ome_zarr(store, validate=True)` | `fromOmeZarr(store, { validate: true })` |
 | Attributes check | `validate` | `validate` |
 | Error type | `ValidationError` | `ValidationError` |
-| HCS plate rules | `validate_plate` | `validatePlate` |
-| HCS well rules | `validate_well` | `validateWell` |
-| Kept until removed | `validate_structural` (runs no rule), `SpecRule`, `ValidationLevel`, `ValidateOptions` | `validateStructural` (runs no rule), `SpecRule`, `ValidationLevel`, `ValidateOptions` |
+| HCS well rule | `validate_well` | `validateWell` |
+| Kept until removed | `validate_structural`, `validate_plate` (run no rule), `SpecRule`, `ValidationLevel`, `ValidateOptions` | `validateStructural`, `validatePlate` (run no rule), `SpecRule`, `ValidationLevel`, `ValidateOptions` |

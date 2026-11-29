@@ -26,11 +26,6 @@ fail parse_attributes/v0.4/core/invalid/label/missing_multiscales
 fail parse_attributes/v0.5/core/invalid/label/missing_multiscales
 fail parse_attributes/v0.6/core/invalid/label/missing_multiscales
 
-# A plate rule outside the rule table (well path against rows and columns).
-fail parse_attributes/v0.4/core/invalid/plate/well_path_has_column_before_row
-fail parse_attributes/v0.5/core/invalid/plate/well_path_has_column_before_row
-fail parse_attributes/v0.6/core/invalid/plate/well_path_has_column_before_row
-
 # A scene rule outside the rule table (coordinate system references), and an
 # 'ome' block with no metadata ngff-zarr recognises (missing_scene).
 fail parse_attributes/v0.6/core/invalid/scene/missing_scene

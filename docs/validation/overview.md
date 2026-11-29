@@ -58,13 +58,14 @@ for how to call validation, and [[parity]] for how both ports are kept equal.
 
 ## What is left of the structural pass
 
-The structural pass now runs only the two HCS rules,
-`plate-row-index-consistency` and `well-acquisition-missing`, through
-`validate_plate` / `validatePlate` and `validate_well` / `validateWell`, and
-the writers keep the two axis counts of the schema (2 to 5 axes, 2 or 3 of type
-`space`) because they do not run the schema. `validate_structural` /
-`validateStructural`, `SpecRule`, `ValidationLevel` and `ValidateOptions` stay
-until the structural API is removed; `validate_structural` runs no rule.
+The structural pass now runs only the HCS well rule `well-acquisition-missing`,
+through `validate_well` / `validateWell`, because it reads the plate beside the
+well; the plate rules are in the rule table. The writers also
+keep the two axis counts of the schema (2 to 5 axes, 2 or 3 of type `space`)
+because they do not run the schema. `validate_structural` /
+`validateStructural`, `validate_plate` / `validatePlate`, `SpecRule`,
+`ValidationLevel` and `ValidateOptions` stay until the structural API is
+removed; `validate_structural` and `validate_plate` run no rule.
 
 ## Out of scope
 

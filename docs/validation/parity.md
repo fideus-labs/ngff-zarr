@@ -44,7 +44,7 @@ corpus adds a third check: both ports refuse the same attribute documents
 
 ## The structural identifiers
 
-The structural pass keeps only the two HCS rules. Its `SpecRule` identifiers and
+The structural pass keeps only the HCS well rule. Its `SpecRule` identifiers and
 `ValidationLevel` values stay, pinned as identical literals in
 `py/test/test_structural_validation_parity.py` and
 `ts/test/structural_validation_parity_test.ts`, until the structural API is
@@ -66,8 +66,8 @@ removed:
 14. `plate-row-index-consistency`
 15. `well-acquisition-missing`
 
-Rules 1–9 and 11 are in the rule table and the JSON Schema; 10, 12 and 13 are
-removed (see [[rule-reference]]).
+Rules 1–9, 11 and 14 are in the rule table and the JSON Schema; 10, 12 and 13
+are removed (see [[rule-reference]]).
 
 Member spelling follows each language's convention: TypeScript uses a
 PascalCase const object (`SpecRule.AxisCount`, `ValidationLevel.Strict`),
