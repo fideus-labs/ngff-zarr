@@ -86,18 +86,12 @@ PRE_RFC4_VERSIONS = [
 # The canonical fail-fast evaluation order of the image/multiscales
 # orchestrator (validate_structural). Each entry is the SpecRule the
 # orchestrator must raise when that rule -- and every rule after it -- is
-# violated at once. GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL appears twice because
-# validate_per_dataset_scale_count and validate_transform_order both surface it
-# (positions 1 and 3). The axis rules are in the rule table and the JSON Schema.
-# The two HCS rules are absent: they are not part of the
+# violated at once. The axis and dataset rules are in the rule table and the
+# JSON Schema. The two HCS rules are absent: they are not part of the
 # image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
 # ome-namespace) run last in the orchestrator but are inert for the v0.4
 # metadata exercised here, so they never appear in the observed order.
 EXPECTED_EVALUATION_ORDER = [
-    SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,  # per-dataset scale count
-    SpecRule.SCALE_LENGTH_MISMATCH,
-    SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,  # transform order
-    SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST,
     SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
     SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
 ]
@@ -202,63 +196,20 @@ def test_orchestrator_evaluation_order():
     must equal :data:`EXPECTED_EVALUATION_ORDER`.
     """
     observed: list[SpecRule] = []
-    bad_omero = _omero("xyz")  # OMERO violation (stage 5), present until repaired
-
-    # Stage 1 -> per-dataset scale count. The axes are valid [c, z, y, x]
-    # (with an inconsistent-orientation violation lurking as the last rule).
-    # Dataset 0 has two scales, so the per-dataset-scale-count rule fires.
+    # Stage 1 -> OMERO color. The axes are valid [c, z, y, x] with an
+    # inconsistent-orientation violation lurking, and the channel color is not
+    # hexadecimal.
     metadata = Metadata(
         axes=_valid_axes_with_inconsistent_orientation(),
         datasets=[
-            Dataset(
-                path="0",
-                coordinateTransformations=[
-                    Scale([1.0, 1.0, 1.0]),
-                    Scale([1.0, 1.0, 1.0]),
-                ],
-            ),
-            Dataset(
-                path="1",
-                coordinateTransformations=[Scale([1.0, 2.0, 2.0, 2.0])],
-            ),
+            Dataset(path="0", coordinateTransformations=[Scale([1.0, 1.0, 1.0, 1.0])])
         ],
         coordinateTransformations=None,
     )
-    metadata.omero = bad_omero
+    metadata.omero = _omero("xyz")
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 2 -> SCALE_LENGTH_MISMATCH. Dataset 0 now has exactly one scale, but
-    # its length is 3 against 4 axes; a scale-after-translation (stage 3) lurks.
-    metadata.datasets[0].coordinateTransformations = [
-        Translation([0.0, 0.0, 0.0]),
-        Scale([1.0, 1.0, 1.0]),
-    ]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 3 -> transform order. Lengths fixed to 4; dataset 0's scale still
-    # follows a translation. Dataset 1 is made coarser-but-smaller so the
-    # dataset-order rule (stage 4) lurks behind the transform-order violation.
-    metadata.datasets[0].coordinateTransformations = [
-        Translation([0.0, 0.0, 0.0, 0.0]),
-        Scale([1.0, 1.0, 1.0, 1.0]),
-    ]
-    metadata.datasets[1].coordinateTransformations = [Scale([1.0, 0.5, 0.5, 0.5])]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 4 -> dataset order. Transform order fixed (scale before
-    # translation); dataset 1 is still coarser-but-smaller than dataset 0.
-    metadata.datasets[0].coordinateTransformations = [
-        Scale([1.0, 1.0, 1.0, 1.0]),
-        Translation([0.0, 0.0, 0.0, 0.0]),
-    ]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 5 -> OMERO color. Dataset order fixed (level 1 coarser-larger);
-    # only the bad OMERO color and the orientation violation remain.
-    metadata.datasets[1].coordinateTransformations = [Scale([1.0, 2.0, 2.0, 2.0])]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 6 -> orientation. OMERO color fixed; the y axis still declares a
+    # Stage 2 -> orientation. OMERO color fixed; the y axis still declares a
     # different orientation type than its spatial siblings.
     metadata.omero = _omero("00FF88")
     observed.append(_first_violated_rule(metadata))

@@ -180,21 +180,18 @@ test("fromOmeZarr - valid v0.4 image passes strict validation", async () => {
 test("fromOmeZarr - scale-length violation throws only when validating", async () => {
   // Corrupt the first level's scale to length 3 against the 2-axis (y, x)
   // image. This stays schema-valid (the scale still has >= 2 entries) but
-  // violates the structural scale-length MUST.
+  // breaks NGFF-CT-004.
   const metadata = buildValidImageMetadata();
   (
     metadata.datasets as Array<Record<string, unknown>>
   )[0].coordinateTransformations = [{ type: "scale", scale: [1.0, 1.0, 1.0] }];
   const store = await createImageStore(metadata);
 
-  // validate: true surfaces the structural violation. fromOmeZarr re-wraps the
-  // ValidationError in a generic Error, preserving its message text.
-  const error = await assertRejects(
+  await assertRejects(
     () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.ScaleLengthMismatch,
+    ValidationError,
+    "NGFF-CT-004",
   );
-  assertStringIncludes(error.message, "Spec rule [");
 
   // The same corrupted store reads cleanly when validation is disabled.
   const multiscales = await fromOmeZarr(store, { validate: false });
@@ -209,15 +206,17 @@ test("fromZarrAttrsV04 - structural validation gates a multi-digit minor version
   // detection does not (yet) admit a "0.10" store.
   const metadata = buildValidImageMetadata();
   metadata.version = "0.10";
-  (
-    metadata.datasets as Array<Record<string, unknown>>
-  )[0].coordinateTransformations = [{ type: "scale", scale: [1.0, 1.0, 1.0] }];
+  const omero = {
+    channels: [
+      { color: "xyz", window: { min: 0, max: 255, start: 0, end: 255 } },
+    ],
+  };
   const store = await createImageStore(metadata);
 
   const error = await assertRejects(
-    () => fromZarrAttrsV04({ multiscales: [metadata] }, store, true),
+    () => fromZarrAttrsV04({ multiscales: [metadata], omero }, store, true),
     Error,
-    SpecRule.ScaleLengthMismatch,
+    SpecRule.OmeroChannelColorFormat,
   );
   assertStringIncludes(error.message, "Spec rule [");
 
@@ -225,7 +224,7 @@ test("fromZarrAttrsV04 - structural validation gates a multi-digit minor version
   metadata.version = "0.3";
   const v03Store = await createImageStore(metadata);
   const result = await fromZarrAttrsV04(
-    { multiscales: [metadata] },
+    { multiscales: [metadata], omero },
     v03Store,
     true,
   );

@@ -45,9 +45,11 @@ function length(value: unknown): number | undefined {
  */
 export function ruleProblems(attributes: Json, version: string): Finding[] {
   const ome = ("ome" in attributes ? attributes.ome : attributes) as Json;
-  return [...axisFindings(ome), ...transformationFindings(ome)].filter(
-    ([code]) => RULES.get(code)!.versions.includes(version),
-  );
+  return [
+    ...axisFindings(ome),
+    ...datasetFindings(ome),
+    ...transformationFindings(ome),
+  ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
 
 /** The order axes take by type; any other type takes the channel's place. */
@@ -150,6 +152,103 @@ function axisCount(
   if (path) return undefined;
   const system = systems.get(name as string);
   return system === undefined ? undefined : length(system.axes);
+}
+
+/**
+ * The axes of a multiscales entry: its own up to 0.5, and from 0.6 those of
+ * the coordinate system its datasets map to.
+ */
+function entryAxes(entry: Json): Json[] {
+  if ("axes" in entry) return records(entry.axes);
+  for (const dataset of records(entry.datasets)) {
+    for (const transform of records(dataset.coordinateTransformations)) {
+      if (isRecord(transform.output)) {
+        const system = systemsOf(entry).get(transform.output.name as string);
+        return system === undefined ? [] : records(system.axes);
+      }
+    }
+  }
+  return [];
+}
+
+/** The vector of the first scale in `transforms`, sequences included. */
+function firstScale(transforms: Json[]): unknown[] | undefined {
+  for (const transform of transforms) {
+    const scale =
+      transform.type === "sequence"
+        ? firstScale(records(transform.transformations))
+        : transform.type === "scale"
+          ? transform.scale
+          : undefined;
+    if (Array.isArray(scale)) return scale;
+  }
+  return undefined;
+}
+
+/**
+ * Check the scale and translation of each dataset of each multiscales entry,
+ * and the order of its datasets.
+ */
+function* datasetFindings(ome: Json): Generator<Finding> {
+  for (const [m, entry] of records(ome.multiscales).entries()) {
+    const axes = entryAxes(entry);
+    const datasets = records(entry.datasets);
+    const levels: [string, Json][] = [
+      ["", entry],
+      ...datasets.map((dataset, d): [string, Json] => [
+        `datasets[${d}].`,
+        dataset,
+      ]),
+    ];
+    for (const [prefix, level] of levels) {
+      const where = `multiscales[${m}].${prefix}coordinateTransformations`;
+      const transforms = records(level.coordinateTransformations);
+      for (const transform of transforms) {
+        const kind = transform.type;
+        const vector =
+          kind === "scale" || kind === "translation"
+            ? transform[kind]
+            : undefined;
+        if (Array.isArray(vector) && vector.length !== axes.length) {
+          yield [
+            "NGFF-CT-004",
+            `${where}: ${kind} gives ${vector.length} values for ${axes.length} axes`,
+          ];
+        }
+      }
+      const kinds = transforms.map((transform) => transform.type);
+      const first = kinds.indexOf("translation");
+      if (first !== -1 && kinds.slice(first).includes("scale")) {
+        yield [
+          "NGFF-CT-003",
+          `${where}: a translation is listed before the scale`,
+        ];
+      }
+    }
+    // ponytail: the scales stand in for the array sizes the text orders;
+    // compare the array shapes once the rules read them.
+    const space = axes.flatMap((axis, i) => (axis.type === "space" ? [i] : []));
+    const scales = datasets.map((dataset) =>
+      firstScale(records(dataset.coordinateTransformations)),
+    );
+    for (let d = 1; d < scales.length; d++) {
+      const [finer, coarser] = [scales[d - 1], scales[d]];
+      if (
+        finer?.length &&
+        coarser?.length &&
+        space.some(
+          (i) =>
+            i < Math.min(finer.length, coarser.length) &&
+            (coarser[i] as number) < (finer[i] as number),
+        )
+      ) {
+        yield [
+          "NGFF-DS-001",
+          `multiscales[${m}].datasets[${d}]: a spatial scale is finer than in the dataset before`,
+        ];
+      }
+    }
+  }
 }
 
 /**

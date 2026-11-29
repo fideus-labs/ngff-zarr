@@ -25,7 +25,6 @@ from ngff_zarr import (
     to_ome_zarr,
     validate_structural,
 )
-from ngff_zarr.structural_validation import SpecRule, ValidationError
 from ngff_zarr.v06.zarr_metadata import (
     Axis,
     CoordinateSystem,
@@ -148,50 +147,6 @@ def _custom_sequence(path, transformations, output=INTRINSIC):
     )
 
 
-@pytest.mark.parametrize(
-    "transformations, rule",
-    [
-        pytest.param(
-            [Translation(translation=[0.0, 0.0, 0.0])],
-            SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-            id="no-scale",
-        ),
-        pytest.param(
-            [Scale(scale=[1.0, 1.0, 1.0]), Scale(scale=[2.0, 2.0, 2.0])],
-            SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-            id="two-scales",
-        ),
-        pytest.param(
-            [
-                Translation(translation=[0.0, 0.0, 0.0]),
-                Scale(scale=[1.0, 1.0, 1.0]),
-            ],
-            SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-            id="translation-before-scale",
-        ),
-    ],
-)
-def test_malformed_dataset_sequences_are_rejected(transformations, rule):
-    """The reduction renders the source sequence, it does not repair it.
-
-    A dataset sequence with no scale, with two, or with its translation ahead
-    of its scale is what ``validate_per_dataset_scale_count`` and
-    ``validate_transform_order`` exist to catch. Synthesizing a well-formed
-    scale-then-translation pair would make both inert at v0.6.
-    """
-    metadata = _metadata(
-        [
-            Dataset(
-                path="0",
-                coordinateTransformations=[_custom_sequence("0", transformations)],
-            )
-        ]
-    )
-    with pytest.raises(ValidationError) as exc_info:
-        validate_structural(metadata)
-    assert exc_info.value.rule == rule
-
-
 def test_axes_property_is_not_a_field():
     # `axes` must stay a property: a field would be serialized into the
     # multiscales entry, which carries `coordinateSystems` at v0.6.
@@ -202,57 +157,6 @@ def test_axes_property_is_not_a_field():
 
 
 # ── the rules still fire through the reduction ─────────────────────────────
-
-
-def test_scale_length_is_checked_inside_the_sequence():
-    metadata = _two_level_metadata(scales=((1.0, 1.0, 1.0), (2.0, 2.0)))
-
-    with pytest.raises(ValidationError) as excinfo:
-        validate_structural(metadata)
-
-    assert excinfo.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
-    assert (
-        excinfo.value.location
-        == "multiscales[0].datasets[1].coordinateTransformations[0]"
-    )
-
-
-def test_dataset_order_is_checked_inside_the_sequence():
-    metadata = _two_level_metadata(scales=((4.0, 4.0, 4.0), (1.0, 1.0, 1.0)))
-
-    with pytest.raises(ValidationError) as excinfo:
-        validate_structural(metadata)
-
-    assert excinfo.value.rule == SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST
-    assert excinfo.value.location == "multiscales[0].datasets[1]"
-
-
-def test_top_level_inter_system_transform_is_not_length_checked():
-    # A v0.6 multiscale-level transform maps between named coordinate systems,
-    # so its vectors are sized by *those* systems -- measuring them against the
-    # intrinsic axis count would be a false positive.
-    other = CoordinateSystem(name="other", axes=_axes("yx"))
-    metadata = _metadata(
-        [
-            Dataset(
-                path="0",
-                coordinateTransformations=[_sequence("0", [1.0] * 3, [0.0] * 3)],
-            )
-        ],
-        coordinate_systems=(other,),
-        coordinate_transformations=[
-            Scale(
-                scale=[2.0, 2.0],
-                input=CoordinateSystemIdentifier(name="other"),
-                output=CoordinateSystemIdentifier(name="other"),
-            )
-        ],
-    )
-
-    validate_structural(metadata)
-
-
-# ── end to end, through a store ────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(

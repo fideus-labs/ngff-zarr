@@ -12,10 +12,13 @@ export const NGFF_RULES: ReadonlyArray<NgffRule> = [
   { code: "NGFF-AX-003", versions: ["0.4", "0.5", "0.6"] },
   { code: "NGFF-AX-004", versions: ["0.4", "0.5", "0.6"] },
   { code: "NGFF-AX-005", versions: ["0.4", "0.5", "0.6"] },
+  { code: "NGFF-CT-003", versions: ["0.4", "0.5"] },
+  { code: "NGFF-CT-004", versions: ["0.4", "0.5"] },
   { code: "NGFF-CT-015", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-025", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-026", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-027", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-030", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-040", versions: ["0.6", "0.9.dev1"] },
+  { code: "NGFF-DS-001", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
 ];

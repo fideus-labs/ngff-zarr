@@ -216,8 +216,7 @@ def test_v05_pre_rfc4_orientation_reads_cleanly_when_validating(tmp_path):
 def test_scale_length_violation_raises_only_when_validating(tmp_path):
     store = _write_valid_2d_store(tmp_path / "valid.zarr")
     # Corrupt one dataset's scale to length 3 against the 2-axis (y, x) image.
-    # This stays schema-valid (scale has >= 2 entries) but violates the
-    # structural scale-length MUST.
+    # This stays schema-valid (scale has >= 2 entries) but breaks NGFF-CT-004.
     root = zarr.open_group(store, mode="r+")
     attrs = root.attrs.asdict()
     dataset0 = attrs["multiscales"][0]["datasets"][0]
@@ -226,10 +225,8 @@ def test_scale_length_violation_raises_only_when_validating(tmp_path):
             transform["scale"] = [1.0, 1.0, 1.0]
     root.attrs["multiscales"] = attrs["multiscales"]
 
-    # validate=True surfaces the structural violation as a ValidationError.
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-004"):
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
 
     # The same corrupted store reads cleanly when validation is disabled.
     multiscales = from_ngff_zarr(store, validate=False)

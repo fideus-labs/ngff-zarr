@@ -1374,30 +1374,3 @@ test("nested transforms are checked at the document's version", async () => {
     "between 2 and 5",
   );
 });
-
-test("global transforms may map between systems of other sizes", async () => {
-  const { validateScaleLength } =
-    await import("../src/utils/structural_validation.ts");
-  // At 0.6 a multiscale-level scale acts in the coordinate system it maps
-  // into, which need not have as many axes as the image.
-  const axes = ["t", "z", "y", "x"].map((name) =>
-    createAxis(name as "t" | "z" | "y" | "x", name === "t" ? "time" : "space"),
-  );
-  const world = createCoordinateSystem("world", axes.slice(1));
-  validateScaleLength(
-    {
-      axes,
-      datasets: [
-        {
-          path: "s0",
-          coordinateTransformations: [createScale([1, 1, 1, 1])],
-        },
-      ],
-      coordinateTransformations: [createScale([2, 2, 2])],
-      coordinateSystems: [createCoordinateSystem("intrinsic", axes), world],
-      name: "image",
-      version: "0.6",
-    } as never,
-    "0.6",
-  );
-});

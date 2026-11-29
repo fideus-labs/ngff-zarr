@@ -23,20 +23,15 @@ import { assertEquals, assertInstanceOf, assertThrows } from "./_assert.ts";
 import {
   SpecRule,
   validateAxisCount,
-  validateDatasetOrder,
   validateOmeroColorHex,
-  validatePerDatasetScaleCount,
-  validateScaleLength,
   validateSpatialAxisOrder,
   validateStructural,
-  validateTransformOrder,
   ValidationError,
   ValidationLevel,
 } from "../src/utils/structural_validation.ts";
 import {
   type Axis,
   createScale,
-  createTranslation,
   type Metadata,
   type Omero,
 } from "../src/types/zarr_metadata.ts";
@@ -154,117 +149,6 @@ test("validateSpatialAxisOrder - rejects too many space axes", () => {
   );
 });
 
-test("validatePerDatasetScaleCount - accepts one scale per level", () => {
-  validatePerDatasetScaleCount(buildValidMetadata());
-});
-
-test("validatePerDatasetScaleCount - rejects zero or two scales", () => {
-  const zeroScales = buildValidMetadata();
-  zeroScales.datasets[0].coordinateTransformations = [
-    createTranslation([0.0, 0.0, 0.0]),
-  ];
-  assertRuleViolation(
-    () => validatePerDatasetScaleCount(zeroScales),
-    SpecRule.GlobalCoordTransformAfterPerLevel,
-    "multiscales[0].datasets[0].coordinateTransformations",
-  );
-
-  const twoScales = buildValidMetadata();
-  twoScales.datasets[0].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0]),
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  assertRuleViolation(
-    () => validatePerDatasetScaleCount(twoScales),
-    SpecRule.GlobalCoordTransformAfterPerLevel,
-    "multiscales[0].datasets[0].coordinateTransformations",
-  );
-});
-
-test("validateScaleLength - accepts matching global and per-level", () => {
-  const metadata = buildValidMetadata();
-  validateScaleLength(metadata);
-  // A correctly sized global scale (length == axis count) is also accepted.
-  metadata.coordinateTransformations = [createScale([1.0, 1.0, 1.0])];
-  validateScaleLength(metadata);
-});
-
-test("validateScaleLength - rejects a short per-dataset scale", () => {
-  // A length-2 dataset scale against 3 axes.
-  const metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [createScale([1.0, 1.0])];
-  assertRuleViolation(
-    () => validateScaleLength(metadata),
-    SpecRule.ScaleLengthMismatch,
-    "multiscales[0].datasets[0].coordinateTransformations[0]",
-  );
-});
-
-test("validateScaleLength - rejects a short global scale", () => {
-  // A length-2 global scale against 3 axes.
-  const metadata = buildValidMetadata();
-  metadata.coordinateTransformations = [createScale([1.0, 1.0])];
-  assertRuleViolation(
-    () => validateScaleLength(metadata),
-    SpecRule.ScaleLengthMismatch,
-    "multiscales[0].coordinateTransformations[0]",
-  );
-});
-
-test("validateTransformOrder - accepts a scale then translation", () => {
-  const metadata = buildValidMetadata();
-  validateTransformOrder(metadata);
-  // A translation following its scale is valid.
-  metadata.datasets[0].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0]),
-    createTranslation([0.0, 0.0, 0.0]),
-  ];
-  validateTransformOrder(metadata);
-});
-
-test("validateTransformOrder - rejects a scale after a translation", () => {
-  // A scale after a translation: a translation must follow its scale.
-  const metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [
-    createTranslation([0.0, 0.0, 0.0]),
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  assertRuleViolation(
-    () => validateTransformOrder(metadata),
-    SpecRule.GlobalCoordTransformAfterPerLevel,
-    "multiscales[0].datasets[0].coordinateTransformations[1]",
-  );
-});
-
-test("validateDatasetOrder - accepts finest-to-coarsest order", () => {
-  validateDatasetOrder(buildValidMetadata());
-});
-
-test("validateDatasetOrder - rejects a finer scale at a coarser level", () => {
-  // The second (coarser) level has a finer spatial scale than the first.
-  const metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [
-    createScale([1.0, 2.0, 2.0]),
-  ];
-  metadata.datasets[1].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  const error = assertThrows(
-    () => validateDatasetOrder(metadata),
-    ValidationError,
-  );
-  assertEquals(error.rule, SpecRule.DatasetOrderHighestToLowest);
-  assertEquals(error.location, "multiscales[0].datasets[1]");
-  // Whole-number float scales render Python-style (`1.0`, not `1`) so the
-  // message is byte-for-byte identical to the Python port (locks parity).
-  assertEquals(
-    error.message,
-    "Spec rule [dataset-order-highest-to-lowest] violated: Datasets must " +
-      "be ordered finest to coarsest; dataset 1 has spatial scale 1.0 on " +
-      "axis 'y', smaller than dataset 0's 2.0.",
-  );
-});
-
 test("validateOmeroColorHex - accepts absent omero and valid hex", () => {
   validateOmeroColorHex(buildValidMetadata()); // omero is undefined
   const metadata = buildValidMetadata();
@@ -331,28 +215,10 @@ test("validateStructural - accepts the valid baseline", () => {
   validateStructural(buildValidMetadata(), { level: ValidationLevel.Strict });
 });
 
-test("validateStructural - is fail-fast in canonical rule order", () => {
-  // Two independent violations: dataset-order (rule 8) and omero-color (9).
-  const metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [
-    createScale([1.0, 2.0, 2.0]),
-  ];
-  metadata.datasets[1].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  metadata.omero = makeOmero("xyz");
-  const error = assertThrows(
-    () => validateStructural(metadata),
-    ValidationError,
-  );
-  // Fail-fast reports the earlier-ordered rule, not the OMERO color.
-  assertEquals(error.rule, SpecRule.DatasetOrderHighestToLowest);
-});
-
 test("validateStructural - default is strict; schema_only skips", () => {
-  // A single axis is a clear axis-count violation under strict...
+  // A non-hex channel color is a clear violation under strict...
   const metadata = buildValidMetadata();
-  metadata.axes = [{ name: "x", type: "space", unit: undefined }];
+  metadata.omero = makeOmero("xyz");
   // ...with no options the default strict level runs the rules and rejects it,
   // confirming the documented default; an explicit strict rejects it too.
   assertThrows(() => validateStructural(metadata), ValidationError);
@@ -381,16 +247,16 @@ test("validateStructural - option defaults: strict, allowUnknownFields true", ()
   // Python): a structural violation is still reported under its default-true
   // value and when explicitly disabled.
   const invalid = buildValidMetadata();
-  invalid.datasets[0].coordinateTransformations = [createScale([1.0, 1.0])];
+  invalid.omero = makeOmero("xyz");
   assertRuleViolation(
     () => validateStructural(invalid, { allowUnknownFields: true }),
-    SpecRule.ScaleLengthMismatch,
-    "multiscales[0].datasets[0].coordinateTransformations[0]",
+    SpecRule.OmeroChannelColorFormat,
+    "multiscales[0].omero.channels[0].color",
   );
   assertRuleViolation(
     () => validateStructural(invalid, { allowUnknownFields: false }),
-    SpecRule.ScaleLengthMismatch,
-    "multiscales[0].datasets[0].coordinateTransformations[0]",
+    SpecRule.OmeroChannelColorFormat,
+    "multiscales[0].omero.channels[0].color",
   );
 });
 

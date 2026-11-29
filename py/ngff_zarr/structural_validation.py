@@ -93,7 +93,7 @@ from .validate import Problem
 from .validate import ValidationError as _ProblemsError
 
 if TYPE_CHECKING:
-    from .v04.zarr_metadata import Axis, Dataset, Metadata, Plate, Transform, Well
+    from .v04.zarr_metadata import Axis, Metadata, Plate, Well
 
 
 class SpecRule(StrEnum):
@@ -175,152 +175,33 @@ class ValidationError(_ProblemsError):
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
 
 
-def _transform_len_mismatch(
-    transform: Transform, axes_len: int
-) -> tuple[str, int] | None:
-    """Check one coordinate transform's vector length against the axis count.
-
-    Centralizes the length invariant shared by the global and per-dataset
-    coordinate-transformation checks (see
-    :attr:`SpecRule.SCALE_LENGTH_MISMATCH`), so the rule lives in one place.
-
-    Returns ``("scale", actual_len)`` or ``("translation", actual_len)`` when
-    the transform's vector length disagrees with ``axes_len``; otherwise
-    returns ``None``. Transforms that carry no length-bearing vector (e.g.
-    ``identity``) are ignored and return ``None``.
-    """
-    if transform.type == "scale":
-        actual_len = len(transform.scale)
-        if actual_len != axes_len:
-            return ("scale", actual_len)
-    elif transform.type == "translation":
-        actual_len = len(transform.translation)
-        if actual_len != axes_len:
-            return ("translation", actual_len)
-    return None
-
-
-def _first_scale_vector(dataset: Dataset) -> list[float] | None:
-    """Return the first ``scale`` vector in a dataset, or ``None`` if absent.
-
-    Used by :func:`validate_dataset_order` to compare adjacent multiscale
-    levels without re-deriving the per-dataset ``scale`` lookup.
-    """
-    for transform in dataset.coordinateTransformations:
-        if transform.type == "scale":
-            return transform.scale
-    return None
-
-
 @dataclass(frozen=True)
 class _MetadataView:
     """A ``coordinateSystems`` metadata rendered in the flat v0.4 shape.
 
     Exposes exactly the attributes the rules read, and nothing more: it is a
-    view for validation, never written back or serialized. A real
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata` is not the carrier because
-    its ``version`` defaults to ``"0.4"``, which would state a version the
-    v0.6 model deliberately does not carry -- from v0.5 on the spec version
-    lives in the group-level ``ome`` namespace, not in the multiscale entry.
-    Here ``version`` is ``None``, which is what leaves ``zarr-format`` and
-    ``ome-namespace`` inert on a v0.6 document.
+    view for validation, never written back or serialized. Its ``version`` is
+    ``None`` when the v0.6 model carries none, which is what leaves
+    ``zarr-format`` and ``ome-namespace`` inert on a v0.6 document.
     """
 
     axes: list[Axis]
-    datasets: list[Dataset]
-    coordinateTransformations: list[Transform] | None
     omero: Any
     version: str | None
     extra: dict
 
 
-def _dataset_transforms(dataset: Any, axes_len: int) -> list:
-    """Render one RFC-5 dataset's transform in the flat v0.4 shape.
-
-    From 0.6 a dataset carries a single transformation mapping its array to the
-    intrinsic coordinate system: an ``identity``, a ``scale``, or a ``sequence``
-    of a ``scale`` and a ``translation``. Only an ``identity`` is synthesized,
-    into the unit scale and zero translation it stands for. Every other form is
-    rendered in source order, one entry per ``scale`` or ``translation`` found,
-    so a dataset carrying no scale, two scales, or a translation ahead of its
-    scale still reaches :func:`validate_per_dataset_scale_count` and
-    :func:`validate_transform_order`.
-
-    Vectors are taken verbatim, never padded or truncated, so a wrong-length
-    one still reaches :func:`validate_scale_length`.
-    """
-    from .v04.zarr_metadata import Scale, Translation
-
-    def render(transform: Any) -> list:
-        kind = getattr(transform, "type", None)
-        if kind == "scale":
-            return [Scale(scale=transform.scale)]
-        if kind == "translation":
-            return [Translation(translation=transform.translation)]
-        if kind == "identity":
-            return [
-                Scale(scale=[1.0] * axes_len),
-                Translation(translation=[0.0] * axes_len),
-            ]
-        if kind == "sequence":
-            rendered = []
-            for sub_transform in transform.transformations:
-                rendered.extend(render(sub_transform))
-            return rendered
-        return []
-
-    rendered = []
-    for transform in dataset.coordinateTransformations:
-        rendered.extend(render(transform))
-    return rendered
-
-
 def _flat_model(metadata: Any) -> Any:
     """Return ``metadata`` in the flat v0.4 shape the rules are written against.
 
-    v0.4 and v0.5 metadata already carry a flat ``axes`` list and per-dataset
-    ``scale``/``translation`` transforms, and are returned unchanged -- so this
-    is a no-op for them, and idempotent for a view it built itself.
-
-    At v0.6 (RFC-5) the axes live in ``coordinateSystems`` and each dataset
-    carries one transform mapping its array to the intrinsic system. That
-    transform is rendered as the flat list of ``scale`` and ``translation``
-    entries it contains, in source order (see :func:`_dataset_transforms`), so
-    the per-dataset rules read what the document actually declares.
-
-    The TypeScript port reaches its structural pass differently: its v0.6
-    reader replaces each dataset's transform with the single
-    ``[scale, translation]`` pair ``extractScaleTranslation`` composes, so the
-    per-dataset shape rules cannot fire there. This port is the stricter of the
-    two at v0.6. The parity contract in ``docs/validation/parity.md`` covers
-    the rule identifiers, levels, and evaluation order, all unchanged.
-
-    The presence of ``coordinateSystems`` is what marks the v0.6 model: it also
-    exposes ``axes``, as a property returning the intrinsic system's axes.
-
-    The multiscale-level ``coordinateTransformations`` are dropped from the
-    view. At v0.6 they map between *named* coordinate systems whose axis counts
-    need not match the intrinsic system's, so the global-transform arm of
-    :func:`validate_scale_length` -- which measures every vector against the
-    intrinsic axis count -- does not apply to them.
+    v0.4 and v0.5 metadata already carry a flat ``axes`` list and are returned
+    unchanged. At v0.6 the axes live in ``coordinateSystems``; the model's
+    ``axes`` property returns those of the intrinsic system.
     """
     if not getattr(metadata, "coordinateSystems", None):
         return metadata
-
-    from .v04.zarr_metadata import Dataset
-
-    axes = metadata.axes
-    datasets = [
-        Dataset(
-            path=dataset.path,
-            coordinateTransformations=_dataset_transforms(dataset, len(axes)),
-        )
-        for dataset in metadata.datasets
-    ]
     return _MetadataView(
-        axes=axes,
-        datasets=datasets,
-        coordinateTransformations=None,
+        axes=metadata.axes,
         omero=metadata.omero,
         version=getattr(metadata, "version", None),
         extra=getattr(metadata, "extra", {}),
@@ -438,152 +319,6 @@ def validate_spatial_axis_order(
             f"OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; found {count}.",
             "multiscales[0].axes",
         )
-
-
-def validate_per_dataset_scale_count(metadata: Metadata) -> None:
-    """Validate that each dataset defines exactly one ``scale`` transform.
-
-    Every dataset's ``coordinateTransformations`` must contain exactly one
-    ``scale`` (the per-level voxel size). v0.6 metadata is reduced first (see
-    :func:`_flat_model`), so a dataset whose transform is an ``identity`` reads
-    as the unit scale that identity implies. This shares the per-dataset
-    coordinate-transform-shape rule identifier
-    (:attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL`); there is no
-    dedicated identifier for the scale count.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL` when a
-        dataset has zero or more than one ``scale`` transform; location
-        ``multiscales[0].datasets[i].coordinateTransformations``.
-    """
-    metadata = _flat_model(metadata)
-    for i, dataset in enumerate(metadata.datasets):
-        scale_count = sum(
-            1 for t in dataset.coordinateTransformations if t.type == "scale"
-        )
-        if scale_count != 1:
-            raise ValidationError(
-                SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-                f"Each dataset must define exactly one 'scale' coordinate "
-                f"transformation; dataset {i} has {scale_count}.",
-                f"multiscales[0].datasets[{i}].coordinateTransformations",
-            )
-
-
-def validate_scale_length(metadata: Metadata) -> None:
-    """Validate coordinate-transform vector lengths against the axis count.
-
-    Every ``scale`` and ``translation`` vector -- in the global
-    ``coordinateTransformations`` (if present) and in each dataset -- must have
-    exactly one entry per axis. The first mismatch, scanned global-then-
-    per-dataset, is reported. The length invariant itself lives in
-    :func:`_transform_len_mismatch`.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.SCALE_LENGTH_MISMATCH` for the first transform
-        whose vector length disagrees with ``len(metadata.axes)``; location
-        identifies the offending transform.
-    """
-    metadata = _flat_model(metadata)
-    axes_len = len(metadata.axes)
-    if metadata.coordinateTransformations:
-        for j, transform in enumerate(metadata.coordinateTransformations):
-            mismatch = _transform_len_mismatch(transform, axes_len)
-            if mismatch is not None:
-                kind, actual_len = mismatch
-                raise ValidationError(
-                    SpecRule.SCALE_LENGTH_MISMATCH,
-                    f"Global '{kind}' transform has length {actual_len}, but "
-                    f"there are {axes_len} axes; lengths must match.",
-                    f"multiscales[0].coordinateTransformations[{j}]",
-                )
-    for i, dataset in enumerate(metadata.datasets):
-        for j, transform in enumerate(dataset.coordinateTransformations):
-            mismatch = _transform_len_mismatch(transform, axes_len)
-            if mismatch is not None:
-                kind, actual_len = mismatch
-                raise ValidationError(
-                    SpecRule.SCALE_LENGTH_MISMATCH,
-                    f"Dataset {i} '{kind}' transform has length {actual_len}, "
-                    f"but there are {axes_len} axes; lengths must match.",
-                    f"multiscales[0].datasets[{i}].coordinateTransformations[{j}]",
-                )
-
-
-def validate_transform_order(metadata: Metadata) -> None:
-    """Validate coordinate-transform ordering within each dataset.
-
-    Within a dataset's ``coordinateTransformations``, a ``translation`` (if
-    present) must follow its ``scale`` -- a ``scale`` must never appear after a
-    ``translation``.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL` for the
-        first dataset where a ``scale`` follows a ``translation``; location
-        identifies the offending ``scale``.
-    """
-    metadata = _flat_model(metadata)
-    for i, dataset in enumerate(metadata.datasets):
-        seen_translation = False
-        for j, transform in enumerate(dataset.coordinateTransformations):
-            if transform.type == "translation":
-                seen_translation = True
-            elif transform.type == "scale" and seen_translation:
-                raise ValidationError(
-                    SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-                    f"In dataset {i}, a 'scale' transform must not follow a "
-                    f"'translation'; a translation must follow its scale.",
-                    f"multiscales[0].datasets[{i}].coordinateTransformations[{j}]",
-                )
-
-
-def validate_dataset_order(metadata: Metadata) -> None:
-    """Validate that datasets are ordered finest to coarsest.
-
-    Multiscale datasets must be listed from highest resolution (finest, i.e.
-    smallest spatial ``scale``) to lowest (coarsest). For each adjacent pair,
-    the later level's ``scale`` must not be smaller than the earlier level's on
-    any ``space`` axis. Pairs whose ``scale`` vectors are missing or too short
-    to index a spatial axis are skipped -- those shapes are the concern of
-    :func:`validate_per_dataset_scale_count` and :func:`validate_scale_length`
-    -- so this rule never raises ``IndexError``.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST` for the first
-        adjacent pair whose later (coarser) level has a smaller spatial scale;
-        location ``multiscales[0].datasets[i+1]``.
-    """
-    metadata = _flat_model(metadata)
-    space_indices = [i for i, ax in enumerate(metadata.axes) if ax.type == "space"]
-    datasets = metadata.datasets
-    for i in range(len(datasets) - 1):
-        finer = _first_scale_vector(datasets[i])
-        coarser = _first_scale_vector(datasets[i + 1])
-        if finer is None or coarser is None:
-            continue
-        for axis_index in space_indices:
-            if axis_index >= len(finer) or axis_index >= len(coarser):
-                # Scale too short to compare this axis: another rule's
-                # concern. Skip so we never raise IndexError here.
-                continue
-            if coarser[axis_index] < finer[axis_index]:
-                axis_name = metadata.axes[axis_index].name
-                raise ValidationError(
-                    SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST,
-                    f"Datasets must be ordered finest to coarsest; dataset "
-                    f"{i + 1} has spatial scale {coarser[axis_index]} on axis "
-                    f"'{axis_name}', smaller than dataset {i}'s "
-                    f"{finer[axis_index]}.",
-                    f"multiscales[0].datasets[{i + 1}]",
-                )
 
 
 def validate_omero_color_hex(metadata: Metadata) -> None:
@@ -922,18 +657,14 @@ def validate_structural(
 
     The rules run in this order:
 
-    1. :func:`validate_per_dataset_scale_count`
-    2. :func:`validate_scale_length`
-    3. :func:`validate_transform_order`
-    4. :func:`validate_dataset_order`
-    5. :func:`validate_omero_color_hex`
-    6. :func:`validate_axis_orientation`
-    7. :func:`validate_zarr_format_for_version`
-    8. :func:`validate_ome_namespace`
+    1. :func:`validate_omero_color_hex`
+    2. :func:`validate_axis_orientation`
+    3. :func:`validate_zarr_format_for_version`
+    4. :func:`validate_ome_namespace`
 
-    Rules 7 and 8 are the OME-Zarr v0.5 namespacing checks; they fire only for
-    v0.5 metadata and are inert (a no-op) for v0.4. The axis rules are in the
-    rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
+    Rules 3 and 4 are the OME-Zarr v0.5 namespacing checks; they fire only for
+    v0.5 metadata and are inert (a no-op) for v0.4. The axis and dataset rules
+    are in the rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
 
     Parameters
     ----------
@@ -976,10 +707,6 @@ def validate_structural(
     if options.level == ValidationLevel.SCHEMA_ONLY:
         return
     metadata = _flat_model(metadata)
-    validate_per_dataset_scale_count(metadata)
-    validate_scale_length(metadata)
-    validate_transform_order(metadata)
-    validate_dataset_order(metadata)
     validate_omero_color_hex(metadata)
     validate_axis_orientation(metadata, version)
     validate_zarr_format_for_version(metadata)

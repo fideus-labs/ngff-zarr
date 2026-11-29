@@ -91,18 +91,12 @@ const PRE_RFC4_VERSIONS: string[] = SUPPORTED_VERSIONS.map(
 // The canonical fail-fast evaluation order of the image/multiscales
 // orchestrator (validateStructural). Each entry is the SpecRule the
 // orchestrator must raise when that rule -- and every rule after it -- is
-// violated at once. GlobalCoordTransformAfterPerLevel appears twice because
-// validatePerDatasetScaleCount and validateTransformOrder both surface it
-// (positions 1 and 3). The axis rules are in the rule table and the JSON
-// Schema. The two HCS rules are absent: they are not part of the
+// violated at once. The axis and dataset rules are in the rule table and the
+// JSON Schema. The two HCS rules are absent: they are not part of the
 // image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
 // ome-namespace) run last in the orchestrator but are inert for the v0.4
 // metadata exercised here, so they never appear in the observed order.
 const EXPECTED_EVALUATION_ORDER: SpecRule[] = [
-  SpecRule.GlobalCoordTransformAfterPerLevel, // per-dataset scale count
-  SpecRule.ScaleLengthMismatch,
-  SpecRule.GlobalCoordTransformAfterPerLevel, // transform order
-  SpecRule.DatasetOrderHighestToLowest,
   SpecRule.OmeroChannelColorFormat,
   SpecRule.AxisOrientationAnatomicalType,
 ];
@@ -209,9 +203,11 @@ test("ValidationLevel manifest and default", () => {
       { name: "y", type: "space", unit: undefined },
       { name: "x", type: "space", unit: undefined },
     ],
-    datasets: [{ path: "0", coordinateTransformations: [createScale([1.0])] }],
+    datasets: [
+      { path: "0", coordinateTransformations: [createScale([1.0, 1.0])] },
+    ],
     coordinateTransformations: undefined,
-    omero: undefined,
+    omero: makeOmero("xyz"),
     name: "image",
     version: "0.4",
   };
@@ -231,69 +227,25 @@ test("validateStructural evaluates rules in canonical order", () => {
   // is evaluated strictly before every rule after it. The observed sequence
   // must equal EXPECTED_EVALUATION_ORDER.
   const observed: SpecRule[] = [];
-  const badOmero = makeOmero("xyz"); // OMERO violation (stage 5), until repaired
-
-  // Stage 1 -> per-dataset scale count. The axes are valid [c, z, y, x]
-  // (with an inconsistent-orientation violation lurking as the last rule).
-  // Dataset 0 has two scales, so the per-dataset-scale-count rule fires.
+  // Stage 1 -> OMERO color. The axes are valid [c, z, y, x] with an
+  // inconsistent-orientation violation lurking, and the channel color is not
+  // hexadecimal.
   const metadata: Metadata = {
     axes: validAxesWithInconsistentOrientation(),
     datasets: [
       {
         path: "0",
-        coordinateTransformations: [
-          createScale([1.0, 1.0, 1.0]),
-          createScale([1.0, 1.0, 1.0]),
-        ],
-      },
-      {
-        path: "1",
-        coordinateTransformations: [createScale([1.0, 2.0, 2.0, 2.0])],
+        coordinateTransformations: [createScale([1.0, 1.0, 1.0, 1.0])],
       },
     ],
     coordinateTransformations: undefined,
-    omero: badOmero,
+    omero: makeOmero("xyz"),
     name: "image",
     version: "0.4",
   };
   observed.push(firstViolatedRule(metadata));
 
-  // Stage 2 -> ScaleLengthMismatch. Dataset 0 now has exactly one scale, but a
-  // length-3 vector against 4 axes; a scale-after-translation (stage 3) lurks.
-  metadata.datasets[0].coordinateTransformations = [
-    createTranslation([0.0, 0.0, 0.0]),
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  observed.push(firstViolatedRule(metadata));
-
-  // Stage 3 -> transform order. Lengths fixed to 4; dataset 0's scale still
-  // follows a translation. Dataset 1 is made coarser-but-smaller so the
-  // dataset-order rule (stage 4) lurks behind the transform-order violation.
-  metadata.datasets[0].coordinateTransformations = [
-    createTranslation([0.0, 0.0, 0.0, 0.0]),
-    createScale([1.0, 1.0, 1.0, 1.0]),
-  ];
-  metadata.datasets[1].coordinateTransformations = [
-    createScale([1.0, 0.5, 0.5, 0.5]),
-  ];
-  observed.push(firstViolatedRule(metadata));
-
-  // Stage 4 -> dataset order. Transform order fixed (scale before
-  // translation); dataset 1 is still coarser-but-smaller than dataset 0.
-  metadata.datasets[0].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0, 1.0]),
-    createTranslation([0.0, 0.0, 0.0, 0.0]),
-  ];
-  observed.push(firstViolatedRule(metadata));
-
-  // Stage 5 -> OMERO color. Dataset order fixed (level 1 coarser-larger); only
-  // the bad OMERO color and the orientation violation remain.
-  metadata.datasets[1].coordinateTransformations = [
-    createScale([1.0, 2.0, 2.0, 2.0]),
-  ];
-  observed.push(firstViolatedRule(metadata));
-
-  // Stage 6 -> orientation. OMERO color fixed; the y axis still declares a
+  // Stage 2 -> orientation. OMERO color fixed; the y axis still declares a
   // different orientation type than its spatial siblings.
   metadata.omero = makeOmero("00FF88");
   observed.push(firstViolatedRule(metadata));

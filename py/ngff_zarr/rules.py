@@ -12,6 +12,7 @@ schema enforces.
 
 import json
 from collections.abc import Iterator
+from itertools import pairwise
 
 import numpy as np
 from importlib_resources import files
@@ -34,7 +35,11 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
     ome = attributes.get("ome", attributes)
     return [
         (code, message)
-        for findings in (_axis_findings(ome), _transformation_findings(ome))
+        for findings in (
+            _axis_findings(ome),
+            _dataset_findings(ome),
+            _transformation_findings(ome),
+        )
         for code, message in findings
         if version in RULES[code]["versions"]
     ]
@@ -121,6 +126,82 @@ def _axis_findings(ome: dict) -> Iterator[Finding]:
                 f"{where}: the axes are not ordered time, channel or custom, space"
             )
             yield "NGFF-AX-005", message
+
+
+def _entry_axes(entry: dict) -> list[dict]:
+    """The axes of a multiscales entry: its own up to 0.5, and from 0.6 those
+    of the coordinate system its datasets map to."""
+    if "axes" in entry:
+        return _records(entry["axes"])
+    for dataset in _records(entry.get("datasets")):
+        for transform in _records(dataset.get("coordinateTransformations")):
+            output = transform.get("output")
+            if isinstance(output, dict):
+                system = _systems(entry).get(output.get("name"))
+                return _records(system.get("axes")) if system else []
+    return []
+
+
+def _first_scale(transforms: list[dict]) -> list | None:
+    """The vector of the first scale in ``transforms``, sequences included."""
+    for transform in transforms:
+        if transform.get("type") == "sequence":
+            scale = _first_scale(_records(transform.get("transformations")))
+        elif transform.get("type") == "scale":
+            scale = transform.get("scale")
+        else:
+            continue
+        if isinstance(scale, list):
+            return scale
+    return None
+
+
+def _dataset_findings(ome: dict) -> Iterator[Finding]:
+    """Check the scale and translation of each dataset of each multiscales
+    entry, and the order of its datasets."""
+    for m, entry in enumerate(_records(ome.get("multiscales"))):
+        axes = _entry_axes(entry)
+        datasets = _records(entry.get("datasets"))
+        levels = [("", entry)] + [
+            (f"datasets[{d}].", dataset) for d, dataset in enumerate(datasets)
+        ]
+        for prefix, level in levels:
+            where = f"multiscales[{m}].{prefix}coordinateTransformations"
+            transforms = _records(level.get("coordinateTransformations"))
+            for transform in transforms:
+                kind = transform.get("type")
+                vector = (
+                    transform.get(kind) if kind in ("scale", "translation") else None
+                )
+                if isinstance(vector, list) and len(vector) != len(axes):
+                    message = f"{where}: {kind} gives {len(vector)} values for {len(axes)} axes"
+                    yield "NGFF-CT-004", message
+            kinds = [transform.get("type") for transform in transforms]
+            if (
+                "translation" in kinds
+                and "scale" in kinds[kinds.index("translation") :]
+            ):
+                yield (
+                    "NGFF-CT-003",
+                    f"{where}: a translation is listed before the scale",
+                )
+        # ponytail: the scales stand in for the array sizes the text orders;
+        # compare the array shapes once the rules read them.
+        space = [i for i, axis in enumerate(axes) if axis.get("type") == "space"]
+        scales = [
+            _first_scale(_records(d.get("coordinateTransformations"))) for d in datasets
+        ]
+        for d, (finer, coarser) in enumerate(pairwise(scales), start=1):
+            if (
+                finer
+                and coarser
+                and any(
+                    i < min(len(finer), len(coarser)) and coarser[i] < finer[i]
+                    for i in space
+                )
+            ):
+                message = f"multiscales[{m}].datasets[{d}]: a spatial scale is finer than in the dataset before"
+                yield "NGFF-DS-001", message
 
 
 def _transformation_findings(ome: dict) -> Iterator[Finding]:

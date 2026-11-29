@@ -26,10 +26,7 @@
 
 import {
   type Axis,
-  type Dataset,
   type Metadata,
-  type Transform,
-  type V06Transform,
   validateColor,
 } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
@@ -43,7 +40,6 @@ import {
   isRfc3AxisModelAllowed,
   isRfc4OrientationEnforced,
   isV06Version,
-  NgffVersion,
 } from "../types/supported_versions.ts";
 
 /**
@@ -159,56 +155,6 @@ export class ValidationError extends ProblemsError {
 }
 
 /**
- * Check one coordinate transform's vector length against the axis count.
- *
- * Centralizes the length invariant shared by the global and per-dataset
- * coordinate-transformation checks (see {@link SpecRule.ScaleLengthMismatch}),
- * so the rule lives in one place. Transforms that carry no length-bearing
- * vector are ignored.
- *
- * @param transform - The coordinate transform to inspect.
- * @param axesLen - The expected vector length (the axis count).
- * @returns `["scale", actual]` or `["translation", actual]` when the
- * transform's vector length disagrees with `axesLen`; otherwise `null`.
- */
-function transformLenMismatch(
-  transform: Transform | V06Transform,
-  axesLen: number,
-): [kind: string, actual: number] | null {
-  if (transform.type === "scale") {
-    const actual = transform.scale.length;
-    if (actual !== axesLen) {
-      return ["scale", actual];
-    }
-  } else if (transform.type === "translation") {
-    const actual = transform.translation.length;
-    if (actual !== axesLen) {
-      return ["translation", actual];
-    }
-  }
-  return null;
-}
-
-/**
- * Return the first `scale` vector in a dataset, or `null` if none is present.
- *
- * Lets {@link validateDatasetOrder} compare adjacent multiscale levels without
- * re-deriving the per-dataset `scale` lookup.
- *
- * @param dataset - The dataset whose coordinate transforms are scanned.
- * @returns The first `scale` transform's vector, or `null` when the dataset
- * declares no `scale` transform.
- */
-function firstScaleVector(dataset: Dataset): number[] | null {
-  for (const transform of dataset.coordinateTransformations) {
-    if (transform.type === "scale") {
-      return transform.scale;
-    }
-  }
-  return null;
-}
-
-/**
  * The v0.6 `axes` schema is a `oneOf`: either 2 or 3 `space` axes, or two or
  * more `array` axes. An RFC-5 array coordinate system takes the second branch
  * and declares no `space` axis at all.
@@ -229,19 +175,6 @@ function takesArraySchemaBranch(
     return false;
   }
   return axes.filter((ax) => ax.type === "array").length >= MIN_ARRAY_AXES;
-}
-
-/**
- * Render a number the way Python's `str()`/f-string renders a `float`: a
- * whole-number value keeps a trailing `.0` (e.g. `2` -> `"2.0"`), matching the
- * `list[float]` scale vectors the Python port interpolates into the
- * dataset-order message. Non-integer scale ratios (e.g. `1.5`) already render
- * identically across both languages, so they pass through unchanged. This keeps
- * the message byte-for-byte identical to Python for the whole-number
- * downsampling ratios OME-Zarr writers (including this package) emit to disk.
- */
-function pyFloat(value: number): string {
-  return Number.isInteger(value) ? `${value}.0` : `${value}`;
 }
 
 /**
@@ -310,181 +243,6 @@ export function validateSpatialAxisOrder(
         `found ${count}.`,
       "multiscales[0].axes",
     );
-  }
-}
-
-/**
- * Validate that each dataset defines exactly one `scale` transform.
- *
- * Every dataset's `coordinateTransformations` must contain exactly one `scale`
- * (the per-level voxel size). This shares the per-dataset
- * coordinate-transform-shape rule identifier
- * ({@link SpecRule.GlobalCoordTransformAfterPerLevel}); there is no dedicated
- * identifier for the scale count.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With
- * {@link SpecRule.GlobalCoordTransformAfterPerLevel} when a dataset has zero or
- * more than one `scale` transform; location
- * `multiscales[0].datasets[i].coordinateTransformations`.
- */
-export function validatePerDatasetScaleCount(metadata: Metadata): void {
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    const scaleCount = dataset.coordinateTransformations.filter(
-      (t) => t.type === "scale",
-    ).length;
-    if (scaleCount !== 1) {
-      throw new ValidationError(
-        SpecRule.GlobalCoordTransformAfterPerLevel,
-        `Each dataset must define exactly one 'scale' coordinate ` +
-          `transformation; dataset ${i} has ${scaleCount}.`,
-        `multiscales[0].datasets[${i}].coordinateTransformations`,
-      );
-    }
-  }
-}
-
-/**
- * Validate coordinate-transform vector lengths against the axis count.
- *
- * Every `scale` and `translation` vector -- in the global
- * `coordinateTransformations` (if present) and in each dataset -- must have
- * exactly one entry per axis. The first mismatch, scanned
- * global-then-per-dataset, is reported. The length invariant itself lives in
- * {@link transformLenMismatch}.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.ScaleLengthMismatch} for the
- * first transform whose vector length disagrees with `metadata.axes.length`;
- * location identifies the offending transform.
- */
-export function validateScaleLength(
-  metadata: Metadata,
-  version?: string,
-): void {
-  const axesLen = metadata.axes.length;
-  // From 0.6 on, a multiscale-level transform acts between the coordinate
-  // systems it names, which need not have the image's axis count.
-  const globalTransforms =
-    version !== undefined &&
-    (isV06Version(version) || version === NgffVersion.V09dev1)
-      ? undefined
-      : metadata.coordinateTransformations;
-  if (globalTransforms) {
-    for (let j = 0; j < globalTransforms.length; j++) {
-      const mismatch = transformLenMismatch(globalTransforms[j], axesLen);
-      if (mismatch !== null) {
-        const [kind, actualLen] = mismatch;
-        throw new ValidationError(
-          SpecRule.ScaleLengthMismatch,
-          `Global '${kind}' transform has length ${actualLen}, but ` +
-            `there are ${axesLen} axes; lengths must match.`,
-          `multiscales[0].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    for (let j = 0; j < dataset.coordinateTransformations.length; j++) {
-      const mismatch = transformLenMismatch(
-        dataset.coordinateTransformations[j],
-        axesLen,
-      );
-      if (mismatch !== null) {
-        const [kind, actualLen] = mismatch;
-        throw new ValidationError(
-          SpecRule.ScaleLengthMismatch,
-          `Dataset ${i} '${kind}' transform has length ${actualLen}, ` +
-            `but there are ${axesLen} axes; lengths must match.`,
-          `multiscales[0].datasets[${i}].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Validate coordinate-transform ordering within each dataset.
- *
- * Within a dataset's `coordinateTransformations`, a `translation` (if present)
- * must follow its `scale` -- a `scale` must never appear after a `translation`.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With
- * {@link SpecRule.GlobalCoordTransformAfterPerLevel} for the first dataset
- * where a `scale` follows a `translation`; location identifies the offending
- * `scale`.
- */
-export function validateTransformOrder(metadata: Metadata): void {
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    let seenTranslation = false;
-    for (let j = 0; j < dataset.coordinateTransformations.length; j++) {
-      const transform = dataset.coordinateTransformations[j];
-      if (transform.type === "translation") {
-        seenTranslation = true;
-      } else if (transform.type === "scale" && seenTranslation) {
-        throw new ValidationError(
-          SpecRule.GlobalCoordTransformAfterPerLevel,
-          `In dataset ${i}, a 'scale' transform must not follow a ` +
-            `'translation'; a translation must follow its scale.`,
-          `multiscales[0].datasets[${i}].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Validate that datasets are ordered finest to coarsest.
- *
- * Multiscale datasets must be listed from highest resolution (finest, i.e.
- * smallest spatial `scale`) to lowest (coarsest). For each adjacent pair, the
- * later level's `scale` must not be smaller than the earlier level's on any
- * `space` axis. Pairs whose `scale` vectors are missing or too short to index a
- * spatial axis are skipped -- those shapes are the concern of
- * {@link validatePerDatasetScaleCount} and {@link validateScaleLength} -- so
- * this rule never indexes out of bounds.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.DatasetOrderHighestToLowest}
- * for the first adjacent pair whose later (coarser) level has a smaller spatial
- * scale; location `multiscales[0].datasets[i+1]`.
- */
-export function validateDatasetOrder(metadata: Metadata): void {
-  const spaceIndices: number[] = [];
-  metadata.axes.forEach((ax, i) => {
-    if (ax.type === "space") {
-      spaceIndices.push(i);
-    }
-  });
-  const datasets = metadata.datasets;
-  for (let i = 0; i < datasets.length - 1; i++) {
-    const finer = firstScaleVector(datasets[i]);
-    const coarser = firstScaleVector(datasets[i + 1]);
-    if (finer === null || coarser === null) {
-      continue;
-    }
-    for (const axisIndex of spaceIndices) {
-      if (axisIndex >= finer.length || axisIndex >= coarser.length) {
-        // Scale too short to compare this axis: another rule's concern.
-        // Skip so we never index out of bounds here.
-        continue;
-      }
-      if (coarser[axisIndex] < finer[axisIndex]) {
-        const axisName = metadata.axes[axisIndex].name;
-        throw new ValidationError(
-          SpecRule.DatasetOrderHighestToLowest,
-          `Datasets must be ordered finest to coarsest; dataset ` +
-            `${i + 1} has spatial scale ${pyFloat(coarser[axisIndex])} ` +
-            `on axis '${axisName}', smaller than dataset ${i}'s ` +
-            `${pyFloat(finer[axisIndex])}.`,
-          `multiscales[0].datasets[${i + 1}]`,
-        );
-      }
-    }
   }
 }
 
@@ -844,18 +602,14 @@ export function validateWellAcquisition(
  * {@link ValidationError} thrown propagates to the caller -- later rules do not
  * run. The rules run in this order:
  *
- * 1. {@link validatePerDatasetScaleCount}
- * 2. {@link validateScaleLength}
- * 3. {@link validateTransformOrder}
- * 4. {@link validateDatasetOrder}
- * 5. {@link validateOmeroColorHex}
- * 6. {@link validateAxisOrientation}
- * 7. {@link validateZarrFormatForVersion}
- * 8. {@link validateOmeNamespace}
+ * 1. {@link validateOmeroColorHex}
+ * 2. {@link validateAxisOrientation}
+ * 3. {@link validateZarrFormatForVersion}
+ * 4. {@link validateOmeNamespace}
  *
- * Rules 7 and 8 are the OME-Zarr v0.5 namespacing checks; they fire only for
- * v0.5 metadata and are inert (a no-op) for v0.4. The axis rules are in the
- * rule table (`rules.ts`) and the JSON Schema.
+ * Rules 3 and 4 are the OME-Zarr v0.5 namespacing checks; they fire only for
+ * v0.5 metadata and are inert (a no-op) for v0.4. The axis and dataset rules
+ * are in the rule table (`rules.ts`) and the JSON Schema.
  *
  * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
  * without running any structural rule -- shape/schema validation is the
@@ -892,10 +646,6 @@ export function validateStructural(
   if (resolved.level === ValidationLevel.SchemaOnly) {
     return;
   }
-  validatePerDatasetScaleCount(metadata);
-  validateScaleLength(metadata, version);
-  validateTransformOrder(metadata);
-  validateDatasetOrder(metadata);
   validateOmeroColorHex(metadata);
   validateAxisOrientation(metadata, version);
   validateZarrFormatForVersion(metadata);

@@ -20,13 +20,9 @@ from ngff_zarr.structural_validation import (
     ValidationError,
     ValidationLevel,
     validate_axis_count,
-    validate_dataset_order,
     validate_omero_color_hex,
-    validate_per_dataset_scale_count,
-    validate_scale_length,
     validate_spatial_axis_order,
     validate_structural,
-    validate_transform_order,
 )
 from ngff_zarr.v04.zarr_metadata import (
     Axis,
@@ -36,7 +32,6 @@ from ngff_zarr.v04.zarr_metadata import (
     OmeroChannel,
     OmeroWindow,
     Scale,
-    Translation,
 )
 
 
@@ -216,103 +211,6 @@ def test_spatial_axis_order_needs_two_array_axes(valid_metadata):
         validate_spatial_axis_order(valid_metadata, "0.6")
 
 
-def test_per_dataset_scale_count_valid(valid_metadata):
-    validate_per_dataset_scale_count(valid_metadata)
-
-
-@pytest.mark.parametrize("case", ["zero-scales", "two-scales"])
-def test_per_dataset_scale_count_invalid(valid_metadata, case):
-    if case == "zero-scales":
-        valid_metadata.datasets[0].coordinateTransformations = [
-            Translation([0.0, 0.0, 0.0]),
-        ]
-    else:
-        valid_metadata.datasets[0].coordinateTransformations = [
-            Scale([1.0, 1.0, 1.0]),
-            Scale([1.0, 1.0, 1.0]),
-        ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_per_dataset_scale_count(valid_metadata)
-    assert exc_info.value.rule == SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations"
-    )
-
-
-def test_scale_length_valid(valid_metadata):
-    validate_scale_length(valid_metadata)
-    # A correctly sized global scale (length == axis count) is also accepted.
-    valid_metadata.coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    validate_scale_length(valid_metadata)
-
-
-def test_scale_length_invalid_per_dataset(valid_metadata):
-    # A length-2 dataset scale against 3 axes.
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_scale_length(valid_metadata)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations[0]"
-    )
-
-
-def test_scale_length_invalid_global(valid_metadata):
-    # A length-2 global scale against 3 axes.
-    valid_metadata.coordinateTransformations = [Scale([1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_scale_length(valid_metadata)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
-    assert exc_info.value.location == "multiscales[0].coordinateTransformations[0]"
-
-
-def test_transform_order_valid(valid_metadata):
-    validate_transform_order(valid_metadata)
-    # A translation following its scale is valid.
-    valid_metadata.datasets[0].coordinateTransformations = [
-        Scale([1.0, 1.0, 1.0]),
-        Translation([0.0, 0.0, 0.0]),
-    ]
-    validate_transform_order(valid_metadata)
-
-
-def test_transform_order_invalid(valid_metadata):
-    # A scale after a translation: a translation must follow its scale.
-    valid_metadata.datasets[0].coordinateTransformations = [
-        Translation([0.0, 0.0, 0.0]),
-        Scale([1.0, 1.0, 1.0]),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_transform_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations[1]"
-    )
-
-
-def test_dataset_order_valid(valid_metadata):
-    validate_dataset_order(valid_metadata)
-
-
-def test_dataset_order_invalid(valid_metadata):
-    # The second (coarser) level has a finer spatial scale than the first.
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 2.0, 2.0])]
-    valid_metadata.datasets[1].coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_dataset_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST
-    assert exc_info.value.location == "multiscales[0].datasets[1]"
-    # Float scales render as `1.0`/`2.0` (not `1`/`2`); the TypeScript port
-    # matches this byte-for-byte via its pyFloat() helper (locks parity).
-    assert exc_info.value.message == (
-        "Datasets must be ordered finest to coarsest; dataset 1 has spatial "
-        "scale 1.0 on axis 'y', smaller than dataset 0's 2.0."
-    )
-
-
 def test_omero_color_valid(valid_metadata):
     validate_omero_color_hex(valid_metadata)  # omero is None
     valid_metadata.omero = _omero("00FF88")
@@ -381,20 +279,9 @@ def test_validate_structural_accepts_valid(valid_metadata):
     validate_structural(valid_metadata, ValidateOptions(level=ValidationLevel.STRICT))
 
 
-def test_validate_structural_fail_fast_order(valid_metadata):
-    # Two independent violations: dataset-order (rule 8) and omero-color (9).
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 2.0, 2.0])]
-    valid_metadata.datasets[1].coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    valid_metadata.omero = _omero("xyz")
-    with pytest.raises(ValidationError) as exc_info:
-        validate_structural(valid_metadata)
-    # Fail-fast reports the earlier-ordered rule, not the OMERO color.
-    assert exc_info.value.rule == SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST
-
-
 def test_validate_structural_schema_only_skips(valid_metadata):
-    # A single axis is a clear axis-count violation under STRICT...
-    valid_metadata.axes = [Axis(name="x", type="space")]
+    # A non-hex channel color is a clear violation under STRICT...
+    valid_metadata.omero = _omero("xyz")
     with pytest.raises(ValidationError):
         validate_structural(valid_metadata)
     # ...but SCHEMA_ONLY runs no structural rule, so the same metadata passes.
