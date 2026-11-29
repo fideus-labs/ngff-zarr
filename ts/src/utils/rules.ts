@@ -51,6 +51,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...omeroFindings(ome),
     ...plateFindings(ome),
     ...wellFindings(ome),
+    ...uniqueFieldFindings(ome),
     ...systemFindings(ome),
     ...multiscaleTransformFindings(ome),
     ...arrayFindings(ome),
@@ -528,6 +529,34 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
           `${where}: the entry declares no coordinate system ${quote(other.name)}`,
         ];
       }
+    }
+  }
+}
+
+/**
+ * Check that a field names each member of a plate or well list once:
+ * acquisition ids, column and row names, field paths.
+ */
+function* uniqueFieldFindings(ome: Json): Generator<Finding> {
+  const { plate, well } = ome;
+  const lists: [string, string, unknown, string][] = [];
+  if (isRecord(plate)) {
+    lists.push(
+      ["NGFF-PL-001", "plate.acquisitions", plate.acquisitions, "id"],
+      ["NGFF-PL-019", "plate.columns", plate.columns, "name"],
+      ["NGFF-PL-027", "plate.rows", plate.rows, "name"],
+    );
+  }
+  if (isRecord(well)) {
+    lists.push(["NGFF-WL-002", "well.images", well.images, "path"]);
+  }
+  for (const [code, where, members, field] of lists) {
+    const values = records(members)
+      .filter((member) => field in member)
+      .map((member) => member[field]);
+    const repeated = values.find((value, i) => values.indexOf(value) < i);
+    if (repeated !== undefined) {
+      yield [code, `${where}: the ${field} ${quote(repeated)} is repeated`];
     }
   }
 }

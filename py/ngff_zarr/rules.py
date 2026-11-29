@@ -42,6 +42,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _omero_findings(ome),
             _plate_findings(ome),
             _well_findings(ome),
+            _unique_field_findings(ome),
             _system_findings(ome),
             _multiscale_transform_findings(ome),
             _array_findings(ome),
@@ -409,6 +410,26 @@ def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
             elif other.get("name") not in systems:
                 message = f"{where}: the entry declares no coordinate system {other.get('name')!r}"
                 yield "NGFF-CT-013", message
+
+
+def _unique_field_findings(ome: dict) -> Iterator[Finding]:
+    """Check that a field names each member of a plate or well list once:
+    acquisition ids, column and row names, field paths."""
+    plate, well = ome.get("plate"), ome.get("well")
+    lists = []
+    if isinstance(plate, dict):
+        lists += [
+            ("NGFF-PL-001", "plate.acquisitions", plate.get("acquisitions"), "id"),
+            ("NGFF-PL-019", "plate.columns", plate.get("columns"), "name"),
+            ("NGFF-PL-027", "plate.rows", plate.get("rows"), "name"),
+        ]
+    if isinstance(well, dict):
+        lists.append(("NGFF-WL-002", "well.images", well.get("images"), "path"))
+    for code, where, members, field in lists:
+        values = [member[field] for member in _records(members) if field in member]
+        repeated = [value for i, value in enumerate(values) if value in values[:i]]
+        if repeated:
+            yield code, f"{where}: the {field} {repeated[0]!r} is repeated"
 
 
 def _well_findings(ome: dict) -> Iterator[Finding]:
