@@ -29,8 +29,7 @@ from ngff_zarr import (
 # declaration order. This identical literal list appears in the TypeScript mirror test
 # so the two are directly comparable. The first thirteen entries are the
 # image/multiscales rules: 1-9 and 11 are in the rule table and the JSON Schema,
-# and 10, 12 and 13 are removed; of the final two HCS rules, the plate rule is in
-# the rule table and the well rule runs in validate_well.
+# and 10, 12 and 13 are removed; the final two HCS rules are in the rule table.
 CANONICAL_SPEC_RULE_IDS = [
     "axis-count",
     "axis-type",

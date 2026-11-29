@@ -22,9 +22,8 @@ This is the canonical table of OME-Zarr structural rules. Each rule has a
 stable, lower-kebab-case identifier (the `SpecRule` value) that is identical
 across the Python and TypeScript ports — see [[parity]] for the guarantee. Most
 rules enforce OME-Zarr v0.4 MUSTs. Each row says where the rule is now: the
-image/multiscales rules are in the rule table (`py/ngff_zarr/rules.json`) or
-the official JSON Schema, both run by `validate`, and only the two HCS rules
-remain in the structural pass. For the
+rules are in the rule table (`py/ngff_zarr/rules.json`) or the official JSON
+Schema, both run by `validate`, and the structural pass runs none. For the
 conceptual background and the two validation levels, see [[overview]]; for
 invocation, see [[api]].
 
@@ -52,7 +51,7 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 | 12| `zarr-format` | images/multiscales (v0.5) | Removed: it read a `zarr_format` key inside the multiscales entry, which no text defines. That OME-Zarr from 0.5 is stored in Zarr v3 is a property of the store, checked once the rules read the node headers. | v0.5: OME-Zarr is implemented using version 3 of the Zarr specification. | `multiscales[0]` |
 | 13| `ome-namespace` | images/multiscales (v0.5) | Removed: no text forbids an `ome` or `multiscales` key inside a multiscales entry. | — | `multiscales[0]` |
 | 14| `plate-row-index-consistency` | HCS plate | Moved to the rule table as `NGFF-PL-032` (a well path is a row name, `/`, a column name), `NGFF-PL-004` and `NGFF-PL-005` (the indices are indices of the plate) and `NGFF-PL-006` (the path and the indices name the same well), at every version. | v0.4: well `rowIndex`/`columnIndex` match the named row/column positions in `plate.rows`/`plate.columns`. | `plate.wells[3]` |
-| 15| `well-acquisition-missing` | HCS well | When the plate declares more than one acquisition, every well image references one via `acquisition`. | v0.4: with multiple acquisitions, each well image references an acquisition. | `well.images[0].acquisition` |
+| 15| `well-acquisition-missing` | HCS well | Moved to the rule table as `NGFF-WL-008` (with several acquisitions on the plate, each field names one) and `NGFF-WL-009` (it names one the plate declares), at every version; a validated read checks each well with its plate beside it. | v0.4: with multiple acquisitions, each well image references an acquisition. | `well.images[0].acquisition` |
 
 ## Evaluation order and orchestrators
 
@@ -65,8 +64,8 @@ rules:
   removed. It stays, with its signature, until the structural API is removed.
 - **`validate_plate` / `validatePlate`** runs no rule: rule 14 is in the rule
   table. It stays until the structural API is removed.
-- **`validate_well` / `validateWell`** evaluates rule **15**
-  (`well-acquisition-missing`), in the context of its parent plate.
+- **`validate_well` / `validateWell`** runs no rule: rule 15 is in the rule
+  table. It stays until the structural API is removed.
 
 The two HCS rules (14 and 15) are deliberately absent from the image
 orchestrator's order; they operate on separate metadata objects. The exact

@@ -14,9 +14,8 @@ import { assertEquals, assertMatch } from "./_assert.ts";
 import { SpecRule, ValidationLevel } from "../src/mod.ts";
 
 // The locked rule manifest, in declaration order. This identical literal list
-// appears in the Python twin. Rules 1-9, 11 and 14 are in the rule table and
-// the JSON Schema, 10, 12 and 13 are removed, and the well rule (15) runs in
-// validateWell.
+// appears in the Python twin. Rules 1-9, 11, 14 and 15 are in the rule table
+// and the JSON Schema, and 10, 12 and 13 are removed.
 const CANONICAL_SPEC_RULE_IDS: string[] = [
   "axis-count",
   "axis-type",

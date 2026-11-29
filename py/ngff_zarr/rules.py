@@ -41,6 +41,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _dataset_findings(ome),
             _omero_findings(ome),
             _plate_findings(ome),
+            _well_findings(ome),
             _transformation_findings(ome),
         )
         for code, message in findings
@@ -267,6 +268,26 @@ def _plate_findings(ome: dict) -> Iterator[Finding]:
         ):
             message = f"{where}: the path {path!r} and its indices name different wells"
             yield "NGFF-PL-006", message
+
+
+def _well_findings(ome: dict) -> Iterator[Finding]:
+    """Check that each field of a well names one of the acquisitions of its
+    plate, in a document that holds the well beside the plate it belongs to.
+    The text asks it once the plate declares several acquisitions."""
+    plate, well = ome.get("plate"), ome.get("well")
+    if not (isinstance(plate, dict) and isinstance(well, dict)):
+        return
+    ids = [acquisition.get("id") for acquisition in _records(plate.get("acquisitions"))]
+    if len(ids) < 2:
+        return
+    for i, image in enumerate(_records(well.get("images"))):
+        where = f"well.images[{i}]"
+        if "acquisition" not in image:
+            message = f"{where}: the plate declares {len(ids)} acquisitions and the field names none"
+            yield "NGFF-WL-008", message
+        elif image["acquisition"] not in ids:
+            message = f"{where}: the acquisition {image['acquisition']!r} is not one the plate declares"
+            yield "NGFF-WL-009", message
 
 
 def _transformation_findings(ome: dict) -> Iterator[Finding]:

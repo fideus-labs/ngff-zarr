@@ -50,6 +50,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...datasetFindings(ome),
     ...omeroFindings(ome),
     ...plateFindings(ome),
+    ...wellFindings(ome),
     ...transformationFindings(ome),
   ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
@@ -333,6 +334,32 @@ function* plateFindings(ome: Json): Generator<Finding> {
       yield [
         "NGFF-PL-006",
         `${where}: the path '${String(path)}' and its indices name different wells`,
+      ];
+    }
+  }
+}
+
+/**
+ * Check that each field of a well names one of the acquisitions of its plate,
+ * in a document that holds the well beside the plate it belongs to. The text
+ * asks it once the plate declares several acquisitions.
+ */
+function* wellFindings(ome: Json): Generator<Finding> {
+  const { plate, well } = ome;
+  if (!isRecord(plate) || !isRecord(well)) return;
+  const ids = records(plate.acquisitions).map((acquisition) => acquisition.id);
+  if (ids.length < 2) return;
+  for (const [i, image] of records(well.images).entries()) {
+    const where = `well.images[${i}]`;
+    if (!("acquisition" in image)) {
+      yield [
+        "NGFF-WL-008",
+        `${where}: the plate declares ${ids.length} acquisitions and the field names none`,
+      ];
+    } else if (!ids.includes(image.acquisition)) {
+      yield [
+        "NGFF-WL-009",
+        `${where}: the acquisition ${JSON.stringify(image.acquisition)} is not one the plate declares`,
       ];
     }
   }

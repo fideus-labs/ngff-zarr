@@ -8,10 +8,7 @@ import type {
   PlateWell,
   WellImage,
 } from "../schemas/index.ts";
-import {
-  validateWell,
-  ValidationLevel,
-} from "../utils/structural_validation.ts";
+import { checkRules } from "../utils/validate.ts";
 
 export interface LRUCacheOptions {
   maxSize: number;
@@ -294,13 +291,17 @@ export class HCSPlate {
     }
 
     if (this._validate) {
-      // Strict structural validation of the well's own metadata in the context
-      // of this plate, performed where each well is first loaded (mirrors the
-      // schema/structural split in fromHcsZarr). A ValidationError propagates
-      // to the caller rather than being swallowed as a load failure.
-      validateWell(this.metadata, well.metadata, {
-        level: ValidationLevel.Strict,
-      });
+      // The well is checked against the acquisitions of this plate where it
+      // is first loaded; the plate's own rules are left to the check of the
+      // plate. A ValidationError propagates to the caller rather than being
+      // swallowed as a load failure.
+      checkRules(
+        {
+          plate: { acquisitions: this.metadata.acquisitions },
+          well: well.metadata,
+        },
+        this.metadata.version,
+      );
     }
 
     this._wells.set(wellPath, well);

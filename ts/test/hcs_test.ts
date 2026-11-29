@@ -253,14 +253,24 @@ test("test_validate_hcs_metadata", () => {
 });
 
 test("test_validate_hcs_well_metadata", () => {
-  // Loading a well from a plate read with validate: true runs the strict
-  // per-well structural rules (validateWell) where the well's own metadata is
-  // first available. The fixture plate declares a single acquisition, so the
-  // acquisition rule is a no-op and the well loads without throwing.
+  // Loading a well from a plate read with validate: true checks it against the
+  // plate's acquisitions where it is first available. The fixture plate
+  // declares a single acquisition, so the well loads without throwing.
   const plate = fixturePlate(true);
   const well = plate.getWell("A", "1");
   assertNotEquals(well, null, "Well A/1 should load under validation");
   assertEquals(well!.images.length, 2, "Well should expose its two fields");
+});
+
+test("a validated well names an acquisition of its plate", () => {
+  // The well loader gives both fields acquisition 0, which a plate declaring
+  // acquisitions 1 and 2 does not hold.
+  const plate = new HCSPlateClass({
+    store: HCS_DATA_PATH,
+    metadata: { ...PLATE_METADATA, acquisitions: [{ id: 1 }, { id: 2 }] },
+    validate: true,
+  });
+  assertThrows(() => plate.getWell("A", "1"), Error, "NGFF-WL-009");
 });
 
 test("fromHcsZarr and toHcsZarr refuse instead of faking a plate", () => {

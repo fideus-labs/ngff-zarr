@@ -44,7 +44,7 @@ corpus adds a third check: both ports refuse the same attribute documents
 
 ## The structural identifiers
 
-The structural pass keeps only the HCS well rule. Its `SpecRule` identifiers and
+The structural pass runs no rule. Its `SpecRule` identifiers and
 `ValidationLevel` values stay, pinned as identical literals in
 `py/test/test_structural_validation_parity.py` and
 `ts/test/structural_validation_parity_test.ts`, until the structural API is

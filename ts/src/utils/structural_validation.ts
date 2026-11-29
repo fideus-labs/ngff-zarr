@@ -1,27 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 /**
- * Structural validation for OME-Zarr v0.4 image/multiscales metadata.
+ * What is left of the structural validation: the two axis counts the writers
+ * check because they do not run the JSON Schema.
  *
- * Where the Zod schema validation in {@link validateMetadata} answers "is this
- * shaped like OME-Zarr?", the rules in this module answer "does this obey the
- * specification's structural invariants?" -- axis counts, axis ordering,
- * coordinate-transformation arity, finest-to-coarsest dataset ordering, and
- * OMERO channel color format. These are spec MUSTs that a JSON Schema cannot
- * express.
- *
- * Each rule is identified by a stable, kebab-case {@link SpecRule} value that is
- * part of the observable surface: the identifiers, their evaluation order, and
- * the dotted-segment location strings are kept byte-for-byte identical to the
- * package's Python implementation so the two stay in lockstep (a property the
- * cross-language parity tests assert). Rules fail fast -- the orchestrator
- * throws a {@link ValidationError} on the first violation, in canonical
- * specification order.
- *
- * This module provides the image/multiscales rule surface -- including the
- * RFC 4 anatomical-orientation checks -- plus the HCS plate/well rules, which
- * operate on separate metadata objects and are dispatched by the companion
- * {@link validatePlate} and {@link validateWell} entry points.
+ * Every rule is checked on the document by {@link validate}
+ * (`utils/validate.ts`): the official JSON Schema, then the rule table
+ * (`rules.ts`). {@link validateStructural}, {@link validatePlate},
+ * {@link validateWell}, {@link SpecRule}, {@link ValidationLevel} and
+ * `ValidateOptions` stay, unchanged in signature and running no rule, until
+ * the structural API is removed. Mirrors `py/ngff_zarr/structural_validation.py`.
  */
 
 import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
@@ -237,47 +225,10 @@ export function validateSpatialAxisOrder(
 }
 
 /**
- * Validate that well images reference an acquisition when required.
- *
- * When a plate declares more than one acquisition, every image in each of its
- * wells must carry an `acquisition` reference so the field can be attributed to
- * a specific acquisition. Plates with zero or one acquisition impose no such
- * requirement, so this rule is a no-op for them. The first image missing its
- * reference, scanned in order, is reported.
- *
- * @param plate - The plate metadata declaring the acquisitions.
- * @param well - The well metadata whose images are validated.
- * @throws {ValidationError} With {@link SpecRule.WellAcquisitionMissing} for the
- * first `WellImage` whose `acquisition` is absent while the plate declares
- * multiple acquisitions; location `well.images[i].acquisition`.
- */
-export function validateWellAcquisition(
-  plate: PlateMetadata,
-  well: WellMetadata,
-): void {
-  const acquisitions = plate.acquisitions;
-  if (acquisitions === undefined || acquisitions.length <= 1) {
-    return;
-  }
-  for (let i = 0; i < well.images.length; i++) {
-    const image = well.images[i];
-    if (image.acquisition === undefined || image.acquisition === null) {
-      throw new ValidationError(
-        SpecRule.WellAcquisitionMissing,
-        `Plate declares ${acquisitions.length} acquisitions, so well ` +
-          `image ${i} must reference one via 'acquisition'.`,
-        `well.images[${i}].acquisition`,
-      );
-    }
-  }
-}
-
-/**
  * Run no rule: every image/multiscales rule is now checked on the document by
  * {@link validate} (`utils/validate.ts`), the JSON Schema then the rule table
  * (`rules.ts`). Kept, with its signature, until the structural API is
- * removed; the HCS rules stay in {@link validatePlate} and
- * {@link validateWell}.
+ * removed.
  */
 export function validateStructural(
   _metadata: Metadata,
@@ -296,41 +247,12 @@ export function validatePlate(
 ): void {}
 
 /**
- * Run the structural HCS well rules in canonical specification order.
- *
- * Validates a single {@link WellMetadata} in the context of its parent
- * {@link PlateMetadata} -- the plate's acquisition declarations govern whether
- * each well image must reference an acquisition. Fail-fast, like
- * {@link validateStructural} and {@link validatePlate}. The rules run in this
- * order:
- *
- * 1. {@link validateWellAcquisition}
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw attributes
- * via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * @param plate - The parsed plate metadata that owns `well`; supplies the
- * acquisition context the well rules consult.
- * @param well - The parsed well metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @throws {ValidationError} For the first structural well rule violated,
- * carrying the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * Run no rule: a validated read checks a well against the acquisitions of its
+ * plate in the rule table (`rules.ts`). Kept, with its signature, until the
+ * structural API is removed.
  */
 export function validateWell(
-  plate: PlateMetadata,
-  well: WellMetadata,
-  options?: ValidateOptions,
-): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
-  }
-  validateWellAcquisition(plate, well);
-}
+  _plate: PlateMetadata,
+  _well: WellMetadata,
+  _options?: ValidateOptions,
+): void {}

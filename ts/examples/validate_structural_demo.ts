@@ -16,8 +16,8 @@
  * location, and message for each.
  *
  * Out of this demo's scope: the two RFC 4 anatomical-orientation rules and the
- * two HCS plate/well rules (enforced through the separate `validatePlate` /
- * `validateWell` orchestrators).
+ * two HCS plate/well rules (in the rule table, checked by a validated HCS
+ * read).
  *
  * Run from the `ts/` directory:
  *

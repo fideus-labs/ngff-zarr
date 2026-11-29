@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
-"""What is left of the structural validation: the HCS plate and well rules,
-and the two axis counts the writers check because they do not run the JSON
-Schema.
+"""What is left of the structural validation: the two axis counts the
+writers check because they do not run the JSON Schema.
 
-The image/multiscales rules are checked on the document by
-:func:`ngff_zarr.validate`: the official JSON Schema, then the rule table
-(:mod:`ngff_zarr.rules`). :func:`validate_structural`, :class:`SpecRule`,
-:class:`ValidationLevel` and :class:`ValidateOptions` stay, unchanged in
-signature, until the structural API is removed.
+Every rule is checked on the document by :func:`ngff_zarr.validate`: the
+official JSON Schema, then the rule table (:mod:`ngff_zarr.rules`).
+:func:`validate_structural`, :func:`validate_plate`, :func:`validate_well`,
+:class:`SpecRule`, :class:`ValidationLevel` and :class:`ValidateOptions` stay,
+unchanged in signature and running no rule, until the structural API is
+removed.
 """
 
 # Canonical rule table (maintainers: keep in sync with SpecRule and the
@@ -250,36 +250,6 @@ def validate_spatial_axis_order(
         )
 
 
-def validate_well_acquisition(plate: Plate, well: Well) -> None:
-    """Validate that well images reference an acquisition when required.
-
-    When a plate declares more than one acquisition, every image in each of its
-    wells must carry an ``acquisition`` reference so the field can be attributed
-    to a specific acquisition. Plates with zero or one acquisition impose no
-    such requirement, so this rule is a no-op for them. The first image missing
-    its reference, scanned in order, is reported.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.WELL_ACQUISITION_MISSING` for the first
-        :class:`~ngff_zarr.v04.zarr_metadata.WellImage` whose ``acquisition`` is
-        ``None`` while the plate declares multiple acquisitions; location
-        ``well.images[i].acquisition``.
-    """
-    acquisitions = plate.acquisitions
-    if acquisitions is None or len(acquisitions) <= 1:
-        return
-    for i, image in enumerate(well.images):
-        if image.acquisition is None:
-            raise ValidationError(
-                SpecRule.WELL_ACQUISITION_MISSING,
-                f"Plate declares {len(acquisitions)} acquisitions, so well "
-                f"image {i} must reference one via 'acquisition'.",
-                f"well.images[{i}].acquisition",
-            )
-
-
 def validate_structural(
     metadata: Metadata,
     options: ValidateOptions | None = None,
@@ -288,8 +258,7 @@ def validate_structural(
     """Run no rule: every image/multiscales rule is now checked on the
     document by :func:`ngff_zarr.validate`, the JSON Schema then the rule
     table (:mod:`ngff_zarr.rules`). Kept, with its signature, until the
-    structural API is removed; the HCS rules stay in :func:`validate_plate`
-    and :func:`validate_well`."""
+    structural API is removed."""
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
@@ -301,42 +270,6 @@ def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None
 def validate_well(
     plate: Plate, well: Well, options: ValidateOptions | None = None
 ) -> None:
-    """Run the structural HCS well rules in canonical spec order.
-
-    Validates a single :class:`~ngff_zarr.v04.zarr_metadata.Well` in the context
-    of its parent :class:`~ngff_zarr.v04.zarr_metadata.Plate` -- the plate's
-    acquisition declarations govern whether each well image must reference an
-    acquisition. Fail-fast, like :func:`validate_structural` and
-    :func:`validate_plate`.
-
-    The rules run in this order:
-
-    1. :func:`validate_well_acquisition`
-
-    Parameters
-    ----------
-    plate:
-        The parsed plate metadata that owns ``well``; supplies the acquisition
-        context the well rules consult.
-    well:
-        The parsed well metadata to validate.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural well rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
-    """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
-        return
-    validate_well_acquisition(plate, well)
+    """Run no rule: a validated read checks a well against the acquisitions
+    of its plate in the rule table (:mod:`ngff_zarr.rules`). Kept, with its
+    signature, until the structural API is removed."""

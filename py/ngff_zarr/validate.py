@@ -302,6 +302,21 @@ def group_problems(
     )
 
 
+def well_problems(
+    attributes: dict, plate_attributes: dict, version: str, path: str = ""
+) -> list[Problem]:
+    """Check a well group's attributes against the JSON Schema and, read with
+    the acquisitions of the plate it belongs to beside them, against the
+    rules: the fields of a well name the acquisitions of its plate. The plate's
+    own rules are left to the check of the plate, once."""
+    plate = plate_attributes.get("ome", plate_attributes).get("plate")
+    acquisitions = plate.get("acquisitions") if isinstance(plate, dict) else None
+    ome = attributes.get("ome", attributes)
+    return schema_problems(attributes, version, path, "well") or rule_problems(
+        {"ome": {**ome, "plate": {"acquisitions": acquisitions}}}, version, path
+    )
+
+
 def _with_matrices(attributes: dict, store, location: str) -> dict:
     """``attributes``, of the group at ``location`` in ``store``, with the
     matrices its multiscales keep in arrays inline."""
