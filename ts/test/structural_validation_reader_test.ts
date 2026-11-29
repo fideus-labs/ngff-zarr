@@ -428,3 +428,41 @@ test("fromZarrAttrsV04 - an out-of-vocabulary orientation reads under validate",
   );
   assertExists(result.metadata);
 });
+
+test("a validated read checks the array headers", async () => {
+  // The rules read the shape of each dataset's array: one with an extra
+  // dimension, and a path that names no array.
+  const metadata = buildValidImageMetadataV05();
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+  });
+  await zarr.create(root.resolve("0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+  });
+  await zarr.create(root.resolve("1"), {
+    shape: [8, 8, 1],
+    dtype: "uint8",
+    chunkShape: [8, 8, 1],
+    fillValue: 0,
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-DS-005",
+  );
+
+  (metadata.datasets as Array<{ path: string }>)[1].path = "missing";
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-DS-004",
+  );
+});

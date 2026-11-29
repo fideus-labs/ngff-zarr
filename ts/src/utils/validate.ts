@@ -321,8 +321,55 @@ async function withMatrices(
 }
 
 /**
+ * `attributes`, of the image group `node`, with the header of the array each
+ * dataset names (`shape` and `data_type`) under its `array` key, null where
+ * the path names no array.
+ */
+async function withArrays(
+  attributes: Record<string, unknown>,
+  node: zarr.Group<zarr.Readable>,
+): Promise<Record<string, unknown>> {
+  const inOme = isRecord(attributes.ome);
+  const ome = (inOme ? attributes.ome : attributes) as Record<string, unknown>;
+  if (!Array.isArray(ome.multiscales)) {
+    return attributes;
+  }
+  const header = async (dataset: Record<string, unknown>) => {
+    const path = dataset.path;
+    if (typeof path !== "string" || !isPathBelowRoot(path)) return null;
+    try {
+      const array = await zarr.open(node.resolve(path), { kind: "array" });
+      return { shape: [...array.shape], data_type: String(array.dtype) };
+    } catch (error) {
+      // No array there; any other failure is a read error to report.
+      if (zarr.isZarritaError(error, "NotFoundError")) return null;
+      throw error;
+    }
+  };
+  const multiscales = await Promise.all(
+    ome.multiscales.map(async (entry: unknown) =>
+      isRecord(entry) && Array.isArray(entry.datasets)
+        ? {
+            ...entry,
+            datasets: await Promise.all(
+              entry.datasets.map(async (dataset: unknown) =>
+                isRecord(dataset)
+                  ? { ...dataset, array: await header(dataset) }
+                  : dataset,
+              ),
+            ),
+          }
+        : entry,
+    ),
+  );
+  return inOme
+    ? { ...attributes, ome: { ...ome, multiscales } }
+    : { ...attributes, multiscales };
+}
+
+/**
  * {@link groupProblems} for the image group `node`, whose rules read the
- * matrices it keeps in arrays.
+ * matrices it keeps in arrays and the headers of its arrays.
  */
 async function imageProblems(
   node: zarr.Group<zarr.Readable>,
@@ -333,7 +380,11 @@ async function imageProblems(
   const problems = await schemaProblems(attributes, version, path, "image");
   return problems.length > 0
     ? problems
-    : ruleProblems(await withMatrices(attributes, node), version, path);
+    : ruleProblems(
+        await withArrays(await withMatrices(attributes, node), node),
+        version,
+        path,
+      );
 }
 
 /** The group `name` below `node`, or undefined. */

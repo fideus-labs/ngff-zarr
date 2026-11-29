@@ -53,6 +53,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...wellFindings(ome),
     ...systemFindings(ome),
     ...multiscaleTransformFindings(ome),
+    ...arrayFindings(ome),
     ...transformationFindings(ome),
   ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
@@ -245,12 +246,17 @@ function* datasetFindings(ome: Json): Generator<Finding> {
         ];
       }
     }
-    // ponytail: the scales stand in for the array sizes the text orders;
-    // compare the array shapes once the rules read them.
+    // The text orders the arrays by size. A reader adds their headers; the
+    // writers' documents have none, and their scales stand in, the inverse
+    // order.
     const space = axes.flatMap((axis, i) => (axis.type === "space" ? [i] : []));
-    const scales = datasets.map((dataset) =>
-      firstScale(records(dataset.coordinateTransformations)),
-    );
+    const headers = datasets.map(header);
+    const scales =
+      headers.length > 0 && headers.every((h) => h !== undefined)
+        ? headers.map((h) => (h!.shape as number[]).map((size) => -size))
+        : datasets.map((dataset) =>
+            firstScale(records(dataset.coordinateTransformations)),
+          );
     for (let d = 1; d < scales.length; d++) {
       const [finer, coarser] = [scales[d - 1], scales[d]];
       if (
@@ -264,7 +270,72 @@ function* datasetFindings(ome: Json): Generator<Finding> {
       ) {
         yield [
           "NGFF-DS-001",
-          `multiscales[${m}].datasets[${d}]: a spatial scale is finer than in the dataset before`,
+          `multiscales[${m}].datasets[${d}]: a spatial axis is finer than in the dataset before`,
+        ];
+      }
+    }
+  }
+}
+
+/** The array header a reader added to `dataset`, when it has one. */
+function header(dataset: Json): Json | undefined {
+  const value = dataset.array;
+  return isRecord(value) &&
+    Array.isArray(value.shape) &&
+    typeof value.data_type === "string"
+    ? value
+    : undefined;
+}
+
+/**
+ * Check the array each dataset of each multiscales entry names, where the
+ * reader added its header under `array`: that there is one, its dimensions
+ * against the axes and the other datasets', and a label's data type.
+ */
+function* arrayFindings(ome: Json): Generator<Finding> {
+  const label = "image-label" in ome;
+  for (const [m, entry] of records(ome.multiscales).entries()) {
+    const axes = entryAxes(entry);
+    let first: [number, string] | undefined;
+    for (const [d, dataset] of records(entry.datasets).entries()) {
+      if (!("array" in dataset)) continue;
+      const where = `multiscales[${m}].datasets[${d}]`;
+      if (dataset.array === null) {
+        yield [
+          "NGFF-DS-004",
+          `${where}: the path ${quote(dataset.path)} names no array`,
+        ];
+      }
+      const found = header(dataset);
+      if (found === undefined) continue;
+      const ndim = (found.shape as unknown[]).length;
+      const dtype = found.data_type as string;
+      if (ndim !== axes.length) {
+        yield [
+          "NGFF-DS-005",
+          `${where}: the array has ${ndim} dimensions for ${axes.length} axes`,
+        ];
+      }
+      if (label && !/^u?int\d+$/.test(dtype)) {
+        yield [
+          "NGFF-LB-003",
+          `${where}: the label array holds ${dtype}, not integers`,
+        ];
+      }
+      if (first === undefined) {
+        first = [ndim, dtype];
+        continue;
+      }
+      if (ndim !== first[0]) {
+        yield [
+          "NGFF-DS-002",
+          `${where}: the array has ${ndim} dimensions, the first ${first[0]}`,
+        ];
+      }
+      if (dtype !== first[1]) {
+        yield [
+          "NGFF-DS-008",
+          `${where}: the array holds ${dtype}, the first ${first[1]}`,
         ];
       }
     }

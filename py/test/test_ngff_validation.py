@@ -645,3 +645,30 @@ def test_a_label_name_that_leaves_its_group_is_not_followed(name):
     from ngff_zarr.validate import _group
 
     assert _group(None, name) is None
+
+
+def test_a_validated_read_checks_the_array_headers(tmp_path):
+    """The rules read the shape and data type of each dataset's array."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.6")
+    root = json.loads((store / "zarr.json").read_text())
+    paths = [d["path"] for d in root["attributes"]["ome"]["multiscales"][0]["datasets"]]
+
+    array_json = store / paths[1] / "zarr.json"
+    array_doc = json.loads(array_json.read_text())
+    array_json.write_text(json.dumps({**array_doc, "data_type": "uint16"}))
+    with pytest.raises(ValidationError, match="NGFF-DS-008"):
+        from_ome_zarr(store, validate=True)
+
+    array_json.write_text(json.dumps(array_doc))
+    root["attributes"]["ome"]["multiscales"][0]["datasets"][1]["path"] = "missing"
+    root["attributes"]["ome"]["multiscales"][0]["datasets"][1][
+        "coordinateTransformations"
+    ][0]["input"]["path"] = "missing"
+    (store / "zarr.json").write_text(json.dumps(root))
+    with pytest.raises(ValidationError, match="NGFF-DS-004"):
+        from_ome_zarr(store, validate=True)

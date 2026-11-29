@@ -44,6 +44,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _well_findings(ome),
             _system_findings(ome),
             _multiscale_transform_findings(ome),
+            _array_findings(ome),
             _transformation_findings(ome),
         )
         for code, message in findings
@@ -201,13 +202,19 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
                     "NGFF-CT-003",
                     f"{where}: a translation is listed before the scale",
                 )
-        # ponytail: the scales stand in for the array sizes the text orders;
-        # compare the array shapes once the rules read them.
+        # The text orders the arrays by size. A reader adds their headers; the
+        # writers' documents have none, and their scales stand in, the inverse
+        # order.
         space = [i for i, axis in enumerate(axes) if axis.get("type") == "space"]
-        scales = [
-            _first_scale(_records(d.get("coordinateTransformations"))) for d in datasets
-        ]
-        for d, (finer, coarser) in enumerate(pairwise(scales), start=1):
+        headers = [_header(d) for d in datasets]
+        if headers and all(headers):
+            sizes = [[-n for n in h["shape"]] for h in headers]
+        else:
+            sizes = [
+                _first_scale(_records(d.get("coordinateTransformations")))
+                for d in datasets
+            ]
+        for d, (finer, coarser) in enumerate(pairwise(sizes), start=1):
             if (
                 finer
                 and coarser
@@ -216,8 +223,60 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
                     for i in space
                 )
             ):
-                message = f"multiscales[{m}].datasets[{d}]: a spatial scale is finer than in the dataset before"
+                message = f"multiscales[{m}].datasets[{d}]: a spatial axis is finer than in the dataset before"
                 yield "NGFF-DS-001", message
+
+
+def _array_findings(ome: dict) -> Iterator[Finding]:
+    """Check the array each dataset of each multiscales entry names, where the
+    reader added its header under ``array``: that there is one, its dimensions
+    against the axes and the other datasets', and a label's data type."""
+    label = "image-label" in ome
+    for m, entry in enumerate(_records(ome.get("multiscales"))):
+        axes = _entry_axes(entry)
+        first = None
+        for d, dataset in enumerate(_records(entry.get("datasets"))):
+            if "array" not in dataset:
+                continue
+            where = f"multiscales[{m}].datasets[{d}]"
+            header = _header(dataset)
+            if dataset["array"] is None:
+                message = f"{where}: the path {dataset.get('path')!r} names no array"
+                yield "NGFF-DS-004", message
+            if header is None:
+                continue
+            ndim, dtype = len(header["shape"]), header["data_type"]
+            if ndim != len(axes):
+                message = (
+                    f"{where}: the array has {ndim} dimensions for {len(axes)} axes"
+                )
+                yield "NGFF-DS-005", message
+            if label and not re.fullmatch(r"u?int\d+", dtype):
+                message = f"{where}: the label array holds {dtype}, not integers"
+                yield "NGFF-LB-003", message
+            if first is None:
+                first = (ndim, dtype)
+                continue
+            if ndim != first[0]:
+                message = (
+                    f"{where}: the array has {ndim} dimensions, the first {first[0]}"
+                )
+                yield "NGFF-DS-002", message
+            if dtype != first[1]:
+                message = f"{where}: the array holds {dtype}, the first {first[1]}"
+                yield "NGFF-DS-008", message
+
+
+def _header(dataset: dict) -> dict | None:
+    """The array header a reader added to ``dataset``, when it has one."""
+    header = dataset.get("array")
+    if (
+        isinstance(header, dict)
+        and isinstance(header.get("shape"), list)
+        and isinstance(header.get("data_type"), str)
+    ):
+        return header
+    return None
 
 
 def _omero_findings(ome: dict) -> Iterator[Finding]:

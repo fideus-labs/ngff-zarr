@@ -27,7 +27,8 @@ validation tool and the oztest dingus all run the same two steps on each group:
    bundled with the package).
 2. Once the schema accepts the group, the rule table: the MUSTs of the text
    that a JSON Schema cannot state. The rules read the document with the
-   rotation and affine matrices it keeps in arrays loaded inline.
+   rotation and affine matrices it keeps in arrays loaded inline, and with
+   the header (shape and data type) of the array each dataset names.
 
 Every problem found is reported in one `ValidationError`, whose `problems`
 list each broken rule by its code (or `schema`), its message and the group.
@@ -74,6 +75,7 @@ API is removed; the three functions run no rule.
 
 ## Out of scope
 
-Validation reads the metadata and the small arrays that hold rotation and
-affine matrices, never image data. Checks that need the image array headers
-(shape and data type against the metadata) are not run yet.
+Validation reads the metadata, the array headers and the small arrays that
+hold rotation and affine matrices, never image data. The writers check the
+document they are about to write, which holds no array header: the arrays
+they write follow from the images.

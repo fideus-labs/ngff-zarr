@@ -339,13 +339,57 @@ def _with_matrices(attributes: dict, store, location: str) -> dict:
     return {**attributes, "ome": {**ome, "multiscales": multiscales}}
 
 
+def _with_arrays(attributes: dict, node) -> dict:
+    """``attributes``, of the image group ``node``, with the header of the
+    array each dataset names (``shape`` and ``data_type``) under its
+    ``array`` key, None where the path names no array."""
+    ome = attributes.get("ome", attributes)
+    if not isinstance(ome, dict) or not isinstance(ome.get("multiscales"), list):
+        return attributes
+
+    def with_header(dataset: dict) -> dict:
+        path = dataset.get("path")
+        if not isinstance(path, str) or not is_path_below_root(path):
+            return {**dataset, "array": None}
+        try:
+            array = node[path]
+        except KeyError:
+            return {**dataset, "array": None}
+        except ValueError:
+            # ponytail: a mapping store opens no sharded array, so its header
+            # goes unread and the array rules skip it; read the array's
+            # metadata document instead if that matters.
+            return dataset
+        if not hasattr(array, "shape"):
+            return {**dataset, "array": None}
+        header = {"shape": list(array.shape), "data_type": str(array.dtype)}
+        return {**dataset, "array": header}
+
+    multiscales = [
+        {
+            **entry,
+            "datasets": [
+                with_header(dataset) if isinstance(dataset, dict) else dataset
+                for dataset in entry["datasets"]
+            ],
+        }
+        if isinstance(entry, dict) and isinstance(entry.get("datasets"), list)
+        else entry
+        for entry in ome["multiscales"]
+    ]
+    if "ome" in attributes:
+        return {**attributes, "ome": {**ome, "multiscales": multiscales}}
+    return {**attributes, "multiscales": multiscales}
+
+
 def _image_problems(
-    attributes: dict, version: str, path: str, store, location: str
+    node, version: str, path: str, store, location: str
 ) -> list[Problem]:
-    """``group_problems`` for an image group, whose rules read the matrices
-    it keeps in arrays."""
+    """``group_problems`` for the image group ``node``, whose rules read the
+    matrices it keeps in arrays and the headers of its arrays."""
+    attributes = node.attrs.asdict()
     return schema_problems(attributes, version, path, "image") or rule_problems(
-        _with_matrices(attributes, store, location), version, path
+        _with_arrays(_with_matrices(attributes, store, location), node), version, path
     )
 
 
@@ -367,7 +411,7 @@ def store_problems(
     """Check the image group ``root``, at ``subpath`` in ``store``, and the
     label images its ``labels`` group lists."""
     prefix = f"{subpath}/" if subpath else ""
-    problems = _image_problems(root.attrs.asdict(), version, "", store, subpath or "")
+    problems = _image_problems(root, version, "", store, subpath or "")
     labels = _group(root, "labels")
     if labels is None:
         return problems
@@ -379,7 +423,5 @@ def store_problems(
         if label is not None:
             # A label image implements the multiscales specification.
             path = f"labels/{name}"
-            problems += _image_problems(
-                label.attrs.asdict(), version, path, store, prefix + path
-            )
+            problems += _image_problems(label, version, path, store, prefix + path)
     return problems
