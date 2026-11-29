@@ -8,10 +8,12 @@ from ngff_zarr import (
     OmeroChannel,
     OmeroWindow,
     from_ngff_zarr,
+    from_ome_zarr,
     to_multiscales,
     to_ngff_image,
     to_ngff_zarr,
 )
+from ngff_zarr.validate import ValidationError
 from packaging import version
 
 from ._data import test_data_dir
@@ -22,7 +24,10 @@ zarr_version = version.parse(zarr.__version__)
 def test_read_omero(input_images):
     dataset_name = "13457537"
     store_path = test_data_dir / "input" / f"{dataset_name}.zarr"
-    multiscales = from_ngff_zarr(store_path, validate=True)
+    # The IDR sample's label image has one more dataset than the image.
+    with pytest.raises(ValidationError, match="NGFF-IL-002"):
+        from_ome_zarr(store_path, validate=True)
+    multiscales = from_ngff_zarr(store_path)
 
     omero = multiscales.metadata.omero
     assert omero is not None

@@ -205,7 +205,16 @@ test("fromOmeZarr - a label name that leaves its group is not followed", async (
     attributes: { ome: { version: "0.5", multiscales: 42 } },
   });
 
-  assertEquals((await fromOmeZarr(store, { validate: true })).images.length, 2);
+  // The broken `private` group is never read: each name only breaks
+  // NGFF-LB-002, the labels group lists no label image at it.
+  const error = await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+  );
+  assertEquals(
+    error.problems.map((problem) => problem.code),
+    ["NGFF-LB-002", "NGFF-LB-002", "NGFF-LB-002"],
+  );
 });
 
 test("fromZarrAttrsV04 - serializer-written @type is not routed to extra", async () => {
@@ -464,5 +473,37 @@ test("a validated read checks the array headers", async () => {
     () => fromOmeZarr(store, { validate: true }),
     ValidationError,
     "NGFF-DS-004",
+  );
+});
+
+test("a validated read checks the label images listed", async () => {
+  // A label image the labels group lists is there, with as many datasets as
+  // the image.
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  const root = zarr.root(store);
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.5", labels: ["cells"] } },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-LB-002",
+  );
+
+  const label = buildValidImageMetadataV05();
+  (label.datasets as unknown[]).splice(1);
+  await zarr.create(root.resolve("labels/cells"), {
+    attributes: { ome: { version: "0.5", multiscales: [label] } },
+  });
+  await zarr.create(root.resolve("labels/cells/0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-IL-002",
   );
 });

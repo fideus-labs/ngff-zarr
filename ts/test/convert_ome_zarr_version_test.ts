@@ -12,11 +12,9 @@ test("convert v0.4 to v0.5", async () => {
   );
   const resolvedPath = testStorePath.pathname.replace(/^\/([A-Za-z]:)/, "$1");
 
-  // Load the v0.4 zarr file
-  const multiscales = await fromNgffZarr(resolvedPath, {
-    validate: true,
-    version: "0.4",
-  });
+  // The IDR sample's label image has one more dataset than the image
+  // (NGFF-IL-002), so it is read without validation.
+  const multiscales = await fromNgffZarr(resolvedPath, { version: "0.4" });
 
   // Verify that we loaded valid multiscales data
   assertExists(multiscales);
@@ -57,10 +55,9 @@ test("writing back to v0.4 is refused", async () => {
     import.meta.url,
   );
   const resolvedPath = testStorePath.pathname.replace(/^\/([A-Za-z]:)/, "$1");
-  const original = await fromNgffZarr(resolvedPath, {
-    validate: true,
-    version: "0.4",
-  });
+  // The IDR sample's label image has one more dataset than the image
+  // (NGFF-IL-002), so it is read without validation.
+  const original = await fromNgffZarr(resolvedPath, { version: "0.4" });
 
   const v05Store: MemoryStore = new Map<string, Uint8Array>();
   await toNgffZarr(v05Store, original, { version: "0.5" });

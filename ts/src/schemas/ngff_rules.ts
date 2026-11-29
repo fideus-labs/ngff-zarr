@@ -33,6 +33,8 @@ export const NGFF_RULES: ReadonlyArray<NgffRule> = [
   { code: "NGFF-DS-004", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NGFF-DS-005", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NGFF-DS-008", versions: ["0.6", "0.9.dev1"] },
+  { code: "NGFF-IL-002", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
+  { code: "NGFF-LB-002", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NGFF-LB-003", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NGFF-OM-001", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NGFF-OM-003", versions: ["0.5", "0.6"] },

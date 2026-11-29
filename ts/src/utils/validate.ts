@@ -420,13 +420,53 @@ export async function storeProblems(
     return problems;
   }
   const attributes = labels.attrs as Record<string, unknown>;
-  const names = (isRecord(attributes.ome) ? attributes.ome : attributes).labels;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  const names = ome.labels;
+  // No prototype, so a name such as `__proto__` is a key like any other.
+  const groups: Record<string, { datasets: number | null } | null> =
+    Object.create(null);
   for (const name of Array.isArray(names) ? names : []) {
-    const label =
-      typeof name === "string" ? await group(labels, name) : undefined;
+    if (typeof name !== "string") continue;
+    const label = await group(labels, name);
+    groups[name] =
+      label === undefined ? null : { datasets: labelDatasets(label) };
     if (label !== undefined) {
       problems.push(...(await imageProblems(label, version, `labels/${name}`)));
     }
   }
-  return problems;
+  const document = {
+    ...ome,
+    label_groups: groups,
+    image_datasets: datasetCount(root),
+  };
+  return [...problems, ...ruleProblems(document, version, "labels")];
+}
+
+/**
+ * The number of datasets of the label image group `label`, when its original
+ * image is the image the `labels` group belongs to: the default of
+ * `image-label.source.image`.
+ */
+function labelDatasets(label: zarr.Group<zarr.Readable>): number | null {
+  const attributes = label.attrs as Record<string, unknown>;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  const imageLabel = ome["image-label"];
+  const source = isRecord(imageLabel) ? imageLabel.source : undefined;
+  const image = isRecord(source) ? source.image : undefined;
+  if (image !== undefined && String(image).replace(/\/+$/, "") !== "../..") {
+    return null;
+  }
+  return datasetCount(label);
+}
+
+/** The number of datasets of the first multiscales entry of `node`. */
+function datasetCount(node: zarr.Group<zarr.Readable>): number | null {
+  const attributes = node.attrs as Record<string, unknown>;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  const entries = ome.multiscales;
+  if (Array.isArray(entries) && isRecord(entries[0])) {
+    const datasets = entries[0].datasets;
+    return Array.isArray(datasets) ? datasets.length : null;
+  }
+  return null;
 }

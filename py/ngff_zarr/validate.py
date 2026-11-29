@@ -408,8 +408,13 @@ def _group(node, name: str):
 def store_problems(
     root, version: str, store, subpath: str | None = None
 ) -> list[Problem]:
-    """Check the image group ``root``, at ``subpath`` in ``store``, and the
-    label images its ``labels`` group lists."""
+    """Check the image group ``root``, at ``subpath`` in ``store``, its
+    ``labels`` group and the label images it lists.
+
+    The rules read the ``labels`` group's document with what the store holds
+    beside it: under ``label_groups``, the number of datasets of each label
+    image it lists (``{"datasets": n}``, None where there is no group), and
+    under ``image_datasets`` the image's."""
     prefix = f"{subpath}/" if subpath else ""
     problems = _image_problems(root, version, "", store, subpath or "")
     labels = _group(root, "labels")
@@ -417,11 +422,43 @@ def store_problems(
         return problems
     attributes = labels.attrs.asdict()
     ome = attributes.get("ome", attributes)
-    names = ome.get("labels") if isinstance(ome, dict) else None
+    if not isinstance(ome, dict):
+        return problems
+    names = ome.get("labels")
+    groups = {}
     for name in names if isinstance(names, list) else []:
-        label = _group(labels, name) if isinstance(name, str) else None
+        if not isinstance(name, str):
+            continue
+        label = _group(labels, name)
+        groups[name] = None if label is None else {"datasets": _label_datasets(label)}
         if label is not None:
             # A label image implements the multiscales specification.
             path = f"labels/{name}"
             problems += _image_problems(label, version, path, store, prefix + path)
-    return problems
+    document = {**ome, "label_groups": groups, "image_datasets": _dataset_count(root)}
+    return problems + rule_problems(document, version, "labels")
+
+
+def _label_datasets(label) -> int | None:
+    """The number of datasets of the label image group ``label``, when its
+    original image is the image the ``labels`` group belongs to: the default
+    of ``image-label.source.image``."""
+    attributes = label.attrs.asdict()
+    ome = attributes.get("ome", attributes)
+    image_label = ome.get("image-label") if isinstance(ome, dict) else None
+    source = image_label.get("source") if isinstance(image_label, dict) else None
+    image = source.get("image") if isinstance(source, dict) else None
+    if image is not None and str(image).rstrip("/") != "../..":
+        return None
+    return _dataset_count(label)
+
+
+def _dataset_count(node) -> int | None:
+    """The number of datasets of the first multiscales entry of ``node``."""
+    attributes = node.attrs.asdict()
+    ome = attributes.get("ome", attributes)
+    entries = ome.get("multiscales") if isinstance(ome, dict) else None
+    if isinstance(entries, list) and entries and isinstance(entries[0], dict):
+        datasets = entries[0].get("datasets")
+        return len(datasets) if isinstance(datasets, list) else None
+    return None

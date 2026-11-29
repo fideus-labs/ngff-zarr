@@ -672,3 +672,27 @@ def test_a_validated_read_checks_the_array_headers(tmp_path):
     (store / "zarr.json").write_text(json.dumps(root))
     with pytest.raises(ValidationError, match="NGFF-DS-004"):
         from_ome_zarr(store, validate=True)
+
+
+def test_a_validated_read_checks_the_label_images_listed(tmp_path):
+    """A label image the labels group lists is there, with as many datasets
+    as the image."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.5")
+    labels = store / "labels"
+    labels.mkdir()
+    group = {"zarr_format": 3, "node_type": "group"}
+    attributes = {"ome": {"version": "0.5", "labels": ["cells"]}}
+    (labels / "zarr.json").write_text(json.dumps({**group, "attributes": attributes}))
+    with pytest.raises(ValidationError, match="NGFF-LB-002"):
+        from_ome_zarr(store, validate=True)
+
+    to_ome_zarr(
+        labels / "cells", to_multiscales(image, scale_factors=[]), version="0.5"
+    )
+    with pytest.raises(ValidationError, match="NGFF-IL-002"):
+        from_ome_zarr(store, validate=True)

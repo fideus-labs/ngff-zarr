@@ -52,6 +52,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
     ...plateFindings(ome),
     ...wellFindings(ome),
     ...uniqueFieldFindings(ome),
+    ...labelsFindings(ome),
     ...systemFindings(ome),
     ...multiscaleTransformFindings(ome),
     ...arrayFindings(ome),
@@ -557,6 +558,39 @@ function* uniqueFieldFindings(ome: Json): Generator<Finding> {
     const repeated = values.find((value, i) => values.indexOf(value) < i);
     if (repeated !== undefined) {
       yield [code, `${where}: the ${field} ${quote(repeated)} is repeated`];
+    }
+  }
+}
+
+/**
+ * Check each label image a `labels` group lists, where the reader added what
+ * the store holds under `label_groups`: that it is there, with as many
+ * datasets as the image (`image_datasets`).
+ */
+function* labelsFindings(ome: Json): Generator<Finding> {
+  const groups = ome.label_groups;
+  if (!isRecord(groups)) return;
+  const count = ome.image_datasets;
+  const names = Array.isArray(ome.labels) ? ome.labels : [];
+  for (const [i, name] of names.entries()) {
+    const where = `labels[${i}]`;
+    if (typeof name !== "string" || !Object.hasOwn(groups, name)) continue;
+    const found = groups[name];
+    const datasets = isRecord(found) ? found.datasets : undefined;
+    if (found === null) {
+      yield [
+        "NGFF-LB-002",
+        `${where}: the path ${quote(name)} names no label image`,
+      ];
+    } else if (
+      typeof count === "number" &&
+      typeof datasets === "number" &&
+      datasets !== count
+    ) {
+      yield [
+        "NGFF-IL-002",
+        `${where}: the label image has ${datasets} datasets, the image ${count}`,
+      ];
     }
   }
 }

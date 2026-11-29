@@ -43,6 +43,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
             _plate_findings(ome),
             _well_findings(ome),
             _unique_field_findings(ome),
+            _labels_findings(ome),
             _system_findings(ome),
             _multiscale_transform_findings(ome),
             _array_findings(ome),
@@ -430,6 +431,30 @@ def _unique_field_findings(ome: dict) -> Iterator[Finding]:
         repeated = [value for i, value in enumerate(values) if value in values[:i]]
         if repeated:
             yield code, f"{where}: the {field} {repeated[0]!r} is repeated"
+
+
+def _labels_findings(ome: dict) -> Iterator[Finding]:
+    """Check each label image a ``labels`` group lists, where the reader added
+    what the store holds under ``label_groups``: that it is there, with as
+    many datasets as the image (``image_datasets``)."""
+    groups = ome.get("label_groups")
+    if not isinstance(groups, dict):
+        return
+    count = ome.get("image_datasets")
+    names = ome.get("labels")
+    for i, name in enumerate(names if isinstance(names, list) else []):
+        where = f"labels[{i}]"
+        if not isinstance(name, str) or name not in groups:
+            continue
+        group = groups[name]
+        datasets = group.get("datasets") if isinstance(group, dict) else None
+        if group is None:
+            yield "NGFF-LB-002", f"{where}: the path {name!r} names no label image"
+        elif isinstance(count, int) and isinstance(datasets, int) and datasets != count:
+            message = (
+                f"{where}: the label image has {datasets} datasets, the image {count}"
+            )
+            yield "NGFF-IL-002", message
 
 
 def _well_findings(ome: dict) -> Iterator[Finding]:

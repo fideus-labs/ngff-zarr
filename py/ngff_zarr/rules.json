@@ -375,6 +375,42 @@
     ]
   },
   {
+    "code": "NGFF-IL-002",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L462-L463",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L421-L422",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1497",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1565"
+    ],
+    "examples": [
+      {"labels": ["cells"], "label_groups": {"cells": {"datasets": 1}}, "image_datasets": 2},
+      {"ome": {"version": "0.5", "labels": ["cells"], "label_groups": {"cells": {"datasets": 1}}, "image_datasets": 2}},
+      {"ome": {"version": "0.6", "labels": ["cells"], "label_groups": {"cells": {"datasets": 1}}, "image_datasets": 2}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.5", "labels": ["cells"], "label_groups": {"cells": {"datasets": 2}}, "image_datasets": 2}}
+    ]
+  },
+  {
+    "code": "NGFF-LB-002",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L444-L445",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L404-L405",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1492-L1493",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L1560-L1561"
+    ],
+    "examples": [
+      {"labels": ["cells"], "label_groups": {"cells": null}, "image_datasets": 2},
+      {"ome": {"version": "0.5", "labels": ["cells"], "label_groups": {"cells": null}, "image_datasets": 2}},
+      {"ome": {"version": "0.6", "labels": ["cells"], "label_groups": {"cells": null}, "image_datasets": 2}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.5", "labels": ["cells", "nuclei"], "label_groups": {"cells": {"datasets": 2}, "nuclei": {"datasets": 2}}, "image_datasets": 2}}
+    ]
+  },
+  {
     "code": "NGFF-LB-003",
     "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
     "spec": [
