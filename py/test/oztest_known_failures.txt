@@ -17,18 +17,8 @@ fail parse_attributes/v0.4/core/invalid/label/missing_multiscales
 fail parse_attributes/v0.5/core/invalid/label/missing_multiscales
 fail parse_attributes/v0.6/core/invalid/label/missing_multiscales
 
-# A scene rule outside the rule table (coordinate system references), and an
-# 'ome' block with no metadata ngff-zarr recognises (missing_scene).
+# An 'ome' block with no metadata ngff-zarr recognises.
 fail parse_attributes/v0.6/core/invalid/scene/missing_scene
-fail parse_attributes/v0.6/core/invalid/scene/unknown_coordinate_system
-
-# A transformation rule outside the rule table (mapAxis, projectAxis and
-# byDimension axis indices).
-fail parse_attributes/v0.6/transform_byDimension/invalid/transforms/byDimension_duplicate_axis
-fail parse_attributes/v0.6/transform_byDimension/invalid/transforms/byDimension_missing_axis
-fail parse_attributes/v0.6/transform_mapAxis/invalid/transforms/mapAxis_out_of_bounds
-fail parse_attributes/v0.6/transform_projectAxis/invalid/transforms/projectAxis_create_out_of_bounds
-fail parse_attributes/v0.6/transform_projectAxis/invalid/transforms/projectAxis_drop_out_of_bounds
 
 # The strict profile: SHOULD rules, which ngff-zarr does not check.
 fail parse_attributes/v0.4/strict/invalid/label/no_colors

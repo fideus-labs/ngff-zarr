@@ -161,13 +161,12 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
     systems carry unique names and an axis model the version allows; every
     transformation names its ends, they resolve, to a system the scene
     declares or to one of the image at its path, and the transformation holds
-    for the two systems it joins; and the coordinate systems and images form
-    one connected graph, as the spec requires. An image's own systems are
-    connected through its multiscales already, so each image counts as one
-    node.
+    for the two systems it joins. The rules that read the scene document
+    alone, such as its connected graph, run on it through ``check_rules``.
     """
-    from .to_ngff_zarr import _AxisView, _gate_axis_views, _gate_spans
+    from .to_ngff_zarr import _AxisView, _gate_axis_views
     from .v06.zarr_metadata import validate_transform
+    from .validate import Problem, ValidationError
 
     for path in scene.images:
         _check_image_path(path)
@@ -190,18 +189,7 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
         version,
     )
 
-    nodes = {("scene", name) for name in local}
-    nodes |= {("image", path) for path in scene.images}
-    parent = dict(zip(nodes, nodes))
-
-    def find(node):
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
     for index, transform in enumerate(scene.coordinateTransformations):
-        ends = []
         systems = []
         for side in ("input", "output"):
             where = f"coordinateTransformations[{index}].{side}"
@@ -213,15 +201,10 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
                     "image that declares it unless the scene does."
                 )
             if reference.path is None:
-                if reference.name not in local:
-                    raise ValueError(
-                        f"{where} names coordinate system {reference.name!r}, "
-                        "which the scene does not declare. Declare it in "
-                        "coordinateSystems, or give the reference the path of "
-                        "the image that declares it."
-                    )
-                ends.append(("scene", reference.name))
-                systems.append(local[reference.name])
+                # A name the scene does not declare breaks NGFF-SC-006, which
+                # the rules report on the scene document.
+                if reference.name in local:
+                    systems.append(local[reference.name])
                 continue
             image = scene.images.get(reference.path)
             if image is None:
@@ -237,14 +220,14 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
                     f"image {reference.path!r}, which declares "
                     f"{sorted(declared)}."
                 )
-            ends.append(("image", reference.path))
             systems.append(declared[reference.name])
 
+        if len(systems) < 2:
+            continue
+        # The rules, against the two systems the transformation joins, which
+        # may belong to images. They resolve a reference by name, so the probe
+        # names its ends apart when both refer to systems that share a name.
         where = f"coordinateTransformations[{index}]"
-        _gate_spans(transform, where, {}, {len(system.axes) for system in systems})
-        # The reader's own checks, against the two systems the transformation
-        # joins. They resolve a reference by name, so the probe names its
-        # ends apart when both refer to systems that share a name.
         names = [transform.input.name, transform.output.name]
         if names[0] == names[1] and systems[0] is not systems[1]:
             names = ["input", "output"]
@@ -260,23 +243,31 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
                 ],
                 version,
             )
-        except ValueError as invalid:
-            raise ValueError(
-                f"{where} ({transform.type}) would be written as a transform "
-                f"this package cannot read back: {invalid}"
+        except ValidationError as invalid:
+            raise ValidationError(
+                [
+                    # The probe is the only transformation of its document.
+                    Problem(
+                        problem.code,
+                        problem.message.replace(
+                            "coordinateTransformations[0]", f"scene.{where}", 1
+                        ),
+                    )
+                    for problem in invalid.problems
+                ]
             ) from invalid
-        parent[find(ends[0])] = find(ends[1])
 
-    groups: dict[tuple, list[str]] = {}
-    for kind, name in nodes:
-        label = f"image {name!r}" if kind == "image" else f"coordinate system {name!r}"
-        groups.setdefault(find((kind, name)), []).append(label)
-    if len(groups) > 1:
-        raise ValueError(
-            "The scene's coordinate systems and images must form one connected "
-            f"graph of transformations, but they fall into {len(groups)} "
-            f"unconnected groups: {sorted(sorted(group) for group in groups.values())}."
-        )
+    # The rules see the images the scene document references; one that no
+    # transformation references would stand apart from the graph.
+    referenced = {
+        reference.path
+        for transform in scene.coordinateTransformations
+        for reference in (transform.input, transform.output)
+        if reference is not None and reference.path is not None
+    }
+    if unlinked := sorted(set(scene.images) - referenced):
+        message = f"scene: no transformation links the images {unlinked}"
+        raise ValidationError([Problem("NGFF-CT-042", message)])
 
 
 def _scene_to_dict(scene: NgffScene) -> dict[str, Any]:
@@ -385,12 +376,12 @@ def _write_scene(
         raise ValueError(
             f"Scene metadata is defined from OME-Zarr 0.6; got version {version!r}."
         )
-    _check_scene(scene, version)
-    store_path = normalize_store(store)
     document = _scene_to_dict(scene)
     from .validate import check_rules
 
     check_rules({"ome": {"scene": document}}, version)
+    _check_scene(scene, version)
+    store_path = normalize_store(store)
     # The matrices go to arrays below the scene group, as an image's do; the
     # images and the fields claim their paths first.
     matrix_arrays, fields = _externalize_matrices(

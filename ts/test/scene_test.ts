@@ -224,8 +224,12 @@ function tile0To(name: string, path?: string): Translation {
 const REFUSALS: Array<[string, V06Transform[], string]> = [
   ["no transformation", [], "at least one coordinate transformation"],
   ["unknown image", [toWorld("tile_9", [0, 0])], "does not contain"],
-  ["unknown scene system", [tile0To("universe")], "does not declare"],
-  ["unknown image system", [tile0To("physical", "tile_1")], "which declares"],
+  ["unknown scene system", [tile0To("universe")], "NGFF-SC-006"],
+  [
+    "unknown image system",
+    [tile0To("physical", "tile_1"), toWorld("tile_0", [0, 0])],
+    "which declares",
+  ],
   [
     "nameless reference",
     [
@@ -238,7 +242,7 @@ const REFUSALS: Array<[string, V06Transform[], string]> = [
     ],
     "must name a coordinate system",
   ],
-  ["disconnected graph", [toWorld("tile_0", [0, 0])], "unconnected groups"],
+  ["disconnected graph", [toWorld("tile_0", [0, 0])], "NGFF-CT-042"],
 ];
 
 for (const [label, transforms, message] of REFUSALS) {
@@ -328,7 +332,7 @@ test("write refuses vectors that do not span their systems", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "3 translation values for the 2 axes",
+      "translation gives 3 values for 2 axes",
     );
   });
 });
@@ -345,7 +349,7 @@ test("write refuses transforms the reader rejects", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "cannot read back",
+      "NGFF-CT-017",
     );
   });
 });
@@ -603,7 +607,7 @@ test("read validates references against the store", async () => {
     await assertRejects(
       () => fromOmeZarr(store, { kind: "scene", validate: true }),
       Error,
-      "does not declare",
+      "NGFF-SC-006",
     );
   });
 });
@@ -1111,7 +1115,6 @@ test("upstream stitching example", async () => {
   const ome = await upstream("scene_stitching.json");
   const { coordinateSystems, coordinateTransformations } = sceneFromOmeValue(
     ome.scene as Record<string, unknown>,
-    "0.6",
   );
   assertEquals(
     coordinateSystems!.map((system) => system.name),
@@ -1141,7 +1144,6 @@ test("upstream registration example", async () => {
   const ome = await upstream("scene_registration.json");
   const { coordinateSystems, coordinateTransformations } = sceneFromOmeValue(
     ome.scene as Record<string, unknown>,
-    "0.6",
   );
   assertEquals(coordinateSystems, undefined);
   assertEquals(coordinateTransformations.length, 1);

@@ -62,7 +62,13 @@ The structural pass now runs only the HCS well rule `well-acquisition-missing`,
 through `validate_well` / `validateWell`, because it reads the plate beside the
 well; the plate rules are in the rule table. The writers also
 keep the two axis counts of the schema (2 to 5 axes, 2 or 3 of type `space`)
-because they do not run the schema. `validate_structural` /
+because they do not run the schema. The scene writer, and a validated scene
+read, also resolve each reference that names an image's coordinate system and
+check the transformation against it, and refuse an image no transformation
+links: those need the images, which the scene document does not hold. A
+transformation model refuses parameters that break its own constraints (a
+`mapAxis` that is not a permutation, a repeated `byDimension` output axis)
+when it is built or read. `validate_structural` /
 `validateStructural`, `validate_plate` / `validatePlate`, `SpecRule`,
 `ValidationLevel` and `ValidateOptions` stay until the structural API is
 removed; `validate_structural` and `validate_plate` run no rule.

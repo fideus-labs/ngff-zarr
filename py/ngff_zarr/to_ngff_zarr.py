@@ -282,78 +282,6 @@ def _validate_ngff_parameters(
         )
 
 
-def _gate_transform_arity(metadata) -> None:
-    """Refuse a scale or translation whose vector does not span the axes it applies to.
-
-    A ``scale`` of two values over three axes is metadata no consumer can
-    apply, and nothing caught it: the 0.4 and 0.5 models carry no validation of
-    their own, from 0.6 ``Scale`` and ``Translation`` inherit a ``validate``
-    that checks nothing, and the bundled schemas constrain what these vectors
-    hold rather than how many. Such a store was written and read back as valid
-    at every version, at the multiscales level and the dataset level alike.
-
-    Which axes a vector spans is the transform's own question. From 0.6 a
-    transform maps between the coordinate systems it names, whose arity need
-    not be the intrinsic one: a spatial system beside a channel axis is what a
-    field transform declares. So the count comes from the systems a transform
-    references, when they resolve, and from the intrinsic axes otherwise --
-    which is every 0.4 and 0.5 transform, none of which names a system.
-    """
-    systems = {
-        system.name: len(system.axes)
-        for system in getattr(metadata, "coordinateSystems", None) or ()
-    }
-    intrinsic = len(getattr(metadata, "axes", None) or ())
-    if not intrinsic:
-        return
-    levels = [
-        ("the multiscales", getattr(metadata, "coordinateTransformations", None) or ())
-    ]
-    levels += [
-        (f"dataset '{dataset.path}'", dataset.coordinateTransformations or ())
-        for dataset in getattr(metadata, "datasets", None) or ()
-    ]
-    for where, transforms in levels:
-        for index, transform in enumerate(transforms):
-            _gate_spans(
-                transform,
-                f"{where} coordinateTransformations[{index}]",
-                systems,
-                {intrinsic},
-            )
-
-
-def _gate_spans(
-    transform, where: str, systems: dict[str, int], inherited: set[int]
-) -> None:
-    """``transform``'s own vectors, then those of its sequence members.
-
-    A member names no system of its own -- at 0.6 a dataset's scale and
-    translation sit inside one sequence -- so it spans what the sequence spans.
-    """
-    named = {
-        systems[reference.name]
-        for reference in (
-            getattr(transform, "input", None),
-            getattr(transform, "output", None),
-        )
-        if reference is not None and reference.name in systems
-    }
-    spans = named or inherited
-    for kind in ("scale", "translation"):
-        vector = getattr(transform, kind, None)
-        if vector is not None and len(vector) not in spans:
-            axes = " or ".join(str(count) for count in sorted(spans))
-            raise ValueError(
-                f"{where} ({transform.type}) gives {len(vector)} {kind} values "
-                f"for the {axes} axes it applies to; a transform that does not "
-                "span its axes cannot be applied by a reader."
-            )
-    members = getattr(transform, "transformations", None) or ()
-    for position, member in enumerate(members):
-        _gate_spans(member, f"{where}.transformations[{position}]", systems, spans)
-
-
 def _gate_top_level_transforms(source, metadata, version: str) -> None:
     """Refuse a multiscale-level transform the target version would drop or reject.
 
@@ -371,9 +299,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
 
     0.9.dev1 is the 0.6 model with the axis restrictions relaxed, so its
     inter-system transforms carry the same requirement and the gate covers it.
-
-    Each transform then runs the reader's ``validate_transform`` against the
-    systems it names, so a store this writes is one it can read back.
     """
     declared = getattr(source, "coordinateTransformations", None) or []
     transforms = getattr(metadata, "coordinateTransformations", None) or []
@@ -386,9 +311,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
         )
     if not transforms or version not in ("0.6", NgffVersion.V09dev1.value):
         return
-    from .v06.zarr_metadata import validate_transform
-
-    systems = getattr(metadata, "coordinateSystems", None)
     for index, transform in enumerate(metadata.coordinateTransformations):
         for side in ("input", "output"):
             reference = getattr(transform, side, None)
@@ -399,14 +321,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
                     "OME-Zarr 0.6 requires every multiscale-level transformation "
                     "to name both its input and its output coordinate system"
                 )
-        try:
-            validate_transform(transform, systems, version)
-        except ValueError as invalid:
-            raise ValueError(
-                f"multiscales coordinateTransformations[{index}] "
-                f"({transform.type}) would be written as a transform this "
-                f"package cannot read back: {invalid}"
-            ) from invalid
 
 
 @dataclass(frozen=True)
@@ -1780,7 +1694,6 @@ def _to_ngff_zarr_impl(
     root_attributes = _check_root_attributes(multiscales.root_attributes)
     metadata, dimension_names, _ = _prepare_metadata(multiscales, version)
     _gate_top_level_transforms(multiscales.metadata, metadata, version)
-    _gate_transform_arity(metadata)
     if start_level:
         _guard_rewrite_of_read_levels(
             multiscales, store_path, metadata.datasets, start_level

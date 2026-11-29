@@ -75,10 +75,12 @@ every output axis is produced by exactly one item.
 
 `Bijection` pairs an explicit `forward` transformation with its `inverse`.
 Constraints that follow from a transform's parameters alone are enforced
-when it is constructed, so an invalid instance cannot exist; the ones that
-depend on the resolved input and output coordinate systems are checked on read, and by
-`ngff_zarr.v06.zarr_metadata.validate_transform` (or the transform's own
-`validate` method) for programmatically built transforms.
+when it is constructed, so an invalid instance cannot exist. The ones that
+depend on the input and output coordinate systems are rules of the rule table
+(see [Validation](validation/overview.md)): a validated read and the writers
+run them, and `ngff_zarr.v06.zarr_metadata.validate_transform` (or the
+transform's own `validate` method) runs them on one transform against the
+coordinate systems it is given.
 
 Every transform has an `input` and `output`, each a
 `CoordinateSystemIdentifier` naming a coordinate system (`name=`) or referencing

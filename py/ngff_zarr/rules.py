@@ -257,9 +257,14 @@ def _plate_findings(ome: dict) -> Iterator[Finding]:
         path = well.get("path")
         parts = path.split("/") if isinstance(path, str) else []
         if len(parts) != 2 or parts[0] not in rows or parts[1] not in columns:
-            message = f"{where}: the path {path!r} is not a row name, '/', a column name"
+            message = (
+                f"{where}: the path {path!r} is not a row name, '/', a column name"
+            )
             yield "NGFF-PL-032", message
-        elif indexed and (rows.index(parts[0]), columns.index(parts[1])) != (row, column):
+        elif indexed and (rows.index(parts[0]), columns.index(parts[1])) != (
+            row,
+            column,
+        ):
             message = f"{where}: the path {path!r} and its indices name different wells"
             yield "NGFF-PL-006", message
 
@@ -279,13 +284,40 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
     for prefix, document in documents:
         systems = _systems(document)
         transforms = _records(document.get("coordinateTransformations"))
+        # The coordinate systems and transformations form a graph; an image
+        # a reference names by path counts as one node, its systems being
+        # connected through its own multiscales.
+        groups = [{("system", name)} for name in systems]
         for i, transform in enumerate(transforms):
+            where = f"{prefix}coordinateTransformations[{i}]"
             yield from _dimension_findings(
-                f"{prefix}coordinateTransformations[{i}]",
+                where,
                 transform,
                 _axis_count(transform.get("input"), systems),
                 _axis_count(transform.get("output"), systems),
             )
+            ends = []
+            for side in ("input", "output"):
+                reference = transform.get(side)
+                if not isinstance(reference, dict):
+                    continue
+                if reference.get("path"):
+                    ends.append(("path", reference["path"]))
+                elif reference.get("name") in systems:
+                    ends.append(("system", reference["name"]))
+                elif prefix == "scene.":
+                    message = f"{where}.{side}: the scene declares no coordinate system {reference.get('name')!r}"
+                    yield "NGFF-SC-006", message
+            if ends:
+                joined = [g for g in groups if g & set(ends)]
+                groups = [g for g in groups if g not in joined]
+                groups.append(set(ends).union(*joined))
+        # ponytail: the text asks it of multiscales too; the field images
+        # declare_field_transform writes keep systems apart from the intrinsic.
+        if prefix == "scene." and len(groups) > 1:
+            where = "scene"
+            message = f"{where}: the coordinate systems fall into {len(groups)} groups no transformation links"
+            yield "NGFF-CT-042", message
         for d, dataset in enumerate(_records(document.get("datasets"))):
             transforms = _records(dataset.get("coordinateTransformations"))
             for i, transform in enumerate(transforms):
@@ -422,9 +454,53 @@ def _dimension_findings(
                 "NGFF-CT-015",
                 f"{where}: the sequence ends with {count} axes, its output has {n_out}",
             )
+    elif kind == "mapAxis" and isinstance(values := transform.get("mapAxis"), list):
+        for count in sorted({n_in, n_out} - {None}):
+            if len(values) != count:
+                message = (
+                    f"{where}: mapAxis gives {len(values)} indices for {count} axes"
+                )
+                yield "NGFF-CT-017", message
+        count = n_in if n_in is not None else len(values)
+        if any(value >= count for value in values):
+            message = f"{where}: mapAxis {values} indexes beyond the {count} input axes"
+            yield "NGFF-CT-018", message
+    elif kind == "projectAxis":
+        for field, count in (("droppedInputs", n_in), ("createdOutputs", n_out)):
+            indices = transform.get(field)
+            if count is not None and isinstance(indices, list):
+                if any(index >= count for index in indices):
+                    message = (
+                        f"{where}: {field} {indices} indexes beyond the {count} axes"
+                    )
+                    yield "NGFF-CT-015", message
+        after = _axes_after(transform, n_in)
+        if after is not None and n_out is not None and after != n_out:
+            message = f"{where}: projectAxis maps {n_in} axes to {after}, its output has {n_out}"
+            yield "NGFF-CT-015", message
     elif kind == "byDimension":
+        items = _records(transform.get("transformations"))
+        outputs = [
+            axis
+            for item in items
+            if isinstance(item.get("outputAxes"), list)
+            for axis in item["outputAxes"]
+        ]
+        if len(set(outputs)) < len(outputs) or (
+            n_out is not None and sorted(outputs) != list(range(n_out))
+        ):
+            message = f"{where}: the items produce the output axes {sorted(outputs)}, not each output axis once"
+            yield "NGFF-CT-037", message
+        if n_in is not None and any(
+            not 0 <= axis < n_in
+            for item in items
+            if isinstance(item.get("inputAxes"), list)
+            for axis in item["inputAxes"]
+        ):
+            message = f"{where}: an item's inputAxes index beyond the {n_in} input axes"
+            yield "NGFF-CT-015", message
         # Each item's transformation maps as many axes as the item lists.
-        for index, item in enumerate(_records(transform.get("transformations"))):
+        for index, item in enumerate(items):
             if isinstance(item.get("transformation"), dict):
                 yield from _dimension_findings(
                     f"{where}.transformations[{index}].transformation",

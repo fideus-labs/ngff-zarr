@@ -75,7 +75,6 @@ import {
   DEFAULT_OZX_CHUNKS_PER_SHARD,
   gateAxisViews,
   gateOzxVersion,
-  gateSpans,
   type OzxVersion,
   type ProgressCallback,
   writeMultiscalesGroup,
@@ -255,8 +254,6 @@ export async function resolveMatrices(
   };
 }
 
-type Node = ["scene" | "image", string];
-
 /**
  * Throw unless the scene is one OME-Zarr `version` can express.
  *
@@ -264,10 +261,8 @@ type Node = ["scene" | "image", string];
  * systems carry unique names and an axis model the version allows; every
  * transformation names its ends, they resolve, to a system the scene
  * declares or to one of the image at its path, and the transformation holds
- * for the two systems it joins; and the coordinate systems and images form
- * one connected graph, as the spec requires. An image's own systems are
- * connected through its multiscales already, so each image counts as one
- * node.
+ * for the two systems it joins. The rules that read the scene document alone,
+ * such as its connected graph, run on it through `checkRules`.
  */
 export function checkScene(scene: NgffScene, version: string = "0.6"): void {
   for (const path of Object.keys(scene.images)) {
@@ -295,29 +290,7 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
     version,
   );
 
-  const key = ([kind, name]: Node): string => `${kind}\0${name}`;
-  const parent = new Map<string, string>();
-  const labels = new Map<string, string>();
-  for (const name of local.keys()) {
-    parent.set(key(["scene", name]), key(["scene", name]));
-    labels.set(key(["scene", name]), `coordinate system '${name}'`);
-  }
-  for (const path of Object.keys(scene.images)) {
-    parent.set(key(["image", path]), key(["image", path]));
-    labels.set(key(["image", path]), `image '${path}'`);
-  }
-  const find = (node: string): string => {
-    let current = node;
-    while (parent.get(current) !== current) {
-      const up = parent.get(current)!;
-      parent.set(current, parent.get(up)!);
-      current = parent.get(current)!;
-    }
-    return current;
-  };
-
   scene.coordinateTransformations.forEach((transform, index) => {
-    const ends: string[] = [];
     const systems: CoordinateSystem[] = [];
     for (const side of ["input", "output"] as const) {
       const where = `coordinateTransformations[${index}].${side}`;
@@ -330,16 +303,10 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
         );
       }
       if (reference.path === undefined) {
+        // A name the scene does not declare breaks NGFF-SC-006, which the
+        // rules report on the scene document.
         const system = local.get(reference.name);
-        if (system === undefined) {
-          throw new Error(
-            `${where} names coordinate system '${reference.name}', which ` +
-              "the scene does not declare. Declare it in coordinateSystems, " +
-              "or give the reference the path of the image that declares it.",
-          );
-        }
-        ends.push(key(["scene", reference.name]));
-        systems.push(system);
+        if (system !== undefined) systems.push(system);
         continue;
       }
       const image = Object.hasOwn(scene.images, reference.path)
@@ -363,20 +330,14 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
             )}.`,
         );
       }
-      ends.push(key(["image", reference.path]));
       systems.push(system);
     }
 
+    if (systems.length < 2) return;
+    // The rules, against the two systems the transformation joins, which may
+    // belong to images. They resolve a reference by name, so the probe names
+    // its ends apart when both refer to systems that share a name.
     const where = `coordinateTransformations[${index}]`;
-    gateSpans(
-      transform,
-      where,
-      new Map(),
-      new Set(systems.map((s) => s.axes.length)),
-    );
-    // The reader's own checks, against the two systems the transformation
-    // joins. They resolve a reference by name, so the probe names its ends
-    // apart when both refer to systems that share a name.
     let names = [transform.input!.name!, transform.output!.name!];
     if (names[0] === names[1] && systems[0] !== systems[1]) {
       names = ["input", "output"];
@@ -396,28 +357,40 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
         version,
       );
     } catch (invalid) {
-      throw new Error(
-        `${where} (${transform.type}) would be written as a transform this ` +
-          `package cannot read back: ${
-            invalid instanceof Error ? invalid.message : String(invalid)
-          }`,
+      if (!(invalid instanceof ValidationError)) throw invalid;
+      // The probe is the only transformation of its document.
+      throw new ValidationError(
+        invalid.problems.map((problem) => ({
+          ...problem,
+          message: problem.message.replace(
+            "coordinateTransformations[0]",
+            `scene.${where}`,
+          ),
+        })),
       );
     }
-    parent.set(find(ends[0]), find(ends[1]));
   });
 
-  const groups = new Map<string, string[]>();
-  for (const node of parent.keys()) {
-    const root = find(node);
-    groups.set(root, [...(groups.get(root) ?? []), labels.get(node)!]);
-  }
-  if (groups.size > 1) {
-    const listing = [...groups.values()].map((group) => group.sort()).sort();
-    throw new Error(
-      "The scene's coordinate systems and images must form one connected " +
-        `graph of transformations, but they fall into ${groups.size} ` +
-        `unconnected groups: ${JSON.stringify(listing)}.`,
-    );
+  // The rules see the images the scene document references; one that no
+  // transformation references would stand apart from the graph.
+  const referenced = new Set(
+    scene.coordinateTransformations.flatMap((transform) =>
+      [transform.input?.path, transform.output?.path].filter(
+        (path) => path !== undefined,
+      ),
+    ),
+  );
+  const unlinked = Object.keys(scene.images)
+    .filter((path) => !referenced.has(path))
+    .sort();
+  if (unlinked.length > 0) {
+    throw new ValidationError([
+      {
+        code: "NGFF-CT-042",
+        message: `scene: no transformation links the images ${JSON.stringify(unlinked)}`,
+        path: "",
+      },
+    ]);
   }
 }
 
@@ -439,7 +412,6 @@ export function sceneToOmeValue(scene: NgffScene): Record<string, unknown> {
 /** Parse an `ome.scene` object into a scene's metadata. */
 export function sceneFromOmeValue(
   document: Record<string, unknown>,
-  version?: string,
 ): Pick<NgffScene, "coordinateTransformations" | "coordinateSystems"> {
   let systems: CoordinateSystem[] | undefined;
   if (Array.isArray(document.coordinateSystems)) {
@@ -454,8 +426,6 @@ export function sceneFromOmeValue(
   const transforms = parseV06Transforms(
     raw,
     (systems ?? []).map((system) => system.name),
-    systems ?? [],
-    version,
   );
   // The multiscales parser keeps a reference only when its name resolves in
   // the systems it is given. A scene's references mostly name systems of its
@@ -547,10 +517,8 @@ export async function readScene(
       throw new ValidationError(problems);
     }
   }
-  const { coordinateTransformations, coordinateSystems } = sceneFromOmeValue(
-    resolvedDocument,
-    version,
-  );
+  const { coordinateTransformations, coordinateSystems } =
+    sceneFromOmeValue(resolvedDocument);
   const images: Record<string, NgffMultiscales> = {};
   for (const transform of coordinateTransformations) {
     for (const reference of [transform.input, transform.output]) {
@@ -636,9 +604,9 @@ export async function writeSceneToStore(
       `Scene metadata is defined from OME-Zarr 0.6; got version '${version}'.`,
     );
   }
-  checkScene(scene, version);
   const document = sceneToOmeValue(scene);
   checkRules({ ome: { scene: document } }, version);
+  checkScene(scene, version);
   // The matrices go to arrays below the scene group, as an image's do; the
   // images and the fields claim their paths first.
   const { matrixArrays, fields } = externalizeMatrices(

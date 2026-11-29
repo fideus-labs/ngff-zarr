@@ -27,10 +27,7 @@ import {
   namedMatrixPaths,
   writeMatrixArrays,
 } from "../utils/matrix_transform_arrays.ts";
-import {
-  serializeV06Transform,
-  validateV06Transform,
-} from "../utils/v06_metadata.ts";
+import { serializeV06Transform } from "../utils/v06_metadata.ts";
 import {
   checkImagePath,
   externalizeMatrices,
@@ -114,7 +111,6 @@ export async function writeTransformation(
         `'${version}'.`,
     );
   }
-  validateV06Transform(transform, [], version);
   const serialized = [serializeV06Transform(transform)];
   checkRules({ coordinateTransformations: serialized }, version);
   const { matrixArrays, fields } = externalizeMatrices([transform], serialized);
@@ -239,7 +235,7 @@ export async function readTransformation(
       throw new ValidationError(problems);
     }
   }
-  const { coordinateTransformations } = sceneFromOmeValue(ome, version);
+  const { coordinateTransformations } = sceneFromOmeValue(ome);
   if (coordinateTransformations.length !== 1) {
     throw new Error(
       "A transformation store holds one coordinateTransformations entry; " +

@@ -195,9 +195,8 @@ test("write gate - message bytes match the Python port", () => {
 
 /** The Python port's message for a two-value scale over three axes. */
 const CANONICAL_GATE_MESSAGE_SPAN =
-  "the multiscales coordinateTransformations[0] (scale) gives 2 scale " +
-  "values for the 3 axes it applies to; a transform that does not span its " +
-  "axes cannot be applied by a reader.";
+  "[NGFF-CT-004] multiscales[0].coordinateTransformations: scale gives 2 " +
+  "values for 3 axes";
 
 for (const values of [
   [2.0, 2.0],
@@ -211,7 +210,7 @@ for (const values of [
     const error = assertThrows(
       () => buildRootDocument(metadata, "0.4"),
       Error,
-      "span its axes",
+      "NGFF-CT-004",
     );
     if (values.length === 2) {
       assertEquals(error.message, CANONICAL_GATE_MESSAGE_SPAN);
@@ -225,7 +224,7 @@ test("a dataset-level transform is checked too", () => {
   assertThrows(
     () => buildRootDocument(metadata, "0.4"),
     Error,
-    "dataset '0' coordinateTransformations[0] (scale) gives 2 scale values",
+    "datasets[0].coordinateTransformations: scale gives 2 values for 3 axes",
   );
 });
 
@@ -262,11 +261,7 @@ test("the first system spans the axes the writer serializes", () => {
       output: { name: "intrinsic" },
     },
   ];
-  assertThrows(
-    () => buildRootDocument(metadata, "0.6"),
-    Error,
-    "gives 3 scale values for the 2 axes",
-  );
+  assertThrows(() => buildRootDocument(metadata, "0.6"), Error, "NGFF-CT-015");
 });
 
 test("the browser reader routes a 0.9.dev1 store through the v0.6 reader", async () => {

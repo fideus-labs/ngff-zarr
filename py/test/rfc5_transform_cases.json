@@ -1,5 +1,5 @@
 {
-  "$comment": "RFC-5 transformation cases shared by the Python and TypeScript test suites. Both ports must accept every case with ok=true and reject every case with ok=false when parsing it against the listed coordinate systems.",
+  "$comment": "RFC-5 transformation cases shared by the Python and TypeScript test suites. Both ports must accept every case with ok=true and reject every case with ok=false when reading it and checking it against the listed coordinate systems.",
   "coordinateSystems": [
     {
       "name": "s3",
@@ -72,31 +72,6 @@
           0,
           1,
           3
-        ]
-      }
-    },
-    {
-      "name": "mapAxis_too_short",
-      "ok": false,
-      "transformation": {
-        "type": "mapAxis",
-        "mapAxis": [
-          0
-        ]
-      }
-    },
-    {
-      "name": "mapAxis_too_long",
-      "ok": false,
-      "transformation": {
-        "type": "mapAxis",
-        "mapAxis": [
-          5,
-          4,
-          3,
-          2,
-          1,
-          0
         ]
       }
     },

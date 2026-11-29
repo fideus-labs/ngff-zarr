@@ -505,11 +505,6 @@ export async function fromZarrAttrsV06(
   // v0.6 wraps the multiscales under the "ome" key; tolerate a root-level
   // layout for symmetry with the v0.5 reader.
   const omeData = rootAttrs.ome as Record<string, unknown> | undefined;
-  // v0.6 and 0.9.dev1 share this reader; the group-level `version` says which.
-  const declaredVersion =
-    (omeData?.version as string | undefined) ??
-    (rootAttrs.version as string | undefined) ??
-    "0.6";
   let entry: Record<string, unknown>;
   let omeroRaw: unknown;
   if (omeData && "multiscales" in omeData) {
@@ -638,8 +633,6 @@ export async function fromZarrAttrsV06(
       const parsed = parseV06Transforms(
         dataset.coordinateTransformations as Array<Record<string, unknown>>,
         coordinateSystemNames,
-        coordinateSystems,
-        declaredVersion,
       );
       const extracted = extractScaleTranslation(parsed, dims);
       scaleValues = extracted.scale;
@@ -690,8 +683,6 @@ export async function fromZarrAttrsV06(
         root,
       ),
       coordinateSystemNames,
-      coordinateSystems,
-      declaredVersion,
     );
   }
 

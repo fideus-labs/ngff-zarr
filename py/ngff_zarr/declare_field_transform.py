@@ -35,7 +35,6 @@ from .v06.zarr_metadata import (
     CoordinateSystem,
     CoordinateSystemIdentifier,
     Displacements,
-    validate_transform,
 )
 
 
@@ -177,7 +176,6 @@ def declare_field_transform(
         path=path,
         interpolation=interpolation,
     )
-    validate_transform(entry, systems)
     metadata = replace(
         metadata,
         coordinateSystems=systems,

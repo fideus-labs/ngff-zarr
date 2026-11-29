@@ -534,9 +534,7 @@ def test_a_transform_that_does_not_span_its_axes_is_refused(tmp_path, values):
     metadata = multiscales.metadata.to_version("0.4")
     metadata.coordinateTransformations = [ScaleV04(scale=list(values))]
 
-    with pytest.raises(
-        ValueError, match="does not span its axes|values for the 3 axes"
-    ):
+    with pytest.raises(ValueError, match="NGFF-CT-004.*values for 3 axes"):
         to_ome_zarr(
             tmp_path / "refused.ome.zarr",
             dataclasses.replace(multiscales, metadata=metadata),

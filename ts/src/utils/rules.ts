@@ -354,15 +354,52 @@ function* transformationFindings(ome: Json): Generator<Finding> {
   }
   for (const [prefix, document] of documents) {
     const systems = systemsOf(document);
+    // The coordinate systems and transformations form a graph; an image a
+    // reference names by path counts as one node, its systems being connected
+    // through its own multiscales.
+    let groups = [...systems.keys()].map((name) => new Set([`system:${name}`]));
     for (const [i, transform] of records(
       document.coordinateTransformations,
     ).entries()) {
+      const where = `${prefix}coordinateTransformations[${i}]`;
       yield* dimensionFindings(
-        `${prefix}coordinateTransformations[${i}]`,
+        where,
         transform,
         axisCount(transform.input, systems),
         axisCount(transform.output, systems),
       );
+      const ends: string[] = [];
+      for (const side of ["input", "output"]) {
+        const reference = transform[side];
+        if (!isRecord(reference)) continue;
+        if (reference.path) {
+          ends.push(`path:${String(reference.path)}`);
+        } else if (systems.has(reference.name as string)) {
+          ends.push(`system:${String(reference.name)}`);
+        } else if (prefix === "scene.") {
+          yield [
+            "NGFF-SC-006",
+            `${where}.${side}: the scene declares no coordinate system '${String(reference.name)}'`,
+          ];
+        }
+      }
+      if (ends.length > 0) {
+        const joined = groups.filter((group) =>
+          ends.some((end) => group.has(end)),
+        );
+        groups = groups.filter((group) => !joined.includes(group));
+        groups.push(
+          new Set([...ends, ...joined.flatMap((group) => [...group])]),
+        );
+      }
+    }
+    // ponytail: the text asks it of multiscales too; the field images
+    // declareFieldTransform writes keep systems apart from the intrinsic.
+    if (prefix === "scene." && groups.length > 1) {
+      yield [
+        "NGFF-CT-042",
+        `scene: the coordinate systems fall into ${groups.length} groups no transformation links`,
+      ];
     }
     for (const [d, dataset] of records(document.datasets).entries()) {
       for (const [i, transform] of records(
@@ -484,6 +521,13 @@ function orthonormal(matrix: number[][]): boolean {
   return Math.abs(determinant(matrix) - 1) <= ROTATION_TOLERANCE;
 }
 
+/** The known counts among `inputCount` and `outputCount`, once each, sorted. */
+function counted(...counts: (number | undefined)[]): number[] {
+  return [...new Set(counts)]
+    .filter((count): count is number => count !== undefined)
+    .sort((a, b) => a - b);
+}
+
 /**
  * Check a transformation's parameters against `inputCount` input and `outputCount` output
  * axes, either of which may be unknown.
@@ -506,10 +550,7 @@ function* dimensionFindings(
   } else if (kind === "scale" || kind === "translation") {
     const values = transform[kind];
     if (Array.isArray(values)) {
-      const counts = [...new Set([inputCount, outputCount])]
-        .filter((count): count is number => count !== undefined)
-        .sort((a, b) => a - b);
-      for (const count of counts) {
+      for (const count of counted(inputCount, outputCount)) {
         if (values.length !== count) {
           yield [
             "NGFF-CT-015",
@@ -594,9 +635,86 @@ function* dimensionFindings(
         `${where}: the sequence ends with ${count} axes, its output has ${outputCount}`,
       ];
     }
+  } else if (kind === "mapAxis" && Array.isArray(transform.mapAxis)) {
+    const values = transform.mapAxis as number[];
+    for (const count of counted(inputCount, outputCount)) {
+      if (values.length !== count) {
+        yield [
+          "NGFF-CT-017",
+          `${where}: mapAxis gives ${values.length} indices for ${count} axes`,
+        ];
+      }
+    }
+    const count = inputCount ?? values.length;
+    if (values.some((value) => value >= count)) {
+      yield [
+        "NGFF-CT-018",
+        `${where}: mapAxis [${values.join(", ")}] indexes beyond the ${count} input axes`,
+      ];
+    }
+  } else if (kind === "projectAxis") {
+    const fields: [string, number | undefined][] = [
+      ["droppedInputs", inputCount],
+      ["createdOutputs", outputCount],
+    ];
+    for (const [field, count] of fields) {
+      const indices = transform[field];
+      if (
+        count !== undefined &&
+        Array.isArray(indices) &&
+        indices.some((index) => index >= count)
+      ) {
+        yield [
+          "NGFF-CT-015",
+          `${where}: ${field} [${indices.join(", ")}] indexes beyond the ${count} axes`,
+        ];
+      }
+    }
+    const after = axesAfter(transform, inputCount);
+    if (
+      after !== undefined &&
+      outputCount !== undefined &&
+      after !== outputCount
+    ) {
+      yield [
+        "NGFF-CT-015",
+        `${where}: projectAxis maps ${inputCount} axes to ${after}, its output has ${outputCount}`,
+      ];
+    }
   } else if (kind === "byDimension") {
+    const items = records(transform.transformations);
+    const outputs = items.flatMap((item) =>
+      Array.isArray(item.outputAxes) ? (item.outputAxes as number[]) : [],
+    );
+    const sorted = [...outputs].sort((a, b) => a - b);
+    if (
+      new Set(outputs).size < outputs.length ||
+      (outputCount !== undefined &&
+        (sorted.length !== outputCount ||
+          sorted.some((axis, position) => axis !== position)))
+    ) {
+      yield [
+        "NGFF-CT-037",
+        `${where}: the items produce the output axes [${sorted.join(", ")}], not each output axis once`,
+      ];
+    }
+    if (
+      inputCount !== undefined &&
+      items.some(
+        (item) =>
+          Array.isArray(item.inputAxes) &&
+          (item.inputAxes as number[]).some(
+            (axis) => !(axis >= 0 && axis < inputCount),
+          ),
+      )
+    ) {
+      yield [
+        "NGFF-CT-015",
+        `${where}: an item's inputAxes index beyond the ${inputCount} input axes`,
+      ];
+    }
     // Each item's transformation maps as many axes as the item lists.
-    for (const [index, item] of records(transform.transformations).entries()) {
+    for (const [index, item] of items.entries()) {
       if (isRecord(item.transformation)) {
         yield* dimensionFindings(
           `${where}.transformations[${index}].transformation`,

@@ -31,7 +31,7 @@ from .scene import (
     _resolve_matrices,
     _scene_from_dict,
 )
-from .v06.zarr_metadata import Transform, validate_transform
+from .v06.zarr_metadata import Transform
 
 
 def _is_transformation_document(ome: object) -> bool:
@@ -72,7 +72,6 @@ def _write_transformation(
             "A transformation store is defined from OME-Zarr 0.6; got version "
             f"{version!r}."
         )
-    validate_transform(transform, None, version)
     store_path = normalize_store(store)
     serialized = [_remove_none_values(transform.to_dict())]
     from .validate import check_rules

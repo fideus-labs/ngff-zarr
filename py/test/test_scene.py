@@ -264,8 +264,11 @@ def _tile_0_to(name: str, path: str | None = None) -> Translation:
     [
         ([], "at least one coordinate transformation"),
         ([_to_world("tile_9", (0.0, 0.0))], "does not contain"),
-        ([_tile_0_to("universe")], "does not declare"),
-        ([_tile_0_to("physical", path="tile_1")], "which declares"),
+        ([_tile_0_to("universe")], "NGFF-SC-006"),
+        (
+            [_tile_0_to("physical", path="tile_1"), _to_world("tile_0", (0.0, 0.0))],
+            "which declares",
+        ),
         (
             [
                 Translation(
@@ -276,7 +279,7 @@ def _tile_0_to(name: str, path: str | None = None) -> Translation:
             ],
             "must name a coordinate system",
         ),
-        ([_to_world("tile_0", (0.0, 0.0))], "unconnected groups"),
+        ([_to_world("tile_0", (0.0, 0.0))], "NGFF-CT-042"),
     ],
 )
 def test_write_refuses_unresolved_or_disconnected_scenes(tmp_path, transforms, match):
@@ -329,7 +332,9 @@ def test_scene_axis_model_follows_the_version(tmp_path):
 def test_write_refuses_vectors_that_do_not_span_their_systems(tmp_path):
     _, scene = _tiles_scene()
     scene.coordinateTransformations[0].translation = [0.0, 0.0, 0.0]
-    with pytest.raises(ValueError, match="3 translation values for the 2 axes"):
+    with pytest.raises(
+        ValueError, match="NGFF-CT-015.*translation gives 3 values for 2 axes"
+    ):
         to_ome_zarr(tmp_path / "tiles.ome.zarr", scene)
 
 
@@ -340,7 +345,9 @@ def test_write_refuses_transforms_the_reader_rejects(tmp_path):
         input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
         output=CoordinateSystemIdentifier(name="world"),
     )
-    with pytest.raises(ValueError, match="cannot read back.*mapAxis length 3"):
+    with pytest.raises(
+        ValueError, match="NGFF-CT-017.*mapAxis gives 3 indices for 2 axes"
+    ):
         to_ome_zarr(tmp_path / "tiles.ome.zarr", scene)
 
 
@@ -455,7 +462,7 @@ def test_read_validates_references_against_the_store(tmp_path):
 
     read = from_ome_zarr(store, kind="scene")
     assert read.coordinateSystems is None
-    with pytest.raises(ValueError, match="does not declare"):
+    with pytest.raises(ValidationError, match="NGFF-SC-006"):
         from_ome_zarr(store, kind="scene", validate=True)
 
     document["attributes"]["ome"]["scene"]["coordinateTransformations"] = []
