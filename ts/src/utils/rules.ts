@@ -135,14 +135,24 @@ function keepsCount(step: Json): boolean {
   return KEEPS_COUNT.includes(step.type as string);
 }
 
+/**
+ * The rotation or affine matrix `transform` holds inline. An empty one is
+ * none: the matrix is in the array its `path` names.
+ */
+function inlineMatrix(transform: Json): unknown[] | undefined {
+  const matrix = transform[String(transform.type)];
+  return Array.isArray(matrix) && matrix.length > 0 ? matrix : undefined;
+}
+
 /** The axis count after a step of a sequence, when it follows from the step. */
 function axesAfter(step: Json, count: number | undefined): number | undefined {
   const kind = step.type;
   if (KEEPS_COUNT.includes(kind as string)) {
     return count;
   }
-  if (kind === "affine" && Array.isArray(step.affine)) {
-    return step.affine.length;
+  const affine = kind === "affine" ? inlineMatrix(step) : undefined;
+  if (affine !== undefined) {
+    return affine.length;
   }
   if (kind === "projectAxis" && count !== undefined) {
     const dropped = length(step.droppedInputs ?? []);
@@ -250,8 +260,8 @@ function* dimensionFindings(
         `${where}: a rotation maps ${inputCount} axes to ${outputCount}`,
       ];
     }
-    const matrix = transform.rotation;
-    if (Array.isArray(matrix)) {
+    const matrix = inlineMatrix(transform);
+    if (matrix !== undefined) {
       const count = inputCount ?? outputCount ?? matrix.length;
       if (
         matrix.length !== count ||
@@ -269,8 +279,8 @@ function* dimensionFindings(
       }
     }
   } else if (kind === "affine") {
-    const matrix = transform.affine;
-    if (Array.isArray(matrix)) {
+    const matrix = inlineMatrix(transform);
+    if (matrix !== undefined) {
       const needs: string[] = [];
       if (outputCount !== undefined && matrix.length !== outputCount) {
         needs.push(`${outputCount} rows for ${outputCount} output axes`);

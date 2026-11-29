@@ -388,6 +388,9 @@ def _write_scene(
     _check_scene(scene, version)
     store_path = normalize_store(store)
     document = _scene_to_dict(scene)
+    from .validate import check_rules
+
+    check_rules({"ome": {"scene": document}}, version)
     # The matrices go to arrays below the scene group, as an image's do; the
     # images and the fields claim their paths first.
     matrix_arrays, fields = _externalize_matrices(

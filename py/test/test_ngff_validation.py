@@ -104,13 +104,13 @@ def test_validate_v05_wrapped_instance(tmp_path):
     # attributes (``{"ome": {...}}``) validate; the unwrapped ``ome`` content
     # does not (it lacks the required top-level ``ome`` wrapper), proving the
     # vendored v0.5 schema -- not the v0.4 schema -- is what runs.
-    jsonschema = pytest.importorskip("jsonschema")
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_2d_store_v05(tmp_path / "v05.ome.zarr")
     root_attrs = zarr.open_group(store, mode="r").attrs.asdict()
 
     validate(root_attrs, version="0.5", model="image")
-    with pytest.raises(jsonschema.ValidationError):
+    with pytest.raises(ValidationError, match="'ome' is a required property"):
         validate(root_attrs["ome"], version="0.5", model="image")
 
 
@@ -177,19 +177,18 @@ def test_validate_v06_accepts_the_on_disk_version_string(tmp_path):
 
 
 @requires_zarr_v3
-def test_validate_v06_rejects_an_earlier_prerelease_tag(tmp_path):
-    # The bundled 0.6 schemas list the released tag and ``0.6rc0`` in
-    # ``_version.schema``, and the schema API checks a document as given, so
-    # an earlier draft's tag is refused by the enum. The reader is the
-    # lenient one: see the warning test below.
-    jsonschema = pytest.importorskip("jsonschema")
+def test_validate_v06_checks_an_earlier_prerelease_tag_as_0_6(tmp_path):
+    # Earlier releases wrote the 0.6 pre-release tag 0.6.dev4, which the
+    # bundled schemas no longer list. validate gives the reader's verdict: a
+    # warning, then the document checked as 0.6.
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_3d_store_v06(tmp_path / "image.ome.zarr")
     root_attrs = zarr.open_group(str(store), mode="r").attrs.asdict()
     root_attrs["ome"]["version"] = "0.6.dev4"
 
-    with pytest.raises(jsonschema.ValidationError, match="'0.6.dev4' is not one of"):
-        validate(root_attrs, version="0.6", model="image")
+    with pytest.warns(UserWarning, match="superseded 0.6 pre-release tag"):
+        validate(root_attrs)
 
 
 @requires_zarr_v3
@@ -374,13 +373,13 @@ def test_read_still_rejects_a_defect_behind_a_superseded_0_6_tag(tmp_path):
 def test_validate_v06_rejects_invalid_metadata(tmp_path):
     # Resolving the references must not turn validation into a no-op: dropping
     # a required property still fails.
-    jsonschema = pytest.importorskip("jsonschema")
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_3d_store_v06(tmp_path / "v06.ome.zarr")
     root_attrs = zarr.open_group(store, mode="r").attrs.asdict()
     del root_attrs["ome"]["multiscales"][0]["coordinateSystems"]
 
-    with pytest.raises(jsonschema.ValidationError):
+    with pytest.raises(ValidationError, match="'coordinateSystems' is a required"):
         validate(root_attrs, version="0.6", model="image")
 
 

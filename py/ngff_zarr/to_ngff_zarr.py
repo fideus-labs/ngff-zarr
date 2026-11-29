@@ -53,6 +53,7 @@ from .transformation import _write_transformation
 from .v04.zarr_metadata import Metadata as Metadata_v04
 from .v05.zarr_metadata import Metadata as Metadata_v05
 from .v06.zarr_metadata import BaseTransform, Transform
+from .validate import check_rules
 
 ScaleStrategy = Literal["pad", "exact"]
 
@@ -93,6 +94,16 @@ def _pop_metadata_optionals(metadata_dict: dict) -> dict:
     metadata_dict.pop("extra", None)
 
     return _remove_none_values(metadata_dict)
+
+
+def _multiscales_entry(metadata, version: str) -> dict:
+    """The multiscales entry written for ``metadata``, refused when it breaks
+    a rule of ``version``, so what is written is what the validated reader
+    accepts. The rules read the matrices inline, before they move to arrays."""
+    entry = _pop_metadata_optionals(asdict(metadata))
+    entry["@type"] = "ngff:Image"
+    check_rules(_root_ome_attrs(copy.deepcopy(entry), version), version)
+    return entry
 
 
 def _prep_for_write(arr: dask.array.Array) -> dask.array.Array:
@@ -1791,9 +1802,7 @@ def _to_ngff_zarr_impl(
         _guard_rewrite_of_read_levels(
             multiscales, store_path, metadata.datasets, start_level
         )
-    metadata_dict = asdict(metadata)
-    metadata_dict = _pop_metadata_optionals(metadata_dict)
-    metadata_dict["@type"] = "ngff:Image"
+    metadata_dict = _multiscales_entry(metadata, version)
     matrix_arrays = externalize_matrix_transforms(
         metadata_dict.get("coordinateTransformations"),
         reserved=[dataset["path"] for dataset in metadata_dict["datasets"]],

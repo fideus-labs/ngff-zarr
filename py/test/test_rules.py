@@ -44,6 +44,15 @@ def test_what_the_schema_leaves_open_does_not_break_the_rules(key, value):
     ]
 
 
+def test_an_empty_matrix_is_the_one_its_path_names():
+    example = RULES["NGFF-CT-030"]["examples"][0]
+    (transform,) = example["ome"]["scene"]["coordinateTransformations"]
+    transform = {**transform, "rotation": [], "path": "matrices/r"}
+    scene = {**example["ome"]["scene"], "coordinateTransformations": [transform]}
+    attributes = {"ome": {**example["ome"], "scene": scene}}
+    assert group_problems(attributes, "0.6") == []
+
+
 @pytest.mark.parametrize(
     ("attributes", "version"),
     [({"series": 42}, "0.4"), ({"ome": {"version": "0.5", "series": 42}}, "0.5")],

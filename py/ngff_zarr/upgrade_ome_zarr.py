@@ -41,7 +41,6 @@ Write an upgraded copy to a new store:
 from __future__ import annotations
 
 import os
-from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -79,7 +78,7 @@ from .from_ngff_zarr import (
 )
 from .to_ngff_zarr import (
     _gate_axis_model,
-    _pop_metadata_optionals,
+    _multiscales_entry,
     _root_ome_attrs,
     to_ome_zarr,
 )
@@ -264,9 +263,7 @@ def _upgrade_in_place(
     # store whose method type is not a recognized ``Methods`` value.
     new_metadata = multiscales.metadata.to_version(target_version)
     _gate_axis_model(new_metadata, target_version)
-    metadata_dict = asdict(new_metadata)
-    metadata_dict = _pop_metadata_optionals(metadata_dict)
-    metadata_dict["@type"] = "ngff:Image"
+    metadata_dict = _multiscales_entry(new_metadata, target_version)
     transforms = metadata_dict.get("coordinateTransformations")
     # The reader loaded each matrix that names a path from that array in this
     # store, so only the matrices the source held inline need writing.
@@ -441,9 +438,7 @@ def _rewrite_v2_group_to_v3(
             group_attrs[group_path] = {}
 
     # --- Write phase: materialize the Zarr v3 hierarchy. Chunks are untouched. ---
-    metadata_dict = asdict(new_metadata)
-    metadata_dict = _pop_metadata_optionals(metadata_dict)
-    metadata_dict["@type"] = "ngff:Image"
+    metadata_dict = _multiscales_entry(new_metadata, target_version)
 
     for group_path in group_paths:
         create_zarrista_subgroup(store, group_path, group_attrs[group_path], 3)

@@ -476,7 +476,7 @@ def from_ome_zarr(
     if validate:
         from .validate import ValidationError, store_problems
 
-        if problems := store_problems(root, version):
+        if problems := store_problems(root, version, store, subpath):
             raise ValidationError(problems)
 
     if version == "0.9.dev1" or version.startswith("0.6"):

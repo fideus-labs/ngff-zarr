@@ -29,6 +29,18 @@ schema (shape) validation first, then — at the default `strict`
 flag (`validate=True` in Python, `{ validate: true }` in TypeScript); the
 flag defaults to off, so nothing extra runs unless you ask for it.
 
+Every check raises the same `ValidationError`. Its `problems` lists each way
+the metadata breaks the specification, as a `Problem` with a `code` (a rule
+code, or `schema` for the official JSON Schema), a `message` and the `path` of
+the group. The structural rules raise a subclass that also carries `rule` and
+`location`.
+
+`validate(attributes, version=None, model=None)` (`await validate(attributes,
+version?, model?)` in TypeScript) checks a group's attributes against the
+official JSON Schema of each kind of metadata they hold, then the rules beyond
+it, at the version they declare unless `version` is given. The writers check
+what they are about to write against the same rules.
+
 ## Python
 
 ```python
@@ -60,7 +72,8 @@ from ngff_zarr import from_ome_zarr, ValidationError
 try:
     multiscales = from_ome_zarr("image.ome.zarr", validate=True)
 except ValidationError as exc:
-    print(f"rule={exc.rule.value} location={exc.location}: {exc.message}")
+    for problem in exc.problems:
+        print(problem.code, problem.path, problem.message)
 ```
 
 **Validate an already-parsed metadata object** directly, choosing the level:
@@ -127,25 +140,22 @@ try {
 
 **Validate on read** with `fromOmeZarr(store, { validate: true })` (the
 `validate` option defaults to `false`). For a v0.4+ store this runs schema
-validation first, then the strict structural rules:
+validation first, then the strict structural rules. A `ValidationError`
+propagates unchanged; any other read failure is wrapped as
+`Error("Failed to read OME-Zarr: <message>")`:
 
 ```typescript
-import { fromOmeZarr } from "@fideus-labs/ngff-zarr";
+import { fromOmeZarr, ValidationError } from "@fideus-labs/ngff-zarr";
 
 try {
   const multiscales = await fromOmeZarr(url, { validate: true });
   // ... use multiscales.images / multiscales.metadata
 } catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
+  if (err instanceof ValidationError) {
+    for (const problem of err.problems) console.error(problem.code, problem.message);
+  }
 }
 ```
-
-> **Note.** `fromOmeZarr` wraps any read failure — including a structural
-> `ValidationError` — as `Error("Failed to read OME-Zarr: <message>")`. The
-> original `rule`/`location` are therefore not recoverable via `instanceof`
-> on the read path; only the prefixed message survives. When you need the typed
-> `SpecRule` and `location`, call `validateStructural` on the parsed metadata
-> directly (the typed path above).
 
 For HCS metadata, `validatePlate(plate)` and `validateWell(plate, well)` are
 the plate/well counterparts. Pass `{ level: ValidationLevel.SchemaOnly }` to
@@ -161,6 +171,7 @@ skip the structural rules.
 | Rule identifiers | `SpecRule` | `SpecRule` |
 | Levels | `ValidationLevel` | `ValidationLevel` |
 | Options | `ValidateOptions` | `ValidateOptions` |
+| Attributes check | `validate` | `validate` |
 | Error type | `ValidationError` | `ValidationError` |
 | Validate on read | `from_ome_zarr(store, validate=True)` | `fromOmeZarr(store, { validate: true })` |
 

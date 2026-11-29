@@ -432,8 +432,12 @@ export async function resolveMatrixTransforms(
   for (const transform of iterMatrixTransforms(resolved)) {
     const kind = String(transform.type);
     const path = transform.path;
+    // An empty matrix is none: the matrix is in the array `path` names.
+    const inline = transform[kind];
     if (
-      (transform[kind] !== undefined && transform[kind] !== null) ||
+      (inline !== undefined &&
+        inline !== null &&
+        !(Array.isArray(inline) && inline.length === 0)) ||
       typeof path !== "string"
     ) {
       continue;

@@ -66,6 +66,24 @@ for (const [key, value] of OPEN) {
   });
 }
 
+test("an empty matrix is the one its path names", async () => {
+  const example = bundled.find((rule) => rule.code === "NGFF-CT-030")!
+    .examples[0] as unknown as {
+    ome: { scene: { coordinateTransformations: Record<string, unknown>[] } };
+  };
+  const [transform] = example.ome.scene.coordinateTransformations;
+  const scene = {
+    ...example.ome.scene,
+    coordinateTransformations: [
+      { ...transform, rotation: [], path: "matrices/r" },
+    ],
+  };
+  assertEquals(
+    await groupProblems({ ome: { ...example.ome, scene } }, "0.6"),
+    [],
+  );
+});
+
 test("series metadata is checked against its schema", async () => {
   assert((await schemaProblems({ series: 42 }, "0.4")).length > 0);
   assert(

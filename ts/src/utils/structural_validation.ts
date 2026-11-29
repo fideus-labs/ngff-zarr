@@ -38,6 +38,7 @@ import {
   validateRfc4Orientation,
 } from "./rfc4_validation.ts";
 import { pyRepr } from "./py_format.ts";
+import { ValidationError as ProblemsError } from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
   isRfc4OrientationEnforced,
@@ -131,7 +132,7 @@ export interface ValidateOptions {
  * `multiscales[0].datasets[2].coordinateTransformations[0]`. The `message` is
  * formatted as `Spec rule [<rule>] violated: <message>`.
  */
-export class ValidationError extends Error {
+export class ValidationError extends ProblemsError {
   /** The structural rule that was violated. */
   readonly rule: SpecRule;
   /** Dotted-segment location of the offending metadata node, if known. */
@@ -145,7 +146,9 @@ export class ValidationError extends Error {
   readonly detail: string;
 
   constructor(rule: SpecRule, message: string, location?: string) {
-    super(`Spec rule [${rule}] violated: ${message}`);
+    const where = location ? `${location}: ` : "";
+    super([{ code: rule, message: where + message, path: "" }]);
+    this.message = `Spec rule [${rule}] violated: ${message}`;
     this.detail = message;
     this.name = "ValidationError";
     this.rule = rule;
@@ -711,10 +714,9 @@ function axisToValidationRecord(axis: Axis): Record<string, unknown> {
  * orientation is declared on a non-spatial axis, or
  * {@link SpecRule.AxisOrientationUniqueAxis} when two spatial axes describe the
  * same anatomical axis; location `multiscales[0].axes`. The original
- * RFC 4 message text is preserved. Any other failure from
- * {@link validateRfc4Orientation} -- e.g. an orientation value outside the
- * RFC 4 vocabulary, a schema-level concern with no dedicated structural rule
- * -- propagates unchanged.
+ * RFC 4 message text is preserved. An orientation value outside the RFC 4
+ * vocabulary, a schema-level concern with no structural rule, is reported
+ * with the code `schema`.
  */
 export function validateAxisOrientation(
   metadata: Metadata,
@@ -746,9 +748,8 @@ export function validateAxisOrientation(
     // validateRfc4Orientation throws three messages this rule maps: an
     // orientation type that is not "anatomical", orientation on "non-space
     // axes", and two axes on the "same anatomical axis". An out-of-vocabulary
-    // orientation value -- a schema-level concern with no dedicated structural
-    // rule -- carries none of these markers and so propagates unchanged,
-    // matching the package's Python implementation.
+    // orientation value, a schema-level concern with no structural rule, is a
+    // `schema` problem, as in the package's Python implementation.
     //
     // The marker substrings below ("must be anatomical", "non-space axes",
     // "same anatomical axis") are a load-bearing contract with
@@ -758,6 +759,15 @@ export function validateAxisOrientation(
     // structural_validation_orientation_test.ts pins the markers so editing that
     // wording fails CI loudly instead of silently breaking this mapping.
     const message = error instanceof Error ? error.message : String(error);
+    if (message.includes("Invalid orientation value")) {
+      throw new ProblemsError([
+        {
+          code: "schema",
+          message: `multiscales[0].axes: ${message}`,
+          path: "",
+        },
+      ]);
+    }
     if (message.includes("must be anatomical")) {
       throw new ValidationError(
         SpecRule.AxisOrientationAnatomicalType,

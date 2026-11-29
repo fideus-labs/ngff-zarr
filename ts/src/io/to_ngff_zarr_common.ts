@@ -22,6 +22,7 @@ import {
   ensureRangeReads,
   gateShardingVersion,
 } from "../utils/sharding.ts";
+import { ValidationError } from "../utils/validate.ts";
 import { writeSceneToStore } from "./scene_common.ts";
 import {
   isV06Transform,
@@ -126,6 +127,9 @@ export async function writeToStore(
       );
     }
   } catch (error) {
+    if (error instanceof ValidationError) {
+      throw error;
+    }
     throw new Error(
       `Failed to write OME-Zarr: ${
         error instanceof Error ? error.message : String(error)

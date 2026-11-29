@@ -41,6 +41,7 @@ import {
   toNgffImage,
 } from "../src/process/to_multiscales-node.ts";
 import { isPathBelowRoot } from "../src/utils/store_below.ts";
+import { ValidationError } from "../src/utils/validate.ts";
 import {
   externalizeMatrixTransforms,
   resolveMatrixTransforms,
@@ -824,5 +825,46 @@ test("a matrix path naming a large array is refused before reading", async () =>
     () => resolveMatrixTransforms([{ type: "affine", path: "s0" }], location),
     Error,
     "at most 64x64",
+  );
+});
+
+test("a stored rotation is checked when validating", async () => {
+  const rotation = createRotation(ROTATION);
+  rotation.name = "t";
+  const store: MemoryStore = new Map();
+  await toOmeZarr(store, await buildMultiscales([rotation]), {
+    version: "0.6",
+  });
+  const [written] = writtenTransforms(store);
+  await writeMatrixArrays(
+    zarr.root(store),
+    new Map([
+      [
+        written.path as string,
+        {
+          shape: [3, 3] as [number, number],
+          data: Float64Array.from(ROTATION.flat().map((value) => 2 * value)),
+        },
+      ],
+    ]),
+  );
+
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-027",
+  );
+
+  // An empty inline matrix is the one the array holds.
+  const root = readJson(store, "/zarr.json");
+  delete root.consolidated_metadata;
+  (
+    rootEntry(root).coordinateTransformations as Array<Record<string, unknown>>
+  )[0].rotation = [];
+  writeJson(store, "/zarr.json", root);
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-027",
   );
 });

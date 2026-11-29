@@ -45,6 +45,7 @@ import {
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import { gateOzxVersion, type OzxVersion } from "./to_ngff_zarr_ozx_common.ts";
 import {
+  checkRules,
   ruleProblems,
   schemaProblems,
   ValidationError,
@@ -115,6 +116,7 @@ export async function writeTransformation(
   }
   validateV06Transform(transform, [], version);
   const serialized = [serializeV06Transform(transform)];
+  checkRules({ coordinateTransformations: serialized }, version);
   const { matrixArrays, fields } = externalizeMatrices([transform], serialized);
   for (const path of [...fields, ...matrixArrays.keys()]) {
     checkImagePath(path);

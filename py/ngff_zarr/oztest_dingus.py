@@ -17,10 +17,7 @@ from pathlib import Path
 
 def validate_zarr(path) -> dict:
     """The oztest answer for the hierarchy at ``path``."""
-    from jsonschema import ValidationError as SchemaError
-
     from . import from_hcs_zarr, from_ome_zarr
-    from .structural_validation import ValidationError as StructuralError
 
     store = Path(path)
     if (store / "zarr.json").exists():
@@ -43,24 +40,22 @@ def validate_zarr(path) -> dict:
             else:
                 kind = "scene" if "scene" in ome else "multiscales"
                 from_ome_zarr(store, validate=True, kind=kind)
-    except (ValueError, SchemaError, StructuralError) as error:
+    except ValueError as error:
         return {"validity": "invalid", "message": str(error)}
     return {"validity": "valid"}
 
 
 def parse_attributes(path) -> dict:
     """The oztest answer for the group attributes in the file at ``path``."""
-    from .validate import document_version, group_problems
+    from .validate import validate
 
     attributes = json.loads(Path(path).read_text())
     if not isinstance(attributes, dict):
         return {"validity": "invalid", "message": "the attributes are not an object"}
     try:
-        problems = group_problems(attributes, document_version(attributes))
+        validate(attributes)
     except ValueError as error:
         return {"validity": "invalid", "message": str(error)}
-    if problems:
-        return {"validity": "invalid", "message": "\n".join(map(str, problems))}
     return {"validity": "valid"}
 
 

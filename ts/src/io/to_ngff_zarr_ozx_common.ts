@@ -42,6 +42,7 @@ import {
   ValidationError,
 } from "../utils/structural_validation.ts";
 import { pyRepr, pyReprOptional } from "../utils/py_format.ts";
+import { checkRules } from "../utils/validate.ts";
 import {
   type ChunksPerShard,
   ensureRangeReads,
@@ -310,6 +311,11 @@ export function buildRootDocument(
   if (version === "0.9.dev1") {
     // "0.9.dev1" is already the on-disk string.
     const v09Entry = buildV06MultiscalesEntry(metadata, processedAxes, version);
+    // The rules read the matrices inline, before they move to arrays.
+    checkRules(
+      { ome: { version: NgffVersion.V09dev1, multiscales: [v09Entry] } },
+      version,
+    );
     const matrixArrays = externalizeMatrixTransforms(
       v09Entry.coordinateTransformations,
       metadata.datasets.map((dataset) => dataset.path),
@@ -328,6 +334,11 @@ export function buildRootDocument(
 
   if (version === "0.6") {
     const v06Entry = buildV06MultiscalesEntry(metadata, processedAxes, version);
+    // The rules read the matrices inline, before they move to arrays.
+    checkRules(
+      { ome: { version: V06_ONDISK_VERSION, multiscales: [v06Entry] } },
+      version,
+    );
     const matrixArrays = externalizeMatrixTransforms(
       v06Entry.coordinateTransformations,
       metadata.datasets.map((dataset) => dataset.path),

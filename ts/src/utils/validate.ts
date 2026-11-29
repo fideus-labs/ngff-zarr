@@ -9,6 +9,7 @@
 import * as zarr from "zarrita";
 import type { Schema, Validator } from "@cfworker/json-schema";
 import { isV06Version, NgffVersion } from "../types/supported_versions.ts";
+import { resolveMatrixTransforms } from "./matrix_transform_arrays.ts";
 import * as rules from "./rules.ts";
 import { isPathBelowRoot } from "./store_below.ts";
 
@@ -215,6 +216,21 @@ export function ruleProblems(
 }
 
 /**
+ * Throw {@link ValidationError} for the rules `document` breaks at `version`:
+ * the writers' check of what they are about to write. Twin of the Python
+ * `check_rules`.
+ */
+export function checkRules(
+  document: Record<string, unknown>,
+  version: string,
+): void {
+  const problems = ruleProblems(document, version);
+  if (problems.length > 0) {
+    throw new ValidationError(problems);
+  }
+}
+
+/**
  * The OME-Zarr version a group's attributes declare. From 0.5 it is
  * `ome.version`; a missing one is reported by {@link schemaProblems}. Up to
  * 0.4 each kind of metadata carries its own `version`, and the spec defaults
@@ -251,6 +267,75 @@ export async function groupProblems(
     : ruleProblems(attributes, version, path);
 }
 
+/**
+ * Check a group's attributes against the OME-Zarr specification: the official
+ * JSON Schema of each kind of OME-Zarr Metadata they hold, then the rules
+ * beyond it. `version` defaults to the one the attributes declare; `model`
+ * names a schema the group is read as, checked even when the attributes lack
+ * its key. Twin of the Python `ngff_zarr.validate`.
+ *
+ * @throws {ValidationError} Listing every problem.
+ */
+export async function validate(
+  attributes: Record<string, unknown>,
+  version?: string,
+  model?: string,
+): Promise<void> {
+  const problems = await groupProblems(
+    attributes,
+    version ?? documentVersion(attributes),
+    "",
+    model,
+  );
+  if (problems.length > 0) {
+    throw new ValidationError(problems);
+  }
+}
+
+/**
+ * `attributes` of the group `node` with the matrices its multiscales keep in
+ * arrays inline.
+ */
+async function withMatrices(
+  attributes: Record<string, unknown>,
+  node: zarr.Group<zarr.Readable>,
+): Promise<Record<string, unknown>> {
+  const ome = attributes.ome;
+  if (!isRecord(ome) || !Array.isArray(ome.multiscales)) {
+    return attributes;
+  }
+  const multiscales = await Promise.all(
+    ome.multiscales.map(async (entry: unknown) =>
+      isRecord(entry) && Array.isArray(entry.coordinateTransformations)
+        ? {
+            ...entry,
+            coordinateTransformations: await resolveMatrixTransforms(
+              entry.coordinateTransformations.filter(isRecord),
+              node,
+            ),
+          }
+        : entry,
+    ),
+  );
+  return { ...attributes, ome: { ...ome, multiscales } };
+}
+
+/**
+ * {@link groupProblems} for the image group `node`, whose rules read the
+ * matrices it keeps in arrays.
+ */
+async function imageProblems(
+  node: zarr.Group<zarr.Readable>,
+  version: string,
+  path: string,
+): Promise<Problem[]> {
+  const attributes = node.attrs as Record<string, unknown>;
+  const problems = await schemaProblems(attributes, version, path, "image");
+  return problems.length > 0
+    ? problems
+    : ruleProblems(await withMatrices(attributes, node), version, path);
+}
+
 /** The group `name` below `node`, or undefined. */
 async function group(
   node: zarr.Group<zarr.Readable>,
@@ -278,12 +363,7 @@ export async function storeProblems(
   root: zarr.Group<zarr.Readable>,
   version: string,
 ): Promise<Problem[]> {
-  const problems = await groupProblems(
-    root.attrs as Record<string, unknown>,
-    version,
-    "",
-    "image",
-  );
+  const problems = await imageProblems(root, version, "");
   const labels = await group(root, "labels");
   if (labels === undefined) {
     return problems;
@@ -294,14 +374,7 @@ export async function storeProblems(
     const label =
       typeof name === "string" ? await group(labels, name) : undefined;
     if (label !== undefined) {
-      problems.push(
-        ...(await groupProblems(
-          label.attrs as Record<string, unknown>,
-          version,
-          `labels/${name}`,
-          "image",
-        )),
-      );
+      problems.push(...(await imageProblems(label, version, `labels/${name}`)));
     }
   }
   return problems;

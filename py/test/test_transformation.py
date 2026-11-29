@@ -16,6 +16,7 @@ from ngff_zarr import (
     to_multiscales,
     to_ome_zarr,
 )
+from ngff_zarr._matrix_transform_arrays import write_matrix_arrays
 from ngff_zarr.v06.zarr_metadata import (
     Affine,
     Displacements,
@@ -183,11 +184,15 @@ def test_a_stored_rotation_is_checked_when_validating(tmp_path):
         input=CoordinateSystemIdentifier(name="a"),
         output=CoordinateSystemIdentifier(name="b"),
     )
+    with pytest.raises(ValidationError, match="NGFF-CT-027"):
+        to_ome_zarr(store, rotation)
+    stored = [[2.0, 0.0], [0.0, 1.0]]
+    rotation.rotation = [[1.0, 0.0], [0.0, 1.0]]
     to_ome_zarr(store, rotation)
     (written,) = _root_ome(store)["coordinateTransformations"]
     assert "rotation" not in written
-    assert written["path"]
-    assert from_ome_zarr(store, kind="transformation").rotation == rotation.rotation
+    write_matrix_arrays(store, {written["path"]: np.array([[2.0, 0.0], [0.0, 1.0]])})
+    assert from_ome_zarr(store, kind="transformation").rotation == stored
     with pytest.raises(ValidationError, match="NGFF-CT-027"):
         from_ome_zarr(store, kind="transformation", validate=True)
 

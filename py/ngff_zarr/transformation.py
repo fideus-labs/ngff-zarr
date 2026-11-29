@@ -75,6 +75,9 @@ def _write_transformation(
     validate_transform(transform, None, version)
     store_path = normalize_store(store)
     serialized = [_remove_none_values(transform.to_dict())]
+    from .validate import check_rules
+
+    check_rules({"coordinateTransformations": serialized}, version)
     matrix_arrays, fields = _externalize_matrices([transform], serialized)
     for path in [*fields, *matrix_arrays]:
         _check_image_path(path)

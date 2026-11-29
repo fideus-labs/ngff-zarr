@@ -119,12 +119,19 @@ def _keeps_count(step: dict) -> bool:
     return step.get("type") in _KEEPS_COUNT
 
 
+def _matrix(transform: dict) -> list | None:
+    """The rotation or affine matrix ``transform`` holds inline. An empty one
+    is none: the matrix is in the array its ``path`` names."""
+    matrix = transform.get(transform.get("type"))
+    return matrix if isinstance(matrix, list) and matrix else None
+
+
 def _axes_after(step: dict, count: int | None) -> int | None:
     """The axis count after a step of a sequence, when it follows from the step."""
     kind = step.get("type")
     if kind in _KEEPS_COUNT:
         return count
-    if kind == "affine" and isinstance(step.get("affine"), list):
+    if kind == "affine" and _matrix(step) is not None:
         return len(step["affine"])
     if kind == "projectAxis" and count is not None:
         dropped = _length(step.get("droppedInputs", []))
@@ -178,9 +185,9 @@ def _dimension_findings(
     elif kind == "rotation":
         if known and n_in != n_out:
             yield "NGFF-CT-026", f"{where}: a rotation maps {n_in} axes to {n_out}"
-        matrix = transform.get("rotation")
+        matrix = _matrix(transform)
         count = n_in if n_in is not None else n_out
-        if isinstance(matrix, list):
+        if matrix is not None:
             if count is None:
                 count = len(matrix)
             if len(matrix) != count or any(
@@ -191,8 +198,7 @@ def _dimension_findings(
             elif not _orthonormal(matrix):
                 message = f"{where}: the rotation matrix is not orthonormal with determinant one"
                 yield "NGFF-CT-027", message
-    elif kind == "affine" and isinstance(transform.get("affine"), list):
-        matrix = transform["affine"]
+    elif kind == "affine" and (matrix := _matrix(transform)) is not None:
         needs = []
         if n_out is not None and len(matrix) != n_out:
             needs.append(f"{n_out} rows for {n_out} output axes")

@@ -20,6 +20,7 @@ from ngff_zarr import (
     to_ngff_image,
     to_ome_zarr,
 )
+from ngff_zarr._matrix_transform_arrays import write_matrix_arrays
 from ngff_zarr._zarrista_utils import create_zarrista_group
 from ngff_zarr.rfc9_zip import write_store_to_zip
 from ngff_zarr.scene import _scene_from_dict
@@ -165,11 +166,14 @@ def test_a_stored_rotation_is_checked_when_validating(tmp_path):
         output=CoordinateSystemIdentifier(name="world"),
     )
     store = tmp_path / "tiles.ome.zarr"
+    with pytest.raises(ValidationError, match="NGFF-CT-027"):
+        to_ome_zarr(store, scene)
+    scene.coordinateTransformations[1].rotation = [[1.0, 0.0], [0.0, 1.0]]
     to_ome_zarr(store, scene)
     scene_document = _root_document(store)["attributes"]["ome"]["scene"]
     written = scene_document["coordinateTransformations"][1]
     assert "rotation" not in written
-    assert written["path"]
+    write_matrix_arrays(store, {written["path"]: np.array([[2.0, 0.0], [0.0, 1.0]])})
     read = from_ome_zarr(store, kind="scene")
     assert read.coordinateTransformations[1].rotation == [[2.0, 0.0], [0.0, 1.0]]
     with pytest.raises(ValidationError, match="NGFF-CT-027"):

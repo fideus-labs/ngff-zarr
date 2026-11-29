@@ -436,8 +436,9 @@ test("v0.6 preserves the path field on rotation and affine", async () => {
   const rotation: V06Transform = {
     type: "rotation",
     rotation: [
-      [0.0, -1.0],
-      [1.0, 0.0],
+      [1.0, 0.0, 0.0],
+      [0.0, 0.0, -1.0],
+      [0.0, 1.0, 0.0],
     ],
     path: "transforms/rotation",
     input: { name: intrinsicName },
@@ -446,8 +447,9 @@ test("v0.6 preserves the path field on rotation and affine", async () => {
   const affine: V06Transform = {
     type: "affine",
     affine: [
-      [1.0, 0.0],
-      [0.0, 1.0],
+      [1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, 0.0],
     ],
     path: "transforms/affine",
     input: { name: intrinsicName },

@@ -64,6 +64,7 @@ import {
 import type { ChunkCache } from "../utils/worker_pool.ts";
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import {
+  checkRules,
   ruleProblems,
   schemaProblems,
   ValidationError,
@@ -637,6 +638,7 @@ export async function writeSceneToStore(
   }
   checkScene(scene, version);
   const document = sceneToOmeValue(scene);
+  checkRules({ ome: { scene: document } }, version);
   // The matrices go to arrays below the scene group, as an image's do; the
   // images and the fields claim their paths first.
   const { matrixArrays, fields } = externalizeMatrices(

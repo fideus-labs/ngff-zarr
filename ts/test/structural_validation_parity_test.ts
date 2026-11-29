@@ -37,9 +37,9 @@ import {
   SpecRule,
   SUPPORTED_VERSIONS,
   validateStructural,
-  ValidationError,
   ValidationLevel,
 } from "../src/mod.ts";
+import { ValidationError } from "../src/utils/structural_validation.ts";
 import {
   type Axis,
   type AxisOrientation,

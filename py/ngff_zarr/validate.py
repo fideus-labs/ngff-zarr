@@ -103,22 +103,27 @@ def _schema_registry(version: str) -> "Registry":
 
 
 def validate(
-    ngff_dict: dict, version: str = "0.4", model: str = "image", strict: bool = False
+    attributes: dict,
+    version: str | None = None,
+    model: str | None = None,
+    strict: bool = False,
 ) -> None:
-    """Validate OME-Zarr metadata against its bundled JSON Schema.
+    """Check a group's attributes against the OME-Zarr specification: the
+    official JSON Schema of each kind of OME-Zarr Metadata they hold, then the
+    rules beyond it.
 
     Parameters
     ----------
-    ngff_dict:
+    attributes:
         The parsed group attributes to check.
     version:
-        The OME-Zarr version whose bundled schemas to validate against. A
-        pre-release resolves to the tree of the release it leads to.
+        The OME-Zarr version to check against; the one ``attributes`` declare
+        when omitted. A pre-release resolves to the release it leads to.
     model:
-        The schema to validate against: ``image``, ``label``, ``plate`` or
-        ``well``.
+        A schema the group is read as (``image``, ``label``, ``plate``,
+        ``well``, ``scene``), checked even when ``attributes`` lack its key.
     strict:
-        Validate against the ``strict_*`` variant of ``model``.
+        Use the ``strict_*`` variant of each schema that has one.
 
     Raises
     ------
@@ -126,18 +131,19 @@ def validate(
         When the optional ``[validate]`` extra is not installed.
     ValueError
         When no schema tree is bundled for ``version``.
-    jsonschema.ValidationError
-        When ``ngff_dict`` does not satisfy the schema.
+    ValidationError
+        Listing every problem, when the attributes break the specification.
     """
     try:
-        from jsonschema import Draft202012Validator
+        import jsonschema  # noqa: F401
     except ImportError:
         raise ImportError(
             "jsonschema is required to validate NGFF metadata - install the ngff-zarr[validate] extra"
         )
-    schema = load_schema(version=version, model=model, strict=strict)
-    validator = Draft202012Validator(schema, registry=_schema_registry(version))
-    validator.validate(ngff_dict)
+    if version is None:
+        version = document_version(attributes)
+    if problems := group_problems(attributes, version, model=model, strict=strict):
+        raise ValidationError(problems)
 
 
 @dataclass(frozen=True)
@@ -188,13 +194,18 @@ def _validator(version: str, model: str):
 
 
 def schema_problems(
-    attributes: dict, version: str, path: str = "", model: str | None = None
+    attributes: dict,
+    version: str,
+    path: str = "",
+    model: str | None = None,
+    strict: bool = False,
 ) -> list[Problem]:
     """Check a group's attributes against the JSON Schema of each kind of
     OME-Zarr Metadata they hold, at ``version``.
 
     ``model`` names the schema the group is read as (``image``, ``plate``,
-    ``well``, ``scene``): it is checked even when the attributes lack its key."""
+    ``well``, ``scene``): it is checked even when the attributes lack its key.
+    ``strict`` uses the ``strict_*`` variant of each schema that has one."""
     ome = attributes.get("ome", attributes)
     if not isinstance(ome, dict):
         return [Problem("schema", "'ome' is not a JSON object", path)]
@@ -218,10 +229,21 @@ def schema_problems(
         return [
             Problem("schema", f"OME-Zarr {version} defines no {model} metadata", path)
         ]
-    return [
-        Problem("schema", f"{name}.schema, {error.json_path}: {error.message}", path)
+    names = [
+        name
         for key, name in _SCHEMA_OF_KEY.items()
         if (key in ome or name == model) and tree.joinpath(f"{name}.schema").is_file()
+    ]
+    if strict:
+        names = [
+            f"strict_{name}"
+            if tree.joinpath(f"strict_{name}.schema").is_file()
+            else name
+            for name in names
+        ]
+    return [
+        Problem("schema", f"{name}.schema, {error.json_path}: {error.message}", path)
+        for name in names
         for error in _validator(version, name).iter_errors(attributes)
     ]
 
@@ -238,6 +260,13 @@ def rule_problems(document: dict, version: str, path: str = "") -> list[Problem]
         Problem(code, message, path)
         for code, message in rules.rule_problems(document, version)
     ]
+
+
+def check_rules(attributes: dict, version: str) -> None:
+    """Raise :class:`ValidationError` for the rules ``attributes`` break at
+    ``version``: the writers' check of what they are about to write."""
+    if problems := rule_problems(attributes, version):
+        raise ValidationError(problems)
 
 
 def document_version(attributes: dict) -> str:
@@ -260,12 +289,48 @@ def document_version(attributes: dict) -> str:
 
 
 def group_problems(
-    attributes: dict, version: str, path: str = "", model: str | None = None
+    attributes: dict,
+    version: str,
+    path: str = "",
+    model: str | None = None,
+    strict: bool = False,
 ) -> list[Problem]:
     """Check a group's attributes against the JSON Schema and, once the schema
     accepts them, against the rules beyond it."""
-    return schema_problems(attributes, version, path, model) or rule_problems(
+    return schema_problems(attributes, version, path, model, strict) or rule_problems(
         attributes, version, path
+    )
+
+
+def _with_matrices(attributes: dict, store, location: str) -> dict:
+    """``attributes``, of the group at ``location`` in ``store``, with the
+    matrices its multiscales keep in arrays inline."""
+    from ._matrix_transform_arrays import resolve_matrix_transforms
+
+    ome = attributes.get("ome")
+    if not isinstance(ome, dict) or not isinstance(ome.get("multiscales"), list):
+        return attributes
+    multiscales = [
+        {
+            **entry,
+            "coordinateTransformations": resolve_matrix_transforms(
+                entry["coordinateTransformations"], store, location or None
+            ),
+        }
+        if isinstance(entry, dict) and entry.get("coordinateTransformations")
+        else entry
+        for entry in ome["multiscales"]
+    ]
+    return {**attributes, "ome": {**ome, "multiscales": multiscales}}
+
+
+def _image_problems(
+    attributes: dict, version: str, path: str, store, location: str
+) -> list[Problem]:
+    """``group_problems`` for an image group, whose rules read the matrices
+    it keeps in arrays."""
+    return schema_problems(attributes, version, path, "image") or rule_problems(
+        _with_matrices(attributes, store, location), version, path
     )
 
 
@@ -281,10 +346,13 @@ def _group(node, name: str):
     return None if hasattr(child, "shape") else child
 
 
-def store_problems(root, version: str) -> list[Problem]:
-    """Check the image group ``root`` and the label images its ``labels`` group
-    lists."""
-    problems = group_problems(root.attrs.asdict(), version, model="image")
+def store_problems(
+    root, version: str, store, subpath: str | None = None
+) -> list[Problem]:
+    """Check the image group ``root``, at ``subpath`` in ``store``, and the
+    label images its ``labels`` group lists."""
+    prefix = f"{subpath}/" if subpath else ""
+    problems = _image_problems(root.attrs.asdict(), version, "", store, subpath or "")
     labels = _group(root, "labels")
     if labels is None:
         return problems
@@ -295,7 +363,8 @@ def store_problems(root, version: str) -> list[Problem]:
         label = _group(labels, name) if isinstance(name, str) else None
         if label is not None:
             # A label image implements the multiscales specification.
-            problems += group_problems(
-                label.attrs.asdict(), version, f"labels/{name}", model="image"
+            path = f"labels/{name}"
+            problems += _image_problems(
+                label.attrs.asdict(), version, path, store, prefix + path
             )
     return problems

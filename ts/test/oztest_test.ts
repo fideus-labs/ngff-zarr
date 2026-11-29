@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fromOmeZarr } from "../src/io/from_ngff_zarr.ts";
-import { documentVersion, groupProblems } from "../src/utils/validate.ts";
+import { validate } from "../src/utils/validate.ts";
 
 const CASES =
   "../py/test/data/oztest/oztest-5be22402915d82e77f95fb4677362a1c77fb34fb/cases";
@@ -30,13 +30,9 @@ async function attributesStatus(
   validity: string,
 ): Promise<string> {
   const attributes = JSON.parse(readFileSync(file, "utf8"));
-  let answer: string;
+  let answer = "valid";
   try {
-    const problems = await groupProblems(
-      attributes,
-      documentVersion(attributes),
-    );
-    answer = problems.length > 0 ? "invalid" : "valid";
+    await validate(attributes);
   } catch (error) {
     if (CRASHES.some((type) => error instanceof type)) return "error";
     answer = "invalid";
@@ -120,7 +116,7 @@ test("a label image without multiscales is refused", async () => {
   try {
     await fromOmeZarr(store, { validate: true });
   } catch (error) {
-    message = ((error as Error).cause as Error).message;
+    message = (error as Error).message;
   }
   if (!message.includes("labels/lbl")) throw new Error(message);
 });

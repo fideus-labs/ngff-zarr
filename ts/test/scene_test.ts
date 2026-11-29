@@ -45,6 +45,7 @@ import {
 import { sceneFromOmeValue } from "../src/io/scene_common.ts";
 import type { Rotation } from "../src/types/zarr_metadata.ts";
 import { bytesOnlyCodecs } from "../src/utils/codecs.ts";
+import { writeMatrixArrays } from "../src/utils/matrix_transform_arrays.ts";
 
 const FIXTURES = new URL("../../py/test/fixtures/scene/", import.meta.url);
 
@@ -949,17 +950,23 @@ test("the scene's own matrices are stored in arrays", async () => {
 test("a stored rotation of a scene is checked when validating", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
+    const stored = [
+      [2, 0],
+      [0, 1],
+    ];
     const rotation: Rotation = {
       type: "rotation",
-      rotation: [
-        [2, 0],
-        [0, 1],
-      ],
+      rotation: stored,
       input: { path: "tile_1", name: "intrinsic" },
       output: { name: "world" },
     };
     scene.coordinateTransformations[1] = rotation;
     const store = `${dir}/tiles.ome.zarr`;
+    await assertRejects(() => toOmeZarr(store, scene), Error, "NGFF-CT-027");
+    rotation.rotation = [
+      [1, 0],
+      [0, 1],
+    ];
     await toOmeZarr(store, scene);
     const document = await rootDocument(store);
     const ome = (document.attributes as Record<string, unknown>).ome as Record<
@@ -971,12 +978,23 @@ test("a stored rotation of a scene is checked when validating", async () => {
         .coordinateTransformations as Record<string, unknown>[]
     )[1];
     assertEquals("rotation" in written, false);
-    assertEquals(typeof written.path, "string");
+    await writeMatrixArrays(
+      zarr.root(new FileSystemStore(store)),
+      new Map([
+        [
+          written.path as string,
+          {
+            shape: [2, 2] as [number, number],
+            data: Float64Array.from(stored.flat()),
+          },
+        ],
+      ]),
+    );
 
     const read = await fromOmeZarr(store, { kind: "scene" });
     assertEquals(
       (read.coordinateTransformations[1] as Rotation).rotation,
-      rotation.rotation,
+      stored,
     );
     await assertRejects(
       () => fromOmeZarr(store, { kind: "scene", validate: true }),

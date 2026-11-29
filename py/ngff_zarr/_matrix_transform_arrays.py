@@ -330,7 +330,8 @@ def resolve_matrix_transforms(
     for transform in _iter_matrix_transforms(resolved):
         kind = transform["type"]
         path = transform.get("path")
-        if transform.get(kind) is not None or not isinstance(path, str):
+        # An empty matrix is none: the matrix is in the array ``path`` names.
+        if transform.get(kind) or not isinstance(path, str):
             continue
         # Read only inside the group: a crafted path could otherwise reach
         # past the store, or past ``subpath``, which an absolute path discards.

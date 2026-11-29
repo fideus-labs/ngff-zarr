@@ -89,6 +89,8 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from ._supported_versions import NgffVersion, is_v06_version
+from .validate import Problem
+from .validate import ValidationError as _ProblemsError
 
 if TYPE_CHECKING:
     from .v04.zarr_metadata import Axis, Dataset, Metadata, Plate, Transform, Well
@@ -151,7 +153,7 @@ class ValidateOptions:
     allow_unknown_fields: bool = True
 
 
-class ValidationError(Exception):
+class ValidationError(_ProblemsError):
     """Raised when a structural spec rule is violated.
 
     Carries the offending :class:`SpecRule`, a human-readable ``message``, and
@@ -166,7 +168,8 @@ class ValidationError(Exception):
         self.rule = rule
         self.message = message
         self.location = location
-        super().__init__(message)
+        where = f"{location}: " if location else ""
+        super().__init__([Problem(rule.value, where + message)])
 
     def __str__(self) -> str:
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
@@ -789,9 +792,9 @@ def validate_axis_orientation(
         on a non-spatial axis, or :attr:`SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS`
         when two spatial axes describe the same anatomical axis; location
         ``multiscales[0].axes``. The original RFC 4 message text is preserved.
-    jsonschema.exceptions.ValidationError
-        Propagated unchanged when an orientation value is outside the RFC 4
-        vocabulary -- a schema-level concern with no dedicated structural rule.
+    ngff_zarr.validate.ValidationError
+        With the code ``schema``, when an orientation value is outside the RFC 4
+        vocabulary, a schema-level concern with no structural rule.
     """
     if not is_rfc4_orientation_enforced(version):
         return
@@ -806,16 +809,18 @@ def validate_axis_orientation(
     # skip exactly the document that needs reporting.
     if not has_any_rfc4_orientation(axes_dicts):
         return
+    from jsonschema import ValidationError as SchemaError
+
     try:
         validate_rfc4_orientation(axes_dicts)
+    except SchemaError as exc:
+        raise _ProblemsError(
+            [Problem("schema", f"multiscales[0].axes: {exc.message}")]
+        ) from exc
     except ValueError as exc:
         # validate_rfc4_orientation raises three mappable ValueErrors: an
         # orientation type that is not "anatomical", orientation on "non-space
-        # axes", and two axes on the "same anatomical axis". jsonschema's
-        # ValidationError (raised for an out-of-vocabulary orientation value) is
-        # not a ValueError, so it -- like ImportError when jsonschema is absent --
-        # propagates untouched; no structural rule covers those schema-level
-        # concerns.
+        # axes", and two axes on the "same anatomical axis".
         #
         # The marker substrings below ("must be anatomical", "non-space axes",
         # "same anatomical axis") are a load-bearing contract

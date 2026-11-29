@@ -262,7 +262,7 @@ test("fromOmeZarr - a v0.5 store without a version is a validation error", async
     Error,
     "NGFF-GN-001",
   );
-  assertInstanceOf(error.cause, ValidationError);
+  assertInstanceOf(error, ValidationError);
   // Without validation the store reads as 0.5, as in the Python port.
   assertEquals((await fromOmeZarr(store)).images.length, 2);
 });
