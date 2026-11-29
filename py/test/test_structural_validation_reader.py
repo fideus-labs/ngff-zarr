@@ -256,8 +256,8 @@ _WINDOW = {"min": 0.0, "max": 1.0, "start": 0.0, "end": 1.0}
 
 
 @requires_zarr_v3
-def test_a_v06_read_runs_the_structural_rules(tmp_path):
-    # Two channel axes pass the 0.6 axes schema; the axis-type rule refuses them.
+def test_a_v06_read_runs_the_axis_rules(tmp_path):
+    # Two channel axes pass the 0.6 axes schema; NGFF-AX-004 refuses them.
     store = _write_czyx_store(tmp_path / "v06.zarr", "0.6")
 
     def two_channel_axes(ome):
@@ -266,9 +266,9 @@ def test_a_v06_read_runs_the_structural_rules(tmp_path):
 
     _edit_ome(store, two_channel_axes)
 
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError) as exc_info:
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
+    assert {problem.code for problem in exc_info.value.problems} == {"NGFF-AX-004"}
 
     assert from_ngff_zarr(store, validate=False) is not None
 

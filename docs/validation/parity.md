@@ -38,14 +38,10 @@ Both ports must agree on six observable dimensions:
    (`validate_structural` / `validateStructural`) evaluates rules in the same
    canonical order, so the same metadata yields the same first violation in
    both languages.
-5. **The RFC-3 version set** — the four axis rules take a `version` and are
-   inert for the versions that adopt the RFC-3 free-form axis model. Both ports
-   must treat exactly the same version strings as RFC-3, or the same metadata
-   validates in one language and not the other.
-6. **The RFC-4 orientation version set** — the three orientation rules gate the
-   opposite way: they are normative at exactly the versions that adopt RFC-4
-   (and when no version is given), and inert below. Both ports must treat the
-   same version strings as RFC-4 for the same reason.
+5. **The RFC-4 orientation version set** — the three orientation rules are
+   normative at exactly the versions that adopt RFC-4 (and when no version is
+   given), and inert below. Both ports must treat the same version strings as
+   RFC-4, or the same metadata validates in one language and not the other.
 
 Because both test suites assert these facts against the **same literal
 identifier list**, adding, removing, renaming, or reordering a rule — or
@@ -79,23 +75,20 @@ and are inert for v0.4. Each suite pins this list as a `CANONICAL_SPEC_RULE_IDS`
 literal — byte-identical between the two languages so the tests are
 line-for-line comparable.
 
-The versions that adopt the RFC-3 axis model are pinned the same way, as a
-`CANONICAL_RFC3_VERSIONS` literal:
-
-1. `0.9.dev1`
-
-Rules 1–3 (and the spatial arm of 3) are inert at those versions and enforced
-at every other. Rule 4, `axis-names-unique`, is never inert: every version
-states it (see [[rule-reference]]).
+Rules 1–4 are no longer run by the structural pass: the axis rules are in the
+rule table (`NGFF-AX-001`, `NGFF-AX-003` to `NGFF-AX-005`), which both ports
+read and check against the same invalid and valid examples, and the axis counts
+are the JSON Schema's (see [[rule-reference]]). The identifiers stay in the
+manifest until the structural API is removed.
 
 The versions at which the RFC-4 orientation rules are normative are pinned the
 same way, as a `CANONICAL_RFC4_VERSIONS` literal:
 
 1. `0.9.dev1`
 
-Rules 9–11 gate the opposite way from the RFC-3 set: they are enforced at
-those versions and when no version is given, and inert at every earlier
-version, where RFC-4 has no normative status (see [[rule-reference]]).
+Rules 9–11 are enforced at those versions and when no version is given, and
+inert at every earlier version, where RFC-4 has no normative status (see
+[[rule-reference]]).
 
 ## The parity tests
 
@@ -120,14 +113,10 @@ Each suite independently locks:
   `strict`, and `strict` is the default.
 - **Fail-fast evaluation order** — driving the orchestrator with v0.4 metadata
   that violates the earliest rule plus every later rule, then repairing exactly
-  one rule per stage across eleven stages, the rule raised at each stage builds
+  one rule per stage across six stages, the rule raised at each stage builds
   a sequence equal to a shared `EXPECTED_EVALUATION_ORDER`. This proves every
   rule is evaluated strictly before all rules after it; a final, fully-repaired
   metadata is accepted with no violation.
-- **RFC-3 version set** — the axis rules are inert at exactly the versions in
-  `CANONICAL_RFC3_VERSIONS` and enforced at every other supported version and
-  when no version is given, asserted through the public orchestrator rather
-  than through the internal predicate.
 - **RFC-4 orientation version set** — the orientation rules are enforced at
   exactly the versions in `CANONICAL_RFC4_VERSIONS` (and when no version is
   given) and inert at every other supported version, asserted the same way,

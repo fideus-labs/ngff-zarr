@@ -327,14 +327,6 @@ def _flat_model(metadata: Any) -> Any:
     )
 
 
-# Class-ordering rank for axis types: a ``time`` axis must precede a
-# ``channel`` axis, which must precede any ``space`` axis. Lower rank must
-# never follow higher rank (see ``validate_axis_order``).
-_AXIS_TYPE_RANK = {"time": 0, "channel": 1, "space": 2}
-
-# A null or custom axis type takes the place of a channel axis.
-_CUSTOM_RANK = _AXIS_TYPE_RANK["channel"]
-
 #: The v0.6 ``axes`` schema is a ``oneOf``: either 2 or 3 ``space`` axes, or
 #: two or more ``array`` axes. An RFC-5 array coordinate system takes the
 #: second branch and declares no ``space`` axis at all (see
@@ -410,79 +402,6 @@ def validate_axis_count(metadata: Metadata, version: object | None = None) -> No
         )
 
 
-def validate_axis_type(metadata: Metadata, version: object | None = None) -> None:
-    """Validate axis-type multiplicity.
-
-    At most one ``time`` axis may be present, and at most one axis that is a
-    ``channel`` axis or of a null or custom type. The ``array`` axes of a v0.6
-    array coordinate system are not counted (see
-    :func:`_takes_array_schema_branch`). Inert when ``version`` adopts RFC-3
-    (see :func:`is_rfc3_axis_model_allowed`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_TYPE` when more than one ``time`` axis, or
-        more than one ``channel`` or custom axis, is present; location
-        ``multiscales[0].axes``.
-    """
-    if is_rfc3_axis_model_allowed(version):
-        return
-    time_count = sum(1 for ax in metadata.axes if ax.type == "time")
-    if time_count > 1:
-        raise ValidationError(
-            SpecRule.AXIS_TYPE,
-            f"At most one 'time' axis is permitted; found {time_count}.",
-            "multiscales[0].axes",
-        )
-    exempt = ("space", "time")
-    if _takes_array_schema_branch(metadata.axes, version):
-        exempt = (*exempt, "array")
-    other_count = sum(1 for ax in metadata.axes if ax.type not in exempt)
-    if other_count > 1:
-        raise ValidationError(
-            SpecRule.AXIS_TYPE,
-            f"At most one 'channel' or custom axis is permitted; found {other_count}.",
-            "multiscales[0].axes",
-        )
-
-
-def validate_axis_order(metadata: Metadata, version: object | None = None) -> None:
-    """Validate the class ordering of axes.
-
-    Axes are ranked by type (``time`` < ``channel`` or custom < ``space``) and
-    must be listed in non-decreasing rank order: the ``time`` axis precedes the
-    ``channel`` or custom axis, which precedes every ``space`` axis. An axis
-    with no type ranks as a custom one. The first adjacent pair that inverts
-    this ranking is reported. A v0.6 ``array`` coordinate system is exempt.
-    Inert when ``version`` adopts RFC-3 (see
-    :func:`is_rfc3_axis_model_allowed`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_ORDER` for the first adjacent pair where a
-        lower-ranked axis type follows a higher-ranked one; location
-        ``multiscales[0].axes[i+1]``.
-    """
-    axes = metadata.axes
-    if is_rfc3_axis_model_allowed(version) or _takes_array_schema_branch(axes, version):
-        return
-    for i in range(len(axes) - 1):
-        current = axes[i]
-        following = axes[i + 1]
-        current_rank = _AXIS_TYPE_RANK.get(current.type, _CUSTOM_RANK)
-        following_rank = _AXIS_TYPE_RANK.get(following.type, _CUSTOM_RANK)
-        if following_rank < current_rank:
-            raise ValidationError(
-                SpecRule.AXIS_ORDER,
-                f"Axis '{following.name}' of type '{following.type}' must not "
-                f"follow axis '{current.name}' of type '{current.type}'; axes "
-                f"must be ordered time, then channel or custom, then space.",
-                f"multiscales[0].axes[{i + 1}]",
-            )
-
-
 def validate_spatial_axis_order(
     metadata: Metadata, version: object | None = None
 ) -> None:
@@ -519,40 +438,6 @@ def validate_spatial_axis_order(
             f"OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; found {count}.",
             "multiscales[0].axes",
         )
-
-
-def validate_axis_names_unique(
-    metadata: Metadata, version: object | None = None
-) -> None:
-    """Validate that axis names are unique within the dataset.
-
-    This rule is **never** inert. Every version states it: at 0.4 and 0.5 the
-    values of the ``name`` fields MUST be unique across the axes, and from 0.6
-    they MUST be unique within the same coordinate system. No bundled schema
-    encodes it (the 0.6 and 0.9.dev1 ``axes`` schemas say so only in the
-    ``description`` of ``axis.name``), so this rule carries it.
-
-    RFC-3 rule 5 adds that names SHOULD NOT differ only by case. That is a
-    SHOULD and is not enforced.
-
-    ``version`` is accepted so callers can invoke every axis rule uniformly.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_NAMES_UNIQUE` for the first axis whose
-        ``name`` duplicates an earlier one; location ``multiscales[0].axes[i]``.
-    """
-    seen: set[str] = set()
-    for i, axis in enumerate(metadata.axes):
-        if axis.name in seen:
-            raise ValidationError(
-                SpecRule.AXIS_NAMES_UNIQUE,
-                f"Axis name '{axis.name}' is repeated; axis names must be unique "
-                f"within a dataset.",
-                f"multiscales[0].axes[{i}]",
-            )
-        seen.add(axis.name)
 
 
 def validate_per_dataset_scale_count(metadata: Metadata) -> None:
@@ -1037,22 +922,18 @@ def validate_structural(
 
     The rules run in this order:
 
-    1. :func:`validate_axis_count`
-    2. :func:`validate_axis_type`
-    3. :func:`validate_axis_order`
-    4. :func:`validate_spatial_axis_order`
-    5. :func:`validate_axis_names_unique`
-    6. :func:`validate_per_dataset_scale_count`
-    7. :func:`validate_scale_length`
-    8. :func:`validate_transform_order`
-    9. :func:`validate_dataset_order`
-    10. :func:`validate_omero_color_hex`
-    11. :func:`validate_axis_orientation`
-    12. :func:`validate_zarr_format_for_version`
-    13. :func:`validate_ome_namespace`
+    1. :func:`validate_per_dataset_scale_count`
+    2. :func:`validate_scale_length`
+    3. :func:`validate_transform_order`
+    4. :func:`validate_dataset_order`
+    5. :func:`validate_omero_color_hex`
+    6. :func:`validate_axis_orientation`
+    7. :func:`validate_zarr_format_for_version`
+    8. :func:`validate_ome_namespace`
 
-    Rules 12 and 13 are the OME-Zarr v0.5 namespacing checks; they fire only for
-    v0.5 metadata and are inert (a no-op) for v0.4.
+    Rules 7 and 8 are the OME-Zarr v0.5 namespacing checks; they fire only for
+    v0.5 metadata and are inert (a no-op) for v0.4. The axis rules are in the
+    rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
 
     Parameters
     ----------
@@ -1069,12 +950,10 @@ def validate_structural(
         separate concern of :mod:`ngff_zarr.validate`, which checks the raw
         attribute dict.
     version:
-        The OME-Zarr version the metadata declares. Rules 1-3 are inert for the
-        versions that adopt the RFC-3 axis model, so omitting it holds every
-        store to the v0.4 axis caps. The RFC 4 orientation checks
-        (:func:`validate_axis_orientation`) gate the opposite way: they are
-        normative from 0.9.dev1, inert when an earlier version is declared,
-        and kept on when the version is omitted.
+        The OME-Zarr version the metadata declares. The RFC 4 orientation
+        checks (:func:`validate_axis_orientation`) are normative from
+        0.9.dev1, inert when an earlier version is declared, and kept on when
+        the version is omitted.
 
     Raises
     ------
@@ -1097,11 +976,6 @@ def validate_structural(
     if options.level == ValidationLevel.SCHEMA_ONLY:
         return
     metadata = _flat_model(metadata)
-    validate_axis_count(metadata, version)
-    validate_axis_type(metadata, version)
-    validate_axis_order(metadata, version)
-    validate_spatial_axis_order(metadata, version)
-    validate_axis_names_unique(metadata, version)
     validate_per_dataset_scale_count(metadata)
     validate_scale_length(metadata)
     validate_transform_order(metadata)

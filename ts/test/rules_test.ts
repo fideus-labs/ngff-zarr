@@ -6,12 +6,17 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assert, assertEquals } from "./_assert.ts";
 import { NGFF_RULES } from "../src/schemas/ngff_rules.ts";
-import { groupProblems, schemaProblems } from "../src/utils/validate.ts";
+import {
+  documentVersion,
+  groupProblems,
+  schemaProblems,
+} from "../src/utils/validate.ts";
 
 const bundled: {
   code: string;
   versions: string[];
-  examples: { ome: { version: string } }[];
+  examples: Record<string, unknown>[];
+  valid?: Record<string, unknown>[];
 }[] = JSON.parse(
   readFileSync(
     fileURLToPath(new URL("../../py/ngff_zarr/rules.json", import.meta.url)),
@@ -30,12 +35,20 @@ test("the rule table is the one the Python package bundles", () => {
 for (const { code, examples } of bundled) {
   for (const [index, example] of examples.entries()) {
     test(`${code} fires on its example ${index}`, async () => {
-      const version = example.ome.version;
+      const version = documentVersion(example);
       assertEquals(await schemaProblems(example, version), []);
       const codes = (await groupProblems(example, version)).map(
         (problem) => problem.code,
       );
       assert(codes.includes(code), `${code} not in ${codes}`);
+    });
+  }
+}
+
+for (const { code, valid } of bundled) {
+  for (const [index, example] of (valid ?? []).entries()) {
+    test(`${code} keeps quiet on its valid example ${index}`, async () => {
+      assertEquals(await groupProblems(example, documentVersion(example)), []);
     });
   }
 }
@@ -56,7 +69,7 @@ for (const [key, value] of OPEN) {
     // `ome` is open to properties the schema does not define; the rules check
     // only what has the shape they expect, and still report the scene's finding.
     const example = bundled.find((rule) => rule.code === "NGFF-CT-015")!
-      .examples[0];
+      .examples[0] as { ome: Record<string, unknown> };
     const attributes = { ome: { ...example.ome, [key]: value } };
     assertEquals(await schemaProblems(attributes, "0.6"), []);
     assertEquals(

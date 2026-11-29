@@ -34,7 +34,8 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
     ome = attributes.get("ome", attributes)
     return [
         (code, message)
-        for code, message in _transformation_findings(ome)
+        for findings in (_axis_findings(ome), _transformation_findings(ome))
+        for code, message in findings
         if version in RULES[code]["versions"]
     ]
 
@@ -68,6 +69,58 @@ def _axis_count(reference, systems: dict[str, dict]) -> int | None:
         if system is not None:
             return _length(system.get("axes"))
     return None
+
+
+#: The order axes take by type; any other type takes the channel's place.
+_TYPE_RANK = {"time": 0, "channel": 1, "space": 2}
+
+
+def _axis_lists(ome: dict) -> Iterator[tuple[str, list[dict], bool]]:
+    """Each list of axes in a document, where it is, and whether it belongs to
+    a multiscales entry, whose axes the spec constrains further."""
+    for m, entry in enumerate(_records(ome.get("multiscales"))):
+        if "axes" in entry:
+            yield f"multiscales[{m}].axes", _records(entry["axes"]), True
+        for s, system in enumerate(_records(entry.get("coordinateSystems"))):
+            where = f"multiscales[{m}].coordinateSystems[{s}].axes"
+            yield where, _records(system.get("axes")), True
+    for prefix, document in (("scene.", ome.get("scene")), ("", ome)):
+        if isinstance(document, dict):
+            for s, system in enumerate(_records(document.get("coordinateSystems"))):
+                where = f"{prefix}coordinateSystems[{s}].axes"
+                yield where, _records(system.get("axes")), False
+
+
+def _axis_findings(ome: dict) -> Iterator[Finding]:
+    """Check the names of every list of axes, and the types and order of the
+    axes of each multiscales entry."""
+    for where, axes, multiscale in _axis_lists(ome):
+        names = [axis.get("name") for axis in axes]
+        repeated = [name for i, name in enumerate(names) if name in names[:i]]
+        if repeated:
+            yield "NGFF-AX-001", f"{where}: the axis name {repeated[0]!r} is repeated"
+        if not multiscale:
+            continue
+        types = [axis.get("type") for axis in axes]
+        # The 0.6 schema admits a system of array axes with no space axes,
+        # whose axes the type rules do not count.
+        arrays = types.count("array") >= 2 and types.count("space") < 2
+        if types.count("time") > 1:
+            yield "NGFF-AX-003", f"{where}: {types.count('time')} axes are of type time"
+        others = [
+            t
+            for t in types
+            if t not in ("space", "time") and not (arrays and t == "array")
+        ]
+        if len(others) > 1:
+            message = f"{where}: {len(others)} axes are of type channel or custom"
+            yield "NGFF-AX-004", message
+        ranks = [_TYPE_RANK.get(t, 1) if isinstance(t, str) else 1 for t in types]
+        if not arrays and ranks != sorted(ranks):
+            message = (
+                f"{where}: the axes are not ordered time, channel or custom, space"
+            )
+            yield "NGFF-AX-005", message
 
 
 def _transformation_findings(ome: dict) -> Iterator[Finding]:

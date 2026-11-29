@@ -1,8 +1,84 @@
 [
   {
+    "code": "NGFF-AX-001",
+    "versions": ["0.4", "0.5", "0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L243",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L183",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L260",
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L273"
+    ],
+    "examples": [
+      {"multiscales": [{"version": "0.4", "axes": [{"name": "y", "type": "space"}, {"name": "y", "type": "space", "unit": "micrometer"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1]}]}]}]},
+      {"ome": {"version": "0.5", "multiscales": [{"axes": [{"name": "y", "type": "space"}, {"name": "y", "type": "space", "unit": "micrometer"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1]}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "y", "type": "space", "unit": "micrometer"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "y", "type": "space", "unit": "micrometer"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"type": "identity", "input": {"name": "a"}, "output": {"name": "b"}}]}}}
+    ]
+  },
+  {
+    "code": "NGFF-AX-003",
+    "versions": ["0.4", "0.5", "0.6"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L360",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L304",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1290"
+    ],
+    "examples": [
+      {"multiscales": [{"version": "0.4", "axes": [{"name": "t", "type": "time"}, {"name": "u", "type": "time"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}]}]},
+      {"ome": {"version": "0.5", "multiscales": [{"axes": [{"name": "t", "type": "time"}, {"name": "u", "type": "time"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "t", "type": "time"}, {"name": "u", "type": "time"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "t", "type": "time"}, {"name": "u", "type": "time"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ]
+  },
+  {
+    "code": "NGFF-AX-004",
+    "versions": ["0.4", "0.5", "0.6"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L360",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L304",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1291"
+    ],
+    "examples": [
+      {"multiscales": [{"version": "0.4", "axes": [{"name": "c", "type": "channel"}, {"name": "a", "type": "angle"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}]}]},
+      {"ome": {"version": "0.5", "multiscales": [{"axes": [{"name": "c", "type": "channel"}, {"name": "d", "type": "channel"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "a", "type": "angle"}, {"name": "b", "type": "angle"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "i", "type": "array"}, {"name": "j", "type": "array"}, {"name": "c", "type": "channel"}, {"name": "d", "type": "channel"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "i", "type": "array"}, {"name": "j", "type": "array"}, {"name": "c", "type": "channel"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "a", "type": "angle"}, {"name": "b", "type": "angle"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "a", "type": "angle"}, {"name": "b", "type": "angle"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"type": "identity", "input": {"name": "a"}, "output": {"name": "b"}}]}}}
+    ]
+  },
+  {
+    "code": "NGFF-AX-005",
+    "versions": ["0.4", "0.5", "0.6"],
+    "spec": [
+      "https://github.com/ome/ngff/blob/106c3010dcb4079eb0a69868a11cc5943f942fdf/0.4/index.bs?plain=1#L361",
+      "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L305",
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1292-L1293"
+    ],
+    "examples": [
+      {"multiscales": [{"version": "0.4", "axes": [{"name": "y", "type": "space"}, {"name": "t", "type": "time"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1]}]}]}]},
+      {"ome": {"version": "0.5", "multiscales": [{"axes": [{"name": "c", "type": "channel"}, {"name": "t", "type": "time"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1]}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}, {"name": "c", "type": "channel"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "k", "type": "constructor"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "c", "type": "channel"}, {"name": "i", "type": "array"}, {"name": "j", "type": "array"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "t", "type": "time"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "t", "type": "time"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"type": "identity", "input": {"name": "a"}, "output": {"name": "b"}}]}}}
+    ]
+  },
+  {
     "code": "NGFF-CT-015",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L422",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L422"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "z", "type": "space"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "identity"}]}}},
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "z", "type": "space"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "sequence", "transformations": [{"type": "projectAxis", "droppedInputs": [0]}, {"type": "scale", "scale": [1, 1, 1]}]}]}}},
@@ -14,7 +90,9 @@
   {
     "code": "NGFF-CT-025",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L885-L886",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L885-L886"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "affine", "affine": [[1, 0, 10], [0, 1, 20], [0, 0, 1]]}]}}}
     ]
@@ -22,7 +100,9 @@
   {
     "code": "NGFF-CT-026",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L962",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L962"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "z", "type": "space"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "rotation", "rotation": [[1, 0], [0, 1]]}]}}}
     ]
@@ -30,7 +110,9 @@
   {
     "code": "NGFF-CT-027",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L963-L964",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L963-L964"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "rotation", "rotation": [[1, 0], [0, -1]]}]}}},
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "byDimension", "transformations": [{"inputAxes": [0, 1], "outputAxes": [0, 1], "transformation": {"type": "rotation", "rotation": [[1, 0], [0, -1]]}}]}]}}},
@@ -40,7 +122,9 @@
   {
     "code": "NGFF-CT-030",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L974-L975",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L974-L975"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "rotation", "rotation": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]}]}}}
     ]
@@ -48,7 +132,9 @@
   {
     "code": "NGFF-CT-040",
     "versions": ["0.6", "0.9.dev1"],
-    "spec": "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1232",
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.6/index.md?plain=1#L1232"
+    ],
     "examples": [
       {"ome": {"version": "0.6", "scene": {"coordinateSystems": [{"name": "a", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "b", "axes": [{"name": "z", "type": "space"}, {"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "coordinateTransformations": [{"input": {"name": "a"}, "output": {"name": "b"}, "type": "bijection", "forward": {"type": "identity"}, "inverse": {"type": "identity"}}]}}}
     ]

@@ -45,9 +45,88 @@ function length(value: unknown): number | undefined {
  */
 export function ruleProblems(attributes: Json, version: string): Finding[] {
   const ome = ("ome" in attributes ? attributes.ome : attributes) as Json;
-  return [...transformationFindings(ome)].filter(([code]) =>
-    RULES.get(code)!.versions.includes(version),
+  return [...axisFindings(ome), ...transformationFindings(ome)].filter(
+    ([code]) => RULES.get(code)!.versions.includes(version),
   );
+}
+
+/** The order axes take by type; any other type takes the channel's place. */
+const TYPE_RANK = new Map<unknown, number>([
+  ["time", 0],
+  ["channel", 1],
+  ["space", 2],
+]);
+
+/**
+ * Each list of axes in a document, where it is, and whether it belongs to a
+ * multiscales entry, whose axes the spec constrains further.
+ */
+function* axisLists(ome: Json): Generator<[string, Json[], boolean]> {
+  for (const [m, entry] of records(ome.multiscales).entries()) {
+    if ("axes" in entry) {
+      yield [`multiscales[${m}].axes`, records(entry.axes), true];
+    }
+    for (const [s, system] of records(entry.coordinateSystems).entries()) {
+      const where = `multiscales[${m}].coordinateSystems[${s}].axes`;
+      yield [where, records(system.axes), true];
+    }
+  }
+  for (const [prefix, document] of [
+    ["scene.", ome.scene],
+    ["", ome],
+  ] as const) {
+    if (isRecord(document)) {
+      for (const [s, system] of records(document.coordinateSystems).entries()) {
+        yield [
+          `${prefix}coordinateSystems[${s}].axes`,
+          records(system.axes),
+          false,
+        ];
+      }
+    }
+  }
+}
+
+/**
+ * Check the names of every list of axes, and the types and order of the axes
+ * of each multiscales entry.
+ */
+function* axisFindings(ome: Json): Generator<Finding> {
+  for (const [where, axes, multiscale] of axisLists(ome)) {
+    const names = axes.map((axis) => axis.name);
+    const repeated = names.find((name, i) => names.indexOf(name) < i);
+    if (repeated !== undefined) {
+      yield [
+        "NGFF-AX-001",
+        `${where}: the axis name '${String(repeated)}' is repeated`,
+      ];
+    }
+    if (!multiscale) continue;
+    const types = axes.map((axis) => axis.type);
+    const count = (type: string) => types.filter((t) => t === type).length;
+    // The 0.6 schema admits a system of array axes with no space axes, whose
+    // axes the type rules do not count.
+    const arrays = count("array") >= 2 && count("space") < 2;
+    if (count("time") > 1) {
+      yield ["NGFF-AX-003", `${where}: ${count("time")} axes are of type time`];
+    }
+    const others = types.filter(
+      (t) => t !== "space" && t !== "time" && !(arrays && t === "array"),
+    );
+    if (others.length > 1) {
+      yield [
+        "NGFF-AX-004",
+        `${where}: ${others.length} axes are of type channel or custom`,
+      ];
+    }
+    const ranks = types.map((t) => TYPE_RANK.get(t) ?? 1);
+    if (!arrays && ranks.some((rank, i) => i > 0 && rank < ranks[i - 1])) {
+      yield [
+        "NGFF-AX-005",
+        `${where}: the axes are not ordered time, channel or custom, space`,
+      ];
+    }
+  }
 }
 
 function systemsOf(document: Json): Map<string, Json> {

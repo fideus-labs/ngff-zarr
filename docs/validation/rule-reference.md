@@ -40,10 +40,10 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 
 | #  | Identifier | Applies to | What it checks | Spec MUST | Example location |
 | -- | ---------- | ---------- | -------------- | --------- | ---------------- |
-| 1  | `axis-count` | images/multiscales | The number of axes is within the closed range 2–5. Inert for 0.9.dev1. | v0.4: between 2 and 5 axes, inclusive. | `multiscales[0].axes` |
-| 2  | `axis-type` | images/multiscales | At most one `time` axis and at most one `channel` or custom axis; the `array` axes of a v0.6 `array` coordinate system are not counted. Inert for 0.9.dev1. | v0.4: ≤ 1 time axis and ≤ 1 channel axis. | `multiscales[0].axes` |
-| 3  | `axis-order` | images/multiscales | Axes ordered time → channel → space; 2 or 3 space axes, with free names. Inert for 0.9.dev1; a v0.6 `array` coordinate system is exempt from the two-space-axis floor, but not from the three-axis cap. | v0.4: axes ordered time, then channel, then space, with 2 or 3 `space` axes. | `multiscales[0].axes[1]` |
-| 4  | `axis-names-unique` | images/multiscales | No two axes share a `name`. Never inert. | Every version: 0.4 and 0.5 state that the values of the `name` fields MUST be unique; 0.6 and 0.9.dev1 state they MUST be unique within the same coordinate system. No bundled schema encodes it. | `multiscales[0].axes[2]` |
+| 1  | `axis-count` | images/multiscales | Checked by the JSON Schema of each version up to 0.6; the writers keep the count (`_gate_axis_model` / `gateAxisModel`). | v0.4: between 2 and 5 axes, inclusive. | `multiscales[0].axes` |
+| 2  | `axis-type` | images/multiscales | Moved to the rule table as `NGFF-AX-003` (one `time` axis) and `NGFF-AX-004` (one `channel` or custom axis). | v0.4: ≤ 1 time axis and ≤ 1 channel axis. | `multiscales[0].axes` |
+| 3  | `axis-order` | images/multiscales | Moved to the rule table as `NGFF-AX-005` (axes ordered time, channel or custom, space); the JSON Schema checks the 2 or 3 space axes (at 0.6, or two or more `array` axes), and the writers keep that count. | v0.4: axes ordered time, then channel, then space, with 2 or 3 `space` axes. | `multiscales[0].axes[1]` |
+| 4  | `axis-names-unique` | images/multiscales | Moved to the rule table as `NGFF-AX-001`, for every list of axes. | Every version: 0.4 and 0.5 state that the values of the `name` fields MUST be unique; 0.6 and 0.9.dev1 state they MUST be unique within the same coordinate system. | `multiscales[0].axes[2]` |
 | 5 | `scale-length-mismatch` | images/multiscales | Every `scale`/`translation` vector length equals the axis count, for both the global and per-dataset transforms. At v0.6 the multiscale-level transforms map between named coordinate systems, so only the per-dataset ones are measured. | v0.4: each scale/translation has exactly one entry per axis. | `multiscales[0].datasets[2].coordinateTransformations[0]` |
 | 6 | `global-coord-transform-after-per-level` | images/multiscales | Exactly one `scale` per dataset, and a `translation` must follow — not precede — its `scale`. | v0.4: each dataset defines exactly one scale; a translation follows its scale. | `multiscales[0].datasets[1].coordinateTransformations` |
 | 7 | `dataset-order-highest-to-lowest` | images/multiscales | Datasets ordered finest → coarsest; the spatial scale must not decrease as the level index rises. | v0.4: multiscale datasets ordered from highest to lowest resolution. | `multiscales[0].datasets[2]` |
@@ -62,18 +62,17 @@ The rules are evaluated fail-fast: the first violation raises a
 `ValidationError` and later rules do not run. Three orchestrators dispatch the
 rules:
 
-- **`validate_structural` / `validateStructural`** evaluates rules **1–13** (the
+- **`validate_structural` / `validateStructural`** evaluates rules **5–13** (the
   image/multiscales rules, including the OMERO color check, the RFC 4
-  orientation checks, and the two v0.5 namespacing rules). Rules 3 and 6 each
-  have two internal enforcement points that share a single identifier — axis
-  class-ordering then spatial-name ordering for `axis-order`; per-dataset
-  scale-count then transform-ordering for
-  `global-coord-transform-after-per-level`. The v0.5 namespacing rules (12 and
+  orientation checks, and the two v0.5 namespacing rules); rules 1–4 are in the
+  rule table and the JSON Schema. Rule 6 has two internal enforcement points
+  that share a single identifier: per-dataset scale-count then
+  transform-ordering. The v0.5 namespacing rules (12 and
   13) run last and are inert for v0.4 input, and the orientation rules (9–11)
   are inert when the caller declares a version below 0.9.dev1. The orientation
   rules `axis-orientation-on-non-space` (10) and `axis-orientation-unique-axis`
   (11) fire only for specific axis shapes, so the linear fail-fast cascade for
-  a v0.4-shaped metadata validated with no declared version is an 11-step
+  a v0.4-shaped metadata validated with no declared version is a 6-step
   sequence ending at `axis-orientation-anatomical-type`.
 - **`validate_plate` / `validatePlate`** evaluates rule **14**
   (`plate-row-index-consistency`).
@@ -86,13 +85,15 @@ fail-fast sequence is locked by the parity tests described in [[parity]].
 
 A fourth dispatcher sits on the write path: `_gate_axis_model` /
 `gateAxisModel` refuses to serialize an axis model the target version cannot
-express. It is **not** the same pass as `validate_structural`. It runs rules
-**1–4** only, and it applies them to *every* coordinate system the target
-version serializes, where the structural orchestrator reads one flat axis list.
-It sees only what will be written: a v0.4/v0.5 target writes a single flat
-`axes` and drops the coordinate systems, so a system the downgrade discards is
-not gated. Python reaches that set by gating after `Metadata.to_version`;
-TypeScript by checking the target version in `axisViews`.
+express. The writers check the rule table, not the JSON Schema, so this gate
+keeps the two axis counts the schema checks on read up to 0.6 (rules 1 and 3:
+2 to 5 axes, 2 or 3 of type `space` or, at 0.6, two or more of type `array`),
+for *every* coordinate system the target version serializes; RFC-3 lifts both
+at 0.9.dev1. It sees only what will be written: a v0.4/v0.5 target writes a
+single flat `axes` and drops the coordinate systems, so a system the downgrade
+discards is not gated. Python reaches that set by gating after
+`Metadata.to_version`; TypeScript by checking the target version in
+`axisViews`.
 
 ## Rule categories at a glance
 

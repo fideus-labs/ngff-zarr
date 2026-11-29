@@ -48,8 +48,10 @@ export function buildV06MultiscalesEntry(
   }));
 
   const datasets = metadata.datasets.map((ds, index) => {
-    let scale: number[] | undefined;
-    let translation: number[] | undefined;
+    // The schema wants two steps in a sequence: a missing scale or translation
+    // is the identity, as in the Python port.
+    let scale = processedAxes.map(() => 1.0);
+    let translation = processedAxes.map(() => 0.0);
     for (const transform of ds.coordinateTransformations) {
       if (transform.type === "scale") {
         scale = transform.scale;
@@ -57,14 +59,10 @@ export function buildV06MultiscalesEntry(
         translation = transform.translation;
       }
     }
-
-    const transformations: Array<Record<string, unknown>> = [];
-    if (scale !== undefined) {
-      transformations.push({ type: "scale", scale });
-    }
-    if (translation !== undefined) {
-      transformations.push({ type: "translation", translation });
-    }
+    const transformations = [
+      { type: "scale", scale },
+      { type: "translation", translation },
+    ];
 
     return {
       path: ds.path,

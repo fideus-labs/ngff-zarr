@@ -33,11 +33,7 @@ import {
 } from "../types/supported_versions.ts";
 import { detectVersion } from "../utils/parse_metadata.ts";
 import {
-  SpecRule,
   validateAxisCount,
-  validateAxisNamesUnique,
-  validateAxisOrder,
-  validateAxisType,
   validateSpatialAxisOrder,
   ValidationError,
 } from "../utils/structural_validation.ts";
@@ -84,33 +80,25 @@ function axisViews(
 /**
  * Refuse to serialize an axis model the target `version` cannot express.
  *
- * Reuses the axis rules of the structural pass, but this is a second
- * dispatcher, not the same pass as {@link validateStructural}, and it differs
- * from it two ways:
- *
- * 1. It runs only the five axis rules, not the full image cascade.
- * 2. Where the target version serializes coordinate systems, it checks *every*
- *    one of them (see {@link axisViews}), while the structural pass reduces the
- *    metadata to the intrinsic system's axes.
+ * The JSON Schema of each version up to 0.6 allows 2 to 5 axes, 2 or 3 of them
+ * of type `space` (or, at 0.6, two or more of type `array`), in every
+ * coordinate system (see {@link axisViews}); the
+ * writers check the rule table, not the schema, so these counts are checked
+ * here. The other axis rules are in the table.
+ * ponytail: the counts duplicate the schema until the writers check it, as
+ * the Python writer would need jsonschema as a core dependency.
  */
 function gateAxisModel(metadata: MetadataInterface, version: string): void {
   gateAxisViews(axisViews(metadata, version), version);
 }
 
-/** Apply the axis rules of `version` to each `{ location, axes }` view. */
+/** Apply the axis counts of `version` to each `{ location, axes }` view. */
 export function gateAxisViews(
   views: Array<{ location: string; axes: Axis[] }>,
   version: string,
 ): void {
-  const rules = [
-    validateAxisCount,
-    validateAxisType,
-    validateAxisOrder,
-    validateSpatialAxisOrder,
-    validateAxisNamesUnique,
-  ];
   for (const view of views) {
-    for (const rule of rules) {
+    for (const rule of [validateAxisCount, validateSpatialAxisOrder]) {
       try {
         rule({ axes: view.axes }, version);
       } catch (error) {
@@ -120,13 +108,6 @@ export function gateAxisViews(
         const rendered = view.axes
           .map((ax) => `${pyRepr(ax.name)}(type=${pyReprOptional(ax.type)})`)
           .join(", ");
-        if (error.rule === SpecRule.AxisNamesUnique) {
-          // Required at every version, 0.9.dev1 included.
-          throw new Error(
-            `Cannot write OME-Zarr version="${version}": ${error.detail} ` +
-              `Axes at ${view.location}: [${rendered}].`,
-          );
-        }
         throw new Error(
           `Cannot write OME-Zarr version="${version}": this axis model violates ` +
             `that version's [${error.rule}] rule. ${error.detail} ` +
@@ -386,6 +367,7 @@ export function buildRootDocument(
           multiscales: [multiscalesMetadata],
           ...(metadata.omero && { omero: metadata.omero }),
         };
+  checkRules(attributes, version);
   return { attributes, matrixArrays: new Map() };
 }
 

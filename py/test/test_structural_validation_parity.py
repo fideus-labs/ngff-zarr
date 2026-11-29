@@ -65,32 +65,11 @@ CANONICAL_SPEC_RULE_IDS = [
 ]
 
 
-# The locked RFC-3 version manifest: the versions whose axis model is
-# unrestricted, so that validate_axis_count / validate_axis_type /
-# validate_axis_order / validate_spatial_axis_order are inert for them. This
-# identical literal list appears in the TypeScript mirror test. axis-names-unique is
-# deliberately absent: RFC-3 adds that rule rather than lifting it, so it is
-# never inert (see docs/validation/rule-reference.md).
-CANONICAL_RFC3_VERSIONS = [
-    "0.9.dev1",
-]
-
-# Every other supported version, plus the no-version default, must enforce the
-# axis rules. Read off SUPPORTED_VERSIONS so a newly supported version has to
-# be classified here rather than silently defaulting to "restricted".
-NON_RFC3_VERSIONS = [
-    version.value
-    for version in SUPPORTED_VERSIONS
-    if version.value not in CANONICAL_RFC3_VERSIONS
-] + [None]
-
 # The locked RFC-4 orientation version manifest: the versions at which the
 # three axis-orientation rules are normative (ome/ngff-spec#190 folds RFC-4
 # into 0.9.dev1). This identical literal list appears in the TypeScript mirror test.
-# The gate points the opposite way from CANONICAL_RFC3_VERSIONS: RFC-3 *lifts*
-# the axis restrictions at 0.9.dev1 while RFC-4 *adds* the orientation
-# requirements, so the rules are inert below these versions. No version at all
-# keeps them on, as a strictness choice.
+# The rules are inert below these versions. No version at all keeps them on,
+# as a strictness choice.
 CANONICAL_RFC4_VERSIONS = [
     "0.9.dev1",
 ]
@@ -107,20 +86,14 @@ PRE_RFC4_VERSIONS = [
 # The canonical fail-fast evaluation order of the image/multiscales
 # orchestrator (validate_structural). Each entry is the SpecRule the
 # orchestrator must raise when that rule -- and every rule after it -- is
-# violated at once. Two SpecRule values appear twice because two rule functions
-# share each: validate_axis_order and validate_spatial_axis_order both surface
-# AXIS_ORDER (positions 3-4), and validate_per_dataset_scale_count and
-# validate_transform_order both surface GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL
-# (positions 6 and 8). The two HCS rules are absent: they are not part of the
+# violated at once. GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL appears twice because
+# validate_per_dataset_scale_count and validate_transform_order both surface it
+# (positions 1 and 3). The axis rules are in the rule table and the JSON Schema.
+# The two HCS rules are absent: they are not part of the
 # image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
 # ome-namespace) run last in the orchestrator but are inert for the v0.4
 # metadata exercised here, so they never appear in the observed order.
 EXPECTED_EVALUATION_ORDER = [
-    SpecRule.AXIS_COUNT,
-    SpecRule.AXIS_TYPE,
-    SpecRule.AXIS_ORDER,  # validate_axis_order (class ordering)
-    SpecRule.AXIS_ORDER,  # validate_spatial_axis_order (spatial count)
-    SpecRule.AXIS_NAMES_UNIQUE,
     SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,  # per-dataset scale count
     SpecRule.SCALE_LENGTH_MISMATCH,
     SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,  # transform order
@@ -176,19 +149,6 @@ def _valid_axes_with_inconsistent_orientation() -> list[Axis]:
     ]
 
 
-def _axes_with_repeated_name() -> list[Axis]:
-    """Return valid ``[c, z, y, x]`` axes with the channel axis renamed ``z``.
-
-    Every rule before :attr:`SpecRule.AXIS_NAMES_UNIQUE` still passes: the
-    class order is channel-then-space, the spatial names remain the ``(z, y,
-    x)`` suffix, and the count is 4. Only the repeated ``z`` is left for the
-    orchestrator to catch, which pins the rule's position in the cascade.
-    """
-    axes = _valid_axes_with_inconsistent_orientation()
-    axes[0].name = "z"
-    return axes
-
-
 def _first_violated_rule(metadata: Metadata) -> SpecRule:
     """Run the orchestrator and return the single :class:`SpecRule` it raises."""
     with pytest.raises(ValidationError) as exc_info:
@@ -242,21 +202,13 @@ def test_orchestrator_evaluation_order():
     must equal :data:`EXPECTED_EVALUATION_ORDER`.
     """
     observed: list[SpecRule] = []
-    bad_omero = _omero("xyz")  # OMERO violation (rule 9), present until repaired
+    bad_omero = _omero("xyz")  # OMERO violation (stage 5), present until repaired
 
-    # Stage 1 -> AXIS_COUNT. Six axes simultaneously trip axis-type (two
-    # channels), axis-order (a space precedes a channel), spatial-order (names
-    # are not the (z, y, x) suffix) and axis-names-unique (a repeated "z");
-    # axis-count is evaluated first.
+    # Stage 1 -> per-dataset scale count. The axes are valid [c, z, y, x]
+    # (with an inconsistent-orientation violation lurking as the last rule).
+    # Dataset 0 has two scales, so the per-dataset-scale-count rule fires.
     metadata = Metadata(
-        axes=[
-            Axis(name="x", type="space"),
-            Axis(name="c", type="channel"),
-            Axis(name="c2", type="channel"),
-            Axis(name="t", type="time"),
-            Axis(name="z", type="space"),
-            Axis(name="z", type="space"),
-        ],
+        axes=_valid_axes_with_inconsistent_orientation(),
         datasets=[
             Dataset(
                 path="0",
@@ -275,58 +227,17 @@ def test_orchestrator_evaluation_order():
     metadata.omero = bad_omero
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 2 -> AXIS_TYPE. Count fixed (5 axes); two channels remain, a space
-    # still precedes a channel, the spatial names are still wrong and "z" is
-    # still repeated.
-    metadata.axes = [
-        Axis(name="x", type="space"),
-        Axis(name="c", type="channel"),
-        Axis(name="c2", type="channel"),
-        Axis(name="z", type="space"),
-        Axis(name="z", type="space"),
-    ]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 3 -> AXIS_ORDER (class ordering). One channel now, but a space axis
-    # still precedes it and "z" is still repeated.
-    metadata.axes = [
-        Axis(name="x", type="space"),
-        Axis(name="c", type="channel"),
-        Axis(name="z", type="space"),
-        Axis(name="z", type="space"),
-    ]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 4 -> AXIS_ORDER (spatial count). Class order fixed (channel first),
-    # but a single space axis is below the floor of two.
-    metadata.axes = [
-        Axis(name="c", type="channel"),
-        Axis(name="x", type="space"),
-    ]
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 5 -> AXIS_NAMES_UNIQUE. Every axis rule before it now passes, but
-    # the channel axis is named "z" like the first space axis.
-    metadata.axes = _axes_with_repeated_name()
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 6 -> per-dataset scale count. Axes are now fully valid [c, z, y, x]
-    # (with an inconsistent-orientation violation lurking as rule 10). Dataset
-    # 0 still has two scales, so the per-dataset-scale-count rule fires.
-    metadata.axes = _valid_axes_with_inconsistent_orientation()
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 7 -> SCALE_LENGTH_MISMATCH. Dataset 0 now has exactly one scale, but
-    # its length is 3 against 4 axes; a scale-after-translation (rule 7) lurks.
+    # Stage 2 -> SCALE_LENGTH_MISMATCH. Dataset 0 now has exactly one scale, but
+    # its length is 3 against 4 axes; a scale-after-translation (stage 3) lurks.
     metadata.datasets[0].coordinateTransformations = [
         Translation([0.0, 0.0, 0.0]),
         Scale([1.0, 1.0, 1.0]),
     ]
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 8 -> transform order. Lengths fixed to 4; dataset 0's scale still
+    # Stage 3 -> transform order. Lengths fixed to 4; dataset 0's scale still
     # follows a translation. Dataset 1 is made coarser-but-smaller so the
-    # dataset-order rule (8) lurks behind the transform-order violation.
+    # dataset-order rule (stage 4) lurks behind the transform-order violation.
     metadata.datasets[0].coordinateTransformations = [
         Translation([0.0, 0.0, 0.0, 0.0]),
         Scale([1.0, 1.0, 1.0, 1.0]),
@@ -334,7 +245,7 @@ def test_orchestrator_evaluation_order():
     metadata.datasets[1].coordinateTransformations = [Scale([1.0, 0.5, 0.5, 0.5])]
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 9 -> dataset order. Transform order fixed (scale before
+    # Stage 4 -> dataset order. Transform order fixed (scale before
     # translation); dataset 1 is still coarser-but-smaller than dataset 0.
     metadata.datasets[0].coordinateTransformations = [
         Scale([1.0, 1.0, 1.0, 1.0]),
@@ -342,12 +253,12 @@ def test_orchestrator_evaluation_order():
     ]
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 10 -> OMERO color. Dataset order fixed (level 1 coarser-larger);
+    # Stage 5 -> OMERO color. Dataset order fixed (level 1 coarser-larger);
     # only the bad OMERO color and the orientation violation remain.
     metadata.datasets[1].coordinateTransformations = [Scale([1.0, 2.0, 2.0, 2.0])]
     observed.append(_first_violated_rule(metadata))
 
-    # Stage 11 -> orientation. OMERO color fixed; the y axis still declares a
+    # Stage 6 -> orientation. OMERO color fixed; the y axis still declares a
     # different orientation type than its spatial siblings.
     metadata.omero = _omero("00FF88")
     observed.append(_first_violated_rule(metadata))
@@ -362,82 +273,6 @@ def test_orchestrator_evaluation_order():
         orientation=_orientation("anatomical", "anterior-to-posterior"),
     )
     validate_structural(metadata)
-
-
-# ---------------------------------------------------------------------------
-# Manifest: the locked RFC-3 version set
-# ---------------------------------------------------------------------------
-
-
-def _rfc3_axis_metadata() -> Metadata:
-    """Six same-type axes: legal under RFC-3, illegal at every other version.
-
-    Violates axis-count (6 > 5) and the spatial-axis rules (6 > 3 ``space``
-    axes) at once, and nothing else, so the orchestrator accepts it exactly
-    when the axis rules are inert.
-    """
-    names = ["a", "b", "c", "d", "e", "f"]
-    return Metadata(
-        axes=[Axis(name=name, type="space") for name in names],
-        datasets=[
-            Dataset(
-                path="0",
-                coordinateTransformations=[
-                    Scale([1.0] * len(names)),
-                    Translation([0.0] * len(names)),
-                ],
-            )
-        ],
-        coordinateTransformations=None,
-    )
-
-
-def test_rfc3_version_manifest_is_locked():
-    # Inert at exactly the manifest versions...
-    for version in CANONICAL_RFC3_VERSIONS:
-        validate_structural(_rfc3_axis_metadata(), version=version)
-
-    # ...and enforced at every other supported version, and by default.
-    for version in NON_RFC3_VERSIONS:
-        with pytest.raises(ValidationError) as exc_info:
-            validate_structural(_rfc3_axis_metadata(), version=version)
-        assert exc_info.value.rule == SpecRule.AXIS_COUNT, version
-
-
-def _repeated_name_metadata() -> Metadata:
-    """A repeated axis name that no *other* axis rule can catch.
-
-    ``(time "x", space "y", space "x")`` satisfies all four restricted axis
-    rules: 3 axes, one ``time`` and two ``space``, ordered time then space, and
-    the spatial names are the ``(y, x)`` suffix. ``axis-names-unique`` is
-    therefore the only rule that can fire, at every version.
-    """
-    return Metadata(
-        axes=[
-            Axis(name="x", type="time"),
-            Axis(name="y", type="space"),
-            Axis(name="x", type="space"),
-        ],
-        datasets=[
-            Dataset(
-                path="0",
-                coordinateTransformations=[
-                    Scale([1.0, 1.0, 1.0]),
-                    Translation([0.0, 0.0, 0.0]),
-                ],
-            )
-        ],
-        coordinateTransformations=None,
-    )
-
-
-def test_axis_names_unique_is_never_inert():
-    # RFC-3 *adds* this rule rather than lifting one, so unlike the other four
-    # axis rules it fires at the RFC-3 versions too -- and at every other.
-    for version in CANONICAL_RFC3_VERSIONS + NON_RFC3_VERSIONS:
-        with pytest.raises(ValidationError) as exc_info:
-            validate_structural(_repeated_name_metadata(), version=version)
-        assert exc_info.value.rule == SpecRule.AXIS_NAMES_UNIQUE, version
 
 
 # ---------------------------------------------------------------------------

@@ -23,9 +23,6 @@ import { assertEquals, assertInstanceOf, assertThrows } from "./_assert.ts";
 import {
   SpecRule,
   validateAxisCount,
-  validateAxisNamesUnique,
-  validateAxisOrder,
-  validateAxisType,
   validateDatasetOrder,
   validateOmeroColorHex,
   validatePerDatasetScaleCount,
@@ -126,50 +123,6 @@ test("validateAxisCount - rejects counts outside 2..5", () => {
   }
 });
 
-test("validateAxisType - accepts a single channel axis", () => {
-  validateAxisType(buildValidMetadata());
-});
-
-test("validateAxisType - rejects two time or two channel axes", () => {
-  for (const [axisType, name] of [
-    ["time", "t"],
-    ["channel", "c"],
-  ] as const) {
-    const metadata = buildValidMetadata();
-    metadata.axes = [
-      { name, type: axisType, unit: undefined },
-      { name, type: axisType, unit: undefined },
-      { name: "y", type: "space", unit: undefined },
-      { name: "x", type: "space", unit: undefined },
-    ];
-    assertRuleViolation(
-      () => validateAxisType(metadata),
-      SpecRule.AxisType,
-      "multiscales[0].axes",
-    );
-  }
-});
-
-test("validateAxisOrder - accepts channel-before-space order", () => {
-  validateAxisOrder(buildValidMetadata());
-});
-
-test("validateAxisOrder - rejects time after channel", () => {
-  // A 'time' axis after a 'channel' axis inverts the time < channel ranking.
-  const metadata = buildValidMetadata();
-  metadata.axes = [
-    { name: "c", type: "channel", unit: undefined },
-    { name: "t", type: "time", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-  ];
-  assertRuleViolation(
-    () => validateAxisOrder(metadata),
-    SpecRule.AxisOrder,
-    "multiscales[0].axes[1]",
-  );
-});
-
 test("validateSpatialAxisOrder - accepts the (y, x) suffix", () => {
   validateSpatialAxisOrder(buildValidMetadata());
 });
@@ -198,24 +151,6 @@ test("validateSpatialAxisOrder - rejects too many space axes", () => {
     () => validateSpatialAxisOrder(tooMany),
     SpecRule.AxisOrder,
     "multiscales[0].axes",
-  );
-});
-
-test("validateAxisNamesUnique - accepts distinct names", () => {
-  validateAxisNamesUnique(buildValidMetadata());
-});
-
-test("validateAxisNamesUnique - rejects a repeated name", () => {
-  const repeated = buildValidMetadata();
-  repeated.axes = [
-    { name: "c", type: "channel", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-  ];
-  assertRuleViolation(
-    () => validateAxisNamesUnique(repeated),
-    SpecRule.AxisNamesUnique,
-    "multiscales[0].axes[2]",
   );
 });
 
@@ -482,44 +417,7 @@ test("axis rules are inert at 0.9.dev1 but enforced below it", () => {
   }
   // RFC-3 lifts the restriction, and only at 0.9.dev1.
   validateAxisCount(sixAxes, "0.9.dev1");
-  validateAxisType(sixAxes, "0.9.dev1");
-  validateAxisOrder(sixAxes, "0.9.dev1");
   validateSpatialAxisOrder(sixAxes, "0.9.dev1");
-});
-
-test("axis names must stay unique at 0.9.dev1", () => {
-  // RFC-3 *adds* "axis names MUST NOT be repeated" (rule 5), so unlike the
-  // other axis rules this one is never inert.
-  const repeated = buildValidMetadata();
-  repeated.axes = [
-    { name: "c", type: "channel", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-  ];
-  assertRuleViolation(
-    () => validateAxisNamesUnique(repeated, "0.9.dev1"),
-    SpecRule.AxisNamesUnique,
-    "multiscales[0].axes[2]",
-  );
-});
-
-test("the other axes of a v0.6 array coordinate system are counted", () => {
-  // Only the `array` axes of an array coordinate system are exempt from the
-  // one-channel-or-custom-axis rule.
-  const arrayCs = buildValidMetadata();
-  arrayCs.axes = [
-    { name: "i0", type: "array", unit: undefined },
-    { name: "i1", type: "array", unit: undefined },
-    { name: "c", type: "channel", unit: undefined },
-  ];
-  validateAxisType(arrayCs, "0.6");
-
-  arrayCs.axes.push({ name: "c2", type: "channel", unit: undefined });
-  assertRuleViolation(
-    () => validateAxisType(arrayCs, "0.6"),
-    SpecRule.AxisType,
-    "multiscales[0].axes",
-  );
 });
 
 test("fewer than two space axes is rejected below 0.9.dev1", () => {

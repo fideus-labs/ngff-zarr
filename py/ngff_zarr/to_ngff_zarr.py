@@ -446,13 +446,13 @@ def _axis_views(metadata) -> list[tuple[str, _AxisView]]:
 def _gate_axis_model(metadata, version) -> None:
     """Refuse to serialize an axis model the target ``version`` cannot express.
 
-    Reuses the axis rules of :mod:`ngff_zarr.structural_validation`, but this
-    is a second dispatcher, not the same pass as
-    :func:`ngff_zarr.validate_structural`, and it differs from it two ways:
-
-    1. It runs only the five axis rules, not the full image cascade.
-    2. It checks **every** coordinate system (see :func:`_axis_views`), while
-       ``validate_structural`` reads a single flat ``axes`` list.
+    The JSON Schema of each version up to 0.6 allows 2 to 5 axes, 2 or 3 of
+    them of type ``space`` (or, at 0.6, two or more of type ``array``), in
+    every coordinate system (see
+    :func:`_axis_views`); the writers check the rule table, not the schema, so
+    these counts are checked here. The other axis rules are in the table.
+    ponytail: the counts duplicate the schema until the writers check it,
+    which needs jsonschema as a core dependency.
 
     Called after ``to_version``: the converted object is what ``asdict``
     serializes, and for a 0.4/0.5 target it exposes the axes that survive the
@@ -465,38 +465,21 @@ def _gate_axis_model(metadata, version) -> None:
 
 
 def _gate_axis_views(views: list[tuple[str, _AxisView]], version) -> None:
-    """Apply the axis rules of ``version`` to each ``(location, view)`` pair."""
+    """Apply the axis counts of ``version`` to each ``(location, view)`` pair."""
     from .structural_validation import (
-        SpecRule,
         ValidationError,
         validate_axis_count,
-        validate_axis_names_unique,
-        validate_axis_order,
-        validate_axis_type,
         validate_spatial_axis_order,
     )
 
-    rules = (
-        validate_axis_count,
-        validate_axis_type,
-        validate_axis_order,
-        validate_spatial_axis_order,
-        validate_axis_names_unique,
-    )
     for location, view in views:
-        for rule in rules:
+        for rule in (validate_axis_count, validate_spatial_axis_order):
             try:
                 rule(view, version)
             except ValidationError as exc:
                 rendered = ", ".join(
                     f"{ax.name!r}(type={ax.type!r})" for ax in view.axes
                 )
-                if exc.rule is SpecRule.AXIS_NAMES_UNIQUE:
-                    # Required at every version, 0.9.dev1 included.
-                    raise ValueError(
-                        f'Cannot write OME-Zarr version="{version}": {exc.message} '
-                        f"Axes at {location}: [{rendered}]."
-                    ) from exc
                 raise ValueError(
                     f'Cannot write OME-Zarr version="{version}": this axis model '
                     f"violates that version's [{exc.rule.value}] rule. "

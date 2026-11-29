@@ -209,18 +209,6 @@ function firstScaleVector(dataset: Dataset): number[] | null {
 }
 
 /**
- * Class-ordering rank for axis types: a `time` axis must precede a `channel`
- * axis, which must precede any `space` axis. Lower rank must never follow
- * higher rank (see {@link validateAxisOrder}). A null or custom axis type,
- * absent from this map, takes the rank of a channel axis.
- */
-const AXIS_TYPE_RANK = new Map([
-  ["time", 0],
-  ["channel", 1],
-  ["space", 2],
-]);
-
-/**
  * The v0.6 `axes` schema is a `oneOf`: either 2 or 3 `space` axes, or two or
  * more `array` axes. An RFC-5 array coordinate system takes the second branch
  * and declares no `space` axis at all.
@@ -284,93 +272,6 @@ export function validateAxisCount(
 }
 
 /**
- * Validate axis-type multiplicity.
- *
- * At most one `time` axis may be present, and at most one axis that is a
- * `channel` axis or of a null or custom type. The `array` axes of a v0.6 array
- * coordinate system are not counted.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisType} when more than one
- * `time` axis, or more than one `channel` or custom axis, is present; location
- * `multiscales[0].axes`.
- */
-export function validateAxisType(
-  metadata: Pick<Metadata, "axes">,
-  version?: string,
-): void {
-  if (isRfc3AxisModelAllowed(version)) {
-    return;
-  }
-  const timeCount = metadata.axes.filter((ax) => ax.type === "time").length;
-  if (timeCount > 1) {
-    throw new ValidationError(
-      SpecRule.AxisType,
-      `At most one 'time' axis is permitted; found ${timeCount}.`,
-      "multiscales[0].axes",
-    );
-  }
-  const exempt = takesArraySchemaBranch(metadata.axes, version)
-    ? ["space", "time", "array"]
-    : ["space", "time"];
-  const otherCount = metadata.axes.filter(
-    (ax) => !exempt.includes(ax.type as string),
-  ).length;
-  if (otherCount > 1) {
-    throw new ValidationError(
-      SpecRule.AxisType,
-      `At most one 'channel' or custom axis is permitted; found ${otherCount}.`,
-      "multiscales[0].axes",
-    );
-  }
-}
-
-/**
- * Validate the class ordering of axes.
- *
- * Axes are ranked by type (`time` < `channel` or custom < `space`) and must be
- * listed in non-decreasing rank order: the `time` axis precedes the `channel`
- * or custom axis, which precedes every `space` axis. An axis with no type ranks
- * as a custom one. The first adjacent pair that inverts this ranking is
- * reported. A v0.6 `array` coordinate system is exempt.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisOrder} for the first
- * adjacent pair where a lower-ranked axis type follows a higher-ranked one;
- * location `multiscales[0].axes[i+1]`.
- */
-export function validateAxisOrder(
-  metadata: Pick<Metadata, "axes">,
-  version?: string,
-): void {
-  const axes = metadata.axes;
-  if (
-    isRfc3AxisModelAllowed(version) ||
-    takesArraySchemaBranch(axes, version)
-  ) {
-    return;
-  }
-  // A null or custom axis type takes the place of a channel axis.
-  const rank = (type: string | undefined): number =>
-    AXIS_TYPE_RANK.get(type ?? "") ?? AXIS_TYPE_RANK.get("channel")!;
-  for (let i = 0; i < axes.length - 1; i++) {
-    const current = axes[i];
-    const following = axes[i + 1];
-    const currentRank = rank(current.type);
-    const followingRank = rank(following.type);
-    if (followingRank < currentRank) {
-      throw new ValidationError(
-        SpecRule.AxisOrder,
-        `Axis '${following.name}' of type '${following.type}' must not ` +
-          `follow axis '${current.name}' of type '${current.type}'; axes ` +
-          `must be ordered time, then channel or custom, then space.`,
-        `multiscales[0].axes[${i + 1}]`,
-      );
-    }
-  }
-}
-
-/**
  * Validate the count of spatial axes.
  *
  * The spec requires 2 or 3 `space` axes. Their names are free: the spec only
@@ -409,40 +310,6 @@ export function validateSpatialAxisOrder(
         `found ${count}.`,
       "multiscales[0].axes",
     );
-  }
-}
-
-/**
- * Validate that axis names are unique within the dataset.
- *
- * Never inert. Every version states it: at 0.4 and 0.5 the values of the
- * `name` fields MUST be unique across the axes, and from 0.6 they MUST be
- * unique within the same coordinate system. No bundled schema encodes it (the
- * 0.6 and 0.9.dev1 `axes` schemas say so only in the `description` of
- * `axis.name`), so this rule carries it. RFC-3 rule 5 adds that names SHOULD
- * NOT differ only by case. That is a SHOULD and is not enforced.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisNamesUnique} for the first
- * axis whose `name` duplicates an earlier one; location
- * `multiscales[0].axes[i]`.
- */
-export function validateAxisNamesUnique(
-  metadata: Pick<Metadata, "axes">,
-  _version?: string,
-): void {
-  const seen = new Set<string>();
-  for (let i = 0; i < metadata.axes.length; i++) {
-    const name = metadata.axes[i].name;
-    if (seen.has(name)) {
-      throw new ValidationError(
-        SpecRule.AxisNamesUnique,
-        `Axis name '${name}' is repeated; axis names must be unique ` +
-          `within a dataset.`,
-        `multiscales[0].axes[${i}]`,
-      );
-    }
-    seen.add(name);
   }
 }
 
@@ -977,22 +844,18 @@ export function validateWellAcquisition(
  * {@link ValidationError} thrown propagates to the caller -- later rules do not
  * run. The rules run in this order:
  *
- * 1. {@link validateAxisCount}
- * 2. {@link validateAxisType}
- * 3. {@link validateAxisOrder}
- * 4. {@link validateSpatialAxisOrder}
- * 5. {@link validateAxisNamesUnique}
- * 6. {@link validatePerDatasetScaleCount}
- * 7. {@link validateScaleLength}
- * 8. {@link validateTransformOrder}
- * 9. {@link validateDatasetOrder}
- * 10. {@link validateOmeroColorHex}
- * 11. {@link validateAxisOrientation}
- * 12. {@link validateZarrFormatForVersion}
- * 13. {@link validateOmeNamespace}
+ * 1. {@link validatePerDatasetScaleCount}
+ * 2. {@link validateScaleLength}
+ * 3. {@link validateTransformOrder}
+ * 4. {@link validateDatasetOrder}
+ * 5. {@link validateOmeroColorHex}
+ * 6. {@link validateAxisOrientation}
+ * 7. {@link validateZarrFormatForVersion}
+ * 8. {@link validateOmeNamespace}
  *
- * Rules 12 and 13 are the OME-Zarr v0.5 namespacing checks; they fire only for
- * v0.5 metadata and are inert (a no-op) for v0.4.
+ * Rules 7 and 8 are the OME-Zarr v0.5 namespacing checks; they fire only for
+ * v0.5 metadata and are inert (a no-op) for v0.4. The axis rules are in the
+ * rule table (`rules.ts`) and the JSON Schema.
  *
  * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
  * without running any structural rule -- shape/schema validation is the
@@ -1009,12 +872,10 @@ export function validateWellAcquisition(
  * @param metadata - The parsed OME-Zarr v0.4 multiscales metadata to validate.
  * @param options - Validation options; defaults to
  * `{ level: "strict", allowUnknownFields: true }`.
- * @param version - The OME-Zarr version the metadata declares. Rules 1-3 are
- * inert for the versions that adopt the RFC-3 axis model, so omitting it holds
- * every store to the v0.4 axis caps. The RFC 4 orientation checks
- * ({@link validateAxisOrientation}) gate the opposite way: they are normative
- * from 0.9.dev1, inert when an earlier version is declared, and kept on when
- * the version is omitted.
+ * @param version - The OME-Zarr version the metadata declares. The RFC 4
+ * orientation checks ({@link validateAxisOrientation}) are normative from
+ * 0.9.dev1, inert when an earlier version is declared, and kept on when the
+ * version is omitted.
  * @throws {ValidationError} For the first structural rule violated, carrying
  * the offending {@link SpecRule} and `location`. Never thrown under
  * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
@@ -1031,11 +892,6 @@ export function validateStructural(
   if (resolved.level === ValidationLevel.SchemaOnly) {
     return;
   }
-  validateAxisCount(metadata, version);
-  validateAxisType(metadata, version);
-  validateAxisOrder(metadata, version);
-  validateSpatialAxisOrder(metadata, version);
-  validateAxisNamesUnique(metadata, version);
   validatePerDatasetScaleCount(metadata);
   validateScaleLength(metadata, version);
   validateTransformOrder(metadata);

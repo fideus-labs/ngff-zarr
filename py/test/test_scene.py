@@ -318,6 +318,13 @@ def test_scene_axis_model_follows_the_version(tmp_path):
     read = from_ome_zarr(tmp_path / "dev1.ome.zarr", kind="scene", validate=True)
     assert [axis.name for axis in read.coordinateSystems[0].axes] == list("abcdef")
 
+    # Axis names stay unique within a system at every version.
+    for system in scene.coordinateSystems:
+        system.axes = [Axis(name="x", type="space"), Axis(name="x", type="space")]
+    scene.coordinateTransformations[0].translation = [0.0, 0.0]
+    with pytest.raises(ValidationError, match="NGFF-AX-001"):
+        to_ome_zarr(tmp_path / "repeated.ome.zarr", scene, version="0.9.dev1")
+
 
 def test_write_refuses_vectors_that_do_not_span_their_systems(tmp_path):
     _, scene = _tiles_scene()

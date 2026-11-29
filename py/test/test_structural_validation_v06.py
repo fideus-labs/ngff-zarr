@@ -227,19 +227,6 @@ def test_dataset_order_is_checked_inside_the_sequence():
     assert excinfo.value.location == "multiscales[0].datasets[1]"
 
 
-def test_axis_count_is_read_from_the_intrinsic_system():
-    metadata = _two_level_metadata(
-        axes=_axes("abcdef"),
-        scales=((1.0,) * 6, (2.0,) * 6),
-    )
-
-    with pytest.raises(ValidationError) as excinfo:
-        validate_structural(metadata)
-
-    assert excinfo.value.rule == SpecRule.AXIS_COUNT
-    assert excinfo.value.location == "multiscales[0].axes"
-
-
 def test_top_level_inter_system_transform_is_not_length_checked():
     # A v0.6 multiscale-level transform maps between named coordinate systems,
     # so its vectors are sized by *those* systems -- measuring them against the

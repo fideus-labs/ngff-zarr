@@ -20,9 +20,6 @@ from ngff_zarr.structural_validation import (
     ValidationError,
     ValidationLevel,
     validate_axis_count,
-    validate_axis_names_unique,
-    validate_axis_order,
-    validate_axis_type,
     validate_dataset_order,
     validate_omero_color_hex,
     validate_per_dataset_scale_count,
@@ -105,44 +102,6 @@ def test_axis_count_invalid(valid_metadata, count):
         validate_axis_count(valid_metadata)
     assert exc_info.value.rule == SpecRule.AXIS_COUNT
     assert exc_info.value.location == "multiscales[0].axes"
-
-
-def test_axis_type_valid(valid_metadata):
-    validate_axis_type(valid_metadata)
-
-
-@pytest.mark.parametrize("axis_type", ["time", "channel"])
-def test_axis_type_invalid(valid_metadata, axis_type):
-    # Two axes of the same singleton type (time or channel) is not allowed.
-    name = "t" if axis_type == "time" else "c"
-    valid_metadata.axes = [
-        Axis(name=name, type=axis_type),
-        Axis(name=name, type=axis_type),
-        Axis(name="y", type="space"),
-        Axis(name="x", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_type(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
-    assert exc_info.value.location == "multiscales[0].axes"
-
-
-def test_axis_order_class_valid(valid_metadata):
-    validate_axis_order(valid_metadata)
-
-
-def test_axis_order_class_invalid(valid_metadata):
-    # A 'time' axis after a 'channel' axis inverts the time < channel ranking.
-    valid_metadata.axes = [
-        Axis(name="c", type="channel"),
-        Axis(name="t", type="time"),
-        Axis(name="y", type="space"),
-        Axis(name="x", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_ORDER
-    assert exc_info.value.location == "multiscales[0].axes[1]"
 
 
 def test_spatial_axis_order_valid(valid_metadata):
@@ -255,39 +214,6 @@ def test_spatial_axis_order_needs_two_array_axes(valid_metadata):
     ]
     with pytest.raises(ValidationError):
         validate_spatial_axis_order(valid_metadata, "0.6")
-
-
-def test_axis_type_counts_the_other_axes_of_an_array_coordinate_system(
-    valid_metadata,
-):
-    """Only the ``array`` axes of a v0.6 array coordinate system are exempt."""
-    valid_metadata.axes = [
-        Axis(name="i0", type="array"),
-        Axis(name="i1", type="array"),
-        Axis(name="c", type="channel"),
-    ]
-    validate_axis_type(valid_metadata, "0.6")
-
-    valid_metadata.axes.append(Axis(name="c2", type="channel"))
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_type(valid_metadata, "0.6")
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
-
-
-def test_axis_names_unique_valid(valid_metadata):
-    validate_axis_names_unique(valid_metadata)
-
-
-def test_axis_names_unique_invalid(valid_metadata):
-    valid_metadata.axes = [
-        Axis(name="c", type="channel"),
-        Axis(name="y", type="space"),
-        Axis(name="y", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_names_unique(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_NAMES_UNIQUE
-    assert exc_info.value.location == "multiscales[0].axes[2]"
 
 
 def test_per_dataset_scale_count_valid(valid_metadata):

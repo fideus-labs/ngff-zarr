@@ -302,6 +302,22 @@ test("scene axis model follows the version", async () => {
       read.coordinateSystems![0].axes.map((axis) => axis.name),
       [..."abcdef"],
     );
+    // Axis names stay unique within a system at every version.
+    const repeated = [..."xx"].map((name) => ({
+      name,
+      type: "space" as const,
+      unit: undefined,
+    }));
+    for (const system of scene.coordinateSystems!) system.axes = repeated;
+    (
+      scene.coordinateTransformations[0] as { translation: number[] }
+    ).translation = [0, 0];
+    await assertRejects(
+      () =>
+        toOmeZarr(`${dir}/repeated.ome.zarr`, scene, { version: "0.9.dev1" }),
+      Error,
+      "NGFF-AX-001",
+    );
   });
 });
 

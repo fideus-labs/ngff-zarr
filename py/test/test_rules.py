@@ -4,7 +4,7 @@
 
 import pytest
 from ngff_zarr.rules import RULES
-from ngff_zarr.validate import group_problems, schema_problems
+from ngff_zarr.validate import document_version, group_problems, schema_problems
 
 EXAMPLES = [
     (code, example)
@@ -15,9 +15,21 @@ EXAMPLES = [
 
 @pytest.mark.parametrize(("code", "example"), EXAMPLES)
 def test_a_rule_fires_on_its_examples(code, example):
-    version = example["ome"]["version"]
+    version = document_version(example)
     assert schema_problems(example, version) == [], "an example must pass the schema"
     assert code in {problem.code for problem in group_problems(example, version)}
+
+
+VALID = [
+    (code, example)
+    for code, rule in sorted(RULES.items())
+    for example in rule.get("valid", [])
+]
+
+
+@pytest.mark.parametrize(("code", "example"), VALID)
+def test_a_rule_keeps_quiet_on_its_valid_examples(code, example):
+    assert group_problems(example, document_version(example)) == []
 
 
 @pytest.mark.parametrize(
