@@ -106,6 +106,16 @@ def _axis_findings(ome: dict) -> Iterator[Finding]:
         repeated = [name for i, name in enumerate(names) if name in names[:i]]
         if repeated:
             yield "NGFF-AX-001", f"{where}: the axis name {repeated[0]!r} is repeated"
+        # An orientation value reads "a-to-b"; its inverse is "b-to-a".
+        orientations = [
+            frozenset(value.split("-to-"))
+            for axis in axes
+            if isinstance(axis.get("orientation"), dict)
+            and isinstance(value := axis["orientation"].get("value"), str)
+        ]
+        if len(set(orientations)) < len(orientations):
+            message = f"{where}: an orientation or its inverse appears twice"
+            yield "NZ-AX-001", message
         if not multiscale:
             continue
         types = [axis.get("type") for axis in axes]

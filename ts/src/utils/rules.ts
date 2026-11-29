@@ -104,6 +104,21 @@ function* axisFindings(ome: Json): Generator<Finding> {
         `${where}: the axis name '${String(repeated)}' is repeated`,
       ];
     }
+    // An orientation value reads "a-to-b"; its inverse is "b-to-a".
+    const orientations = axes.flatMap((axis) => {
+      const value = isRecord(axis.orientation)
+        ? axis.orientation.value
+        : undefined;
+      return typeof value === "string"
+        ? [value.split("-to-").sort().join("|")]
+        : [];
+    });
+    if (new Set(orientations).size < orientations.length) {
+      yield [
+        "NZ-AX-001",
+        `${where}: an orientation or its inverse appears twice`,
+      ];
+    }
     if (!multiscale) continue;
     const types = axes.map((axis) => axis.type);
     const count = (type: string) => types.filter((t) => t === type).length;

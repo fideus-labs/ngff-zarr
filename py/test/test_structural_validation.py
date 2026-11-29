@@ -237,17 +237,3 @@ def test_validate_structural_accepts_valid(valid_metadata):
     # Default options (STRICT) and an explicit STRICT both accept the baseline.
     validate_structural(valid_metadata)
     validate_structural(valid_metadata, ValidateOptions(level=ValidationLevel.STRICT))
-
-
-def test_validate_structural_schema_only_skips(valid_metadata):
-    # An orientation on the channel axis is a clear violation under STRICT...
-    valid_metadata.axes[0].orientation = {
-        "type": "anatomical",
-        "value": "left-to-right",
-    }
-    with pytest.raises(ValidationError):
-        validate_structural(valid_metadata)
-    # ...but SCHEMA_ONLY runs no structural rule, so the same metadata passes.
-    validate_structural(
-        valid_metadata, ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
-    )

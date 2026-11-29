@@ -1,60 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 /**
- * Parity/manifest test locking the observable structural-validation surface.
- *
- * This is the TypeScript mirror of `py/test/test_structural_validation_parity.py`. It
- * pins the *cross-language contract* shared by the TypeScript and Python ports:
- * the exact set and ordering of {@link SpecRule} identifiers, their
- * lower-kebab-case format, the fail-fast evaluation order of the
- * image/multiscales orchestrator ({@link validateStructural}), and the
- * {@link ValidationLevel} values and default. The two suites assert the same
- * facts against the identical literal identifier list
- * ({@link CANONICAL_SPEC_RULE_IDS}), so they are line-for-line comparable and
- * any future drift between the ports fails CI.
- *
- * Adding, removing, renaming, or reordering a rule -- in either language -- must
- * therefore be a deliberate edit to {@link CANONICAL_SPEC_RULE_IDS} (and its
- * Python twin), not an accident.
- *
- * One adaptation to TypeScript is unavoidable and is the only intentional
- * departure from the Python twin: the default level. Python pins it on a
- * constructable options object (`ValidateOptions().level == STRICT`);
- * TypeScript's `ValidateOptions` is a bare interface whose default is resolved
- * inside {@link validateStructural}. The same default is asserted observably
- * instead (see the level test). `Axis.name` is `AxisName`, so the ordering
- * fixtures use the same free-form names as the Python twin.
- *
- * The validation surface is imported from the package root (`../src/mod.ts`),
- * mirroring the Python test's import from `ngff_zarr`; the metadata constructors
- * come from the types module, mirroring its import from
- * `ngff_zarr.v04.zarr_metadata`.
+ * Manifest test locking the structural-validation identifiers shared with the
+ * Python port (`py/test/test_structural_validation_parity.py`): the exact set
+ * and order of {@link SpecRule} identifiers, their lower-kebab-case format, and
+ * the {@link ValidationLevel} values. The image/multiscales rules are in the
+ * rule table, which both ports check against the same examples
+ * (`rules_test.ts`); the identifiers stay until the structural API is removed.
  */
 
 import { test } from "vite-plus/test";
-import { assertEquals, assertMatch, assertThrows } from "./_assert.ts";
-import {
-  SpecRule,
-  SUPPORTED_VERSIONS,
-  validateStructural,
-  ValidationLevel,
-} from "../src/mod.ts";
-import { ValidationError } from "../src/utils/structural_validation.ts";
-import {
-  type Axis,
-  type AxisOrientation,
-  createScale,
-  createTranslation,
-  type Metadata,
-} from "../src/types/zarr_metadata.ts";
+import { assertEquals, assertMatch } from "./_assert.ts";
+import { SpecRule, ValidationLevel } from "../src/mod.ts";
 
-// The locked rule manifest: every active OME-Zarr structural rule, in canonical
-// declaration order. This identical literal list appears in the Python twin so
-// the two are directly comparable. The first thirteen entries are the
-// image/multiscales rules, of which validateStructural still dispatches the three
-// orientation rules (9-11); the axis, dataset and OMERO rules are in the rule
-// table, the two v0.5 namespacing rules are removed, and the final two are the
-// HCS plate/well rules dispatched by validatePlate / validateWell.
+// The locked rule manifest, in declaration order. This identical literal list
+// appears in the Python twin. Rules 1-9 and 11 are in the rule table and the
+// JSON Schema, 10, 12 and 13 are removed, and the last two are the HCS
+// plate/well rules dispatched by validatePlate / validateWell.
 const CANONICAL_SPEC_RULE_IDS: string[] = [
   "axis-count",
   "axis-type",
@@ -72,77 +34,6 @@ const CANONICAL_SPEC_RULE_IDS: string[] = [
   "plate-row-index-consistency",
   "well-acquisition-missing",
 ];
-
-// The locked RFC-4 orientation version manifest: the versions at which the
-// three axis-orientation rules are normative (ome/ngff-spec#190 folds RFC-4
-// into 0.9.dev1). This identical literal list appears in the Python twin.
-// The rules are inert below these versions. No version at all keeps them on,
-// as a strictness choice.
-const CANONICAL_RFC4_VERSIONS: string[] = ["0.9.dev1"];
-
-// Every other supported version must leave the orientation rules inert. Read
-// off SUPPORTED_VERSIONS so a newly supported version has to be classified
-// here rather than silently defaulting to either side.
-const PRE_RFC4_VERSIONS: string[] = SUPPORTED_VERSIONS.map(
-  (version) => version as string,
-).filter((version) => !CANONICAL_RFC4_VERSIONS.includes(version));
-
-// The canonical fail-fast evaluation order of the image/multiscales
-// orchestrator (validateStructural). Each entry is the SpecRule the
-// orchestrator must raise when that rule -- and every rule after it -- is
-// violated at once. The axis, dataset and OMERO rules are in the rule table
-// and the JSON Schema, and the two v0.5 namespacing rules are removed. The two
-// HCS rules are absent: they are not part of the image/multiscales orchestrator.
-const EXPECTED_EVALUATION_ORDER: SpecRule[] = [
-  SpecRule.AxisOrientationAnatomicalType,
-];
-
-/** Render an anatomical orientation as the record an image read produces. */
-function orientation(type: string, value: string): AxisOrientation {
-  return { type, value };
-}
-
-/**
- * Return valid `[c, z, y, x]` axes whose orientations mix RFC 4 types.
- *
- * Every axis rule passes (channel-then-space class order, `(z, y, x)` spatial
- * suffix, count 4), but the `y` axis declares orientation type `"other"` while
- * `z` and `x` declare `"anatomical"` -- tripping
- * {@link SpecRule.AxisOrientationAnatomicalType}, the last orchestrator rule,
- * once every earlier rule is satisfied.
- */
-function validAxesWithInconsistentOrientation(): Axis[] {
-  return [
-    { name: "c", type: "channel", unit: undefined },
-    {
-      name: "z",
-      type: "space",
-      unit: undefined,
-      orientation: orientation("anatomical", "inferior-to-superior"),
-    },
-    {
-      name: "y",
-      type: "space",
-      unit: undefined,
-      orientation: orientation("other", "anterior-to-posterior"),
-    },
-    {
-      name: "x",
-      type: "space",
-      unit: undefined,
-      orientation: orientation("anatomical", "right-to-left"),
-    },
-  ];
-}
-
-/** Run the orchestrator and return the single {@link SpecRule} it raises. */
-function firstViolatedRule(metadata: Metadata): SpecRule {
-  const error = assertThrows(
-    () => validateStructural(metadata),
-    ValidationError,
-  );
-  return error.rule;
-}
 
 // ---------------------------------------------------------------------------
 // Manifest: the locked SpecRule set, ordering, and format
@@ -170,173 +61,10 @@ test("SpecRule identifiers are lower-kebab-case", () => {
   }
 });
 
-test("ValidationLevel manifest and default", () => {
+test("ValidationLevel manifest", () => {
   const levelValues: string[] = Object.values(ValidationLevel);
-  // Exactly two levels, with the documented string values...
+  // Exactly two levels, with the documented string values.
   assertEquals(new Set(levelValues), new Set(["schema_only", "strict"]));
   assertEquals(ValidationLevel.SchemaOnly, "schema_only");
   assertEquals(ValidationLevel.Strict, "strict");
-  // ...and strict is the default applied when no options are passed. Python
-  // pins this on a constructable options object (ValidateOptions().level ==
-  // STRICT); TypeScript's ValidateOptions is a bare interface whose default is
-  // resolved inside validateStructural. Assert the identical default
-  // observably: omitting options (and an empty options object) runs the strict
-  // rules and rejects an invalid metadata, while schema_only skips them.
-  const invalid: Metadata = {
-    axes: validAxesWithInconsistentOrientation(),
-    datasets: [
-      {
-        path: "0",
-        coordinateTransformations: [createScale([1.0, 1.0, 1.0, 1.0])],
-      },
-    ],
-    coordinateTransformations: undefined,
-    omero: undefined,
-    name: "image",
-    version: "0.4",
-  };
-  assertThrows(() => validateStructural(invalid), ValidationError);
-  assertThrows(() => validateStructural(invalid, {}), ValidationError);
-  validateStructural(invalid, { level: ValidationLevel.SchemaOnly });
-});
-
-// ---------------------------------------------------------------------------
-// Orchestrator evaluation order (fail-fast, canonical spec-MUST order)
-// ---------------------------------------------------------------------------
-
-test("validateStructural evaluates rules in canonical order", () => {
-  // Starts from metadata that violates the earliest rule *and* every later
-  // rule, then repairs exactly one rule at a time. Because each repair leaves
-  // all later violations intact, the rule raised at each step proves that rule
-  // is evaluated strictly before every rule after it. The observed sequence
-  // must equal EXPECTED_EVALUATION_ORDER.
-  const observed: SpecRule[] = [];
-  // Stage 1 -> orientation. The axes are valid [c, z, y, x] except that the y
-  // axis declares a different orientation type than its spatial siblings.
-  const metadata: Metadata = {
-    axes: validAxesWithInconsistentOrientation(),
-    datasets: [
-      {
-        path: "0",
-        coordinateTransformations: [createScale([1.0, 1.0, 1.0, 1.0])],
-      },
-    ],
-    coordinateTransformations: undefined,
-    omero: undefined,
-    name: "image",
-    version: "0.4",
-  };
-  observed.push(firstViolatedRule(metadata));
-
-  assertEquals(observed, EXPECTED_EVALUATION_ORDER);
-
-  // Fully repaired: give the y axis a consistent orientation type and the
-  // orchestrator accepts the metadata with no violation.
-  metadata.axes[2] = {
-    name: "y",
-    type: "space",
-    unit: undefined,
-    orientation: orientation("anatomical", "anterior-to-posterior"),
-  };
-  validateStructural(metadata);
-});
-
-// ---------------------------------------------------------------------------
-// Manifest: the locked RFC-4 orientation version set
-// ---------------------------------------------------------------------------
-
-/**
- * Wrap `axes` in metadata that satisfies every non-orientation rule.
- *
- * The axis lists below are legal under both the restricted axis model and
- * RFC-3, so at every version the orientation rules alone decide the verdict.
- */
-function orientationMetadata(axes: Axis[]): Metadata {
-  return {
-    axes,
-    datasets: [
-      {
-        path: "0",
-        coordinateTransformations: [
-          createScale(axes.map(() => 1.0)),
-          createTranslation(axes.map(() => 0.0)),
-        ],
-      },
-    ],
-    coordinateTransformations: undefined,
-    omero: undefined,
-    name: "image",
-    version: "0.4",
-  };
-}
-
-/**
- * Orientation on the non-spatial time axis, and nowhere else.
- *
- * Only a stray orientation violates RFC 4 here, and it sits on the one axis
- * that may not carry it -- exercising the non-space arm the orchestrator
- * reaches even when no spatial axis is oriented.
- */
-function orientationOnNonSpaceAxes(): Axis[] {
-  return [
-    {
-      name: "t",
-      type: "time",
-      unit: undefined,
-      orientation: orientation("anatomical", "inferior-to-superior"),
-    },
-    { name: "y", type: "space", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-  ];
-}
-
-/** Two spatial axes on the one left-right anatomical axis. */
-function duplicateAnatomicalAxisAxes(): Axis[] {
-  return [
-    {
-      name: "y",
-      type: "space",
-      unit: undefined,
-      orientation: orientation("anatomical", "left-to-right"),
-    },
-    {
-      name: "x",
-      type: "space",
-      unit: undefined,
-      orientation: orientation("anatomical", "right-to-left"),
-    },
-  ];
-}
-
-// One violating document per orientation rule. Each satisfies every other rule
-// at every version, so the orientation rule alone decides accept or reject.
-const RFC4_ORIENTATION_CASES: Array<[() => Axis[], SpecRule]> = [
-  [
-    validAxesWithInconsistentOrientation,
-    SpecRule.AxisOrientationAnatomicalType,
-  ],
-  [orientationOnNonSpaceAxes, SpecRule.AxisOrientationOnNonSpace],
-  [duplicateAnatomicalAxisAxes, SpecRule.AxisOrientationUniqueAxis],
-];
-
-test("RFC-4 orientation version manifest is locked", () => {
-  for (const [buildAxes, rule] of RFC4_ORIENTATION_CASES) {
-    // Enforced at the manifest versions, and when no version is given...
-    for (const version of [...CANONICAL_RFC4_VERSIONS, undefined]) {
-      const error = assertThrows(
-        () =>
-          validateStructural(
-            orientationMetadata(buildAxes()),
-            undefined,
-            version,
-          ),
-        ValidationError,
-      );
-      assertEquals(error.rule, rule, String(version));
-    }
-    // ...and inert at every earlier supported version.
-    for (const version of PRE_RFC4_VERSIONS) {
-      validateStructural(orientationMetadata(buildAxes()), undefined, version);
-    }
-  }
 });

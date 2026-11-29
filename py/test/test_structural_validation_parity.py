@@ -18,31 +18,19 @@ TypeScript twin), not an accident.
 import re
 from pathlib import Path
 
-import pytest
 from ngff_zarr import (
-    SUPPORTED_VERSIONS,
     SpecRule,
     ValidateOptions,
-    ValidationError,
     ValidationLevel,
     structural_validation,
-    validate_structural,
-)
-from ngff_zarr.v04.zarr_metadata import (
-    Axis,
-    Dataset,
-    Metadata,
-    Scale,
-    Translation,
 )
 
 # The locked rule manifest: every active OME-Zarr structural rule, in canonical
 # declaration order. This identical literal list appears in the TypeScript mirror test
 # so the two are directly comparable. The first thirteen entries are the
-# image/multiscales rules, of which validate_structural still dispatches the three
-# orientation rules (9-11); the axis, dataset and OMERO rules are in the rule
-# table, the two v0.5 namespacing rules are removed, and the final two are the
-# HCS plate/well rules dispatched by validate_plate / validate_well.
+# image/multiscales rules: 1-9 and 11 are in the rule table and the JSON Schema,
+# and 10, 12 and 13 are removed; the final two are the HCS plate/well rules
+# dispatched by validate_plate / validate_well.
 CANONICAL_SPEC_RULE_IDS = [
     "axis-count",
     "axis-type",
@@ -60,76 +48,6 @@ CANONICAL_SPEC_RULE_IDS = [
     "plate-row-index-consistency",
     "well-acquisition-missing",
 ]
-
-
-# The locked RFC-4 orientation version manifest: the versions at which the
-# three axis-orientation rules are normative (ome/ngff-spec#190 folds RFC-4
-# into 0.9.dev1). This identical literal list appears in the TypeScript mirror test.
-# The rules are inert below these versions. No version at all keeps them on,
-# as a strictness choice.
-CANONICAL_RFC4_VERSIONS = [
-    "0.9.dev1",
-]
-
-# Every other supported version must leave the orientation rules inert. Read
-# off SUPPORTED_VERSIONS so a newly supported version has to be classified
-# here rather than silently defaulting to either side.
-PRE_RFC4_VERSIONS = [
-    version.value
-    for version in SUPPORTED_VERSIONS
-    if version.value not in CANONICAL_RFC4_VERSIONS
-]
-
-# The canonical fail-fast evaluation order of the image/multiscales
-# orchestrator (validate_structural). Each entry is the SpecRule the
-# orchestrator must raise when that rule -- and every rule after it -- is
-# violated at once. The axis, dataset and OMERO rules are in the rule table
-# and the JSON Schema, and the two v0.5 namespacing rules are removed. The two
-# HCS rules are absent: they are not part of the image/multiscales orchestrator.
-EXPECTED_EVALUATION_ORDER = [
-    SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
-]
-
-
-def _orientation(orientation_type: str, value: str) -> dict:
-    """Render an anatomical orientation as the raw dict an image read produces."""
-    return {"type": orientation_type, "value": value}
-
-
-def _valid_axes_with_inconsistent_orientation() -> list[Axis]:
-    """Return valid ``[c, z, y, x]`` axes whose orientations mix RFC 4 types.
-
-    Every axis rule passes (channel-then-space class order, ``(z, y, x)``
-    spatial suffix, count 4), but the ``y`` axis declares orientation type
-    ``"other"`` -- a type RFC 4 does not define -- tripping
-    :attr:`SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE`, the last orchestrator
-    rule, when every earlier rule is satisfied.
-    """
-    return [
-        Axis(name="c", type="channel"),
-        Axis(
-            name="z",
-            type="space",
-            orientation=_orientation("anatomical", "inferior-to-superior"),
-        ),
-        Axis(
-            name="y",
-            type="space",
-            orientation=_orientation("other", "anterior-to-posterior"),
-        ),
-        Axis(
-            name="x",
-            type="space",
-            orientation=_orientation("anatomical", "right-to-left"),
-        ),
-    ]
-
-
-def _first_violated_rule(metadata: Metadata) -> SpecRule:
-    """Run the orchestrator and return the single :class:`SpecRule` it raises."""
-    with pytest.raises(ValidationError) as exc_info:
-        validate_structural(metadata)
-    return exc_info.value.rule
 
 
 # ---------------------------------------------------------------------------
@@ -161,130 +79,6 @@ def test_validation_level_manifest_and_default():
     assert ValidationLevel.STRICT.value == "strict"
     # ...and STRICT is the default applied when no options are passed.
     assert ValidateOptions().level == ValidationLevel.STRICT
-
-
-# ---------------------------------------------------------------------------
-# Orchestrator evaluation order (fail-fast, canonical spec-MUST order)
-# ---------------------------------------------------------------------------
-
-
-def test_orchestrator_evaluation_order():
-    """Lock the fail-fast evaluation order of ``validate_structural``.
-
-    Starts from metadata that violates the earliest rule *and* every later
-    rule, then repairs exactly one rule at a time. Because each repair leaves
-    all later violations intact, the rule raised at each step proves that rule
-    is evaluated strictly before every rule after it. The observed sequence
-    must equal :data:`EXPECTED_EVALUATION_ORDER`.
-    """
-    observed: list[SpecRule] = []
-    # Stage 1 -> orientation. The axes are valid [c, z, y, x] except that the y
-    # axis declares a different orientation type than its spatial siblings.
-    metadata = Metadata(
-        axes=_valid_axes_with_inconsistent_orientation(),
-        datasets=[
-            Dataset(path="0", coordinateTransformations=[Scale([1.0, 1.0, 1.0, 1.0])])
-        ],
-        coordinateTransformations=None,
-    )
-    observed.append(_first_violated_rule(metadata))
-
-    assert observed == EXPECTED_EVALUATION_ORDER
-
-    # Fully repaired: give the y axis a consistent orientation type and the
-    # orchestrator accepts the metadata with no violation.
-    metadata.axes[2] = Axis(
-        name="y",
-        type="space",
-        orientation=_orientation("anatomical", "anterior-to-posterior"),
-    )
-    validate_structural(metadata)
-
-
-# ---------------------------------------------------------------------------
-# Manifest: the locked RFC-4 orientation version set
-# ---------------------------------------------------------------------------
-
-
-def _orientation_metadata(axes: list[Axis]) -> Metadata:
-    """Wrap ``axes`` in metadata that satisfies every non-orientation rule.
-
-    The axis lists below are legal under both the restricted axis model and
-    RFC-3, so at every version the orientation rules alone decide the verdict.
-    """
-    return Metadata(
-        axes=axes,
-        datasets=[
-            Dataset(
-                path="0",
-                coordinateTransformations=[
-                    Scale([1.0] * len(axes)),
-                    Translation([0.0] * len(axes)),
-                ],
-            )
-        ],
-        coordinateTransformations=None,
-    )
-
-
-def _orientation_on_non_space_axes() -> list[Axis]:
-    """Orientation on the non-spatial time axis, and nowhere else.
-
-    Only a stray orientation violates RFC 4 here, and it sits on the one axis
-    that may not carry it -- exercising the non-space arm the orchestrator
-    reaches even when no spatial axis is oriented.
-    """
-    return [
-        Axis(
-            name="t",
-            type="time",
-            orientation=_orientation("anatomical", "inferior-to-superior"),
-        ),
-        Axis(name="y", type="space"),
-        Axis(name="x", type="space"),
-    ]
-
-
-def _duplicate_anatomical_axis_axes() -> list[Axis]:
-    """Two spatial axes on the one left-right anatomical axis."""
-    return [
-        Axis(
-            name="y",
-            type="space",
-            orientation=_orientation("anatomical", "left-to-right"),
-        ),
-        Axis(
-            name="x",
-            type="space",
-            orientation=_orientation("anatomical", "right-to-left"),
-        ),
-    ]
-
-
-# One violating document per orientation rule. Each satisfies every other rule
-# at every version, so the orientation rule alone decides accept or reject.
-_RFC4_ORIENTATION_CASES = [
-    (
-        _valid_axes_with_inconsistent_orientation,
-        SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
-    ),
-    (_orientation_on_non_space_axes, SpecRule.AXIS_ORIENTATION_ON_NON_SPACE),
-    (_duplicate_anatomical_axis_axes, SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS),
-]
-
-
-def test_rfc4_orientation_version_manifest_is_locked():
-    for build_axes, rule in _RFC4_ORIENTATION_CASES:
-        # Enforced at the manifest versions, and when no version is given...
-        for version in [*CANONICAL_RFC4_VERSIONS, None]:
-            with pytest.raises(ValidationError) as exc_info:
-                validate_structural(
-                    _orientation_metadata(build_axes()), version=version
-                )
-            assert exc_info.value.rule == rule, (rule, version)
-        # ...and inert at every earlier supported version.
-        for version in PRE_RFC4_VERSIONS:
-            validate_structural(_orientation_metadata(build_axes()), version=version)
 
 
 def _commented_rule_ids() -> list[str]:

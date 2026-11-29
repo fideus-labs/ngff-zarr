@@ -359,23 +359,22 @@ declared:
   the same thing, but writers SHOULD omit the field rather than serialize
   `null`.
 
-Three of these are enforced by `validate_structural()` as the rules
-`axis-orientation-anatomical-type`, `axis-orientation-on-non-space` and
-`axis-orientation-unique-axis`, raising a `ValidationError` that names the
-offending rule and axis:
+The OME-Zarr 0.9.dev1 text, which incorporates RFC-4, states two of these as
+requirements, and a validated read checks them on a 0.9.dev1 store: the 0.9 JSON
+Schema checks the `type` and the vocabulary, and the rule `NZ-AX-001` refuses
+an orientation and its inverse in one coordinate system. The text does not
+forbid an orientation on a time or channel axis, so that is not refused.
 
 ```python
-from ngff_zarr import from_ngff_zarr, validate_structural, ValidationError
+from ngff_zarr import from_ome_zarr, ValidationError
 
-multiscales = from_ngff_zarr("image.ome.zarr")
 try:
-    # The structural rules read the flat v0.4 axis list, so convert first when
-    # the store was read into a newer data model.
-    validate_structural(multiscales.metadata.to_version("0.4"))
+    from_ome_zarr("image.ome.zarr", validate=True)
 except ValidationError as exc:
-    print(exc.rule.value, exc.message)
-    # axis-orientation-unique-axis Axes 'z' and 'y' describe the same
-    # anatomical axis; RFC 4 allows only one direction per axis.
+    for problem in exc.problems:
+        print(problem.code, problem.message)
+    # NZ-AX-001 multiscales[0].coordinateSystems[0].axes: an orientation or its
+    # inverse appears twice
 ```
 
 ### The `conformance` subcommand
@@ -500,7 +499,7 @@ unaffected.
    with oriented data
 5. **Validate orientations** match your expectations, especially when combining
    data from different sources -- `ngff-zarr conformance <store>` reports the
-   per-axis verdict, and `validate_structural()` enforces the orientation rules
-   as part of structural validation
+   per-axis verdict, and a validated read of a 0.9.dev1 store checks the
+   orientation rules
 
 [RFC-4]: https://ngff.openmicroscopy.org/rfc/4/index.html

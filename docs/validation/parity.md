@@ -19,40 +19,36 @@ related:
 
 # Cross-Language Parity Guarantee
 
-The Python and TypeScript ports expose an **identical, byte-stable**
-structural-validation surface for OME-Zarr v0.4 and v0.5. This page describes
-the contract and the tests that lock it. For the rules, see [[rule-reference]];
-for usage, see [[api]].
+The Python and TypeScript ports give the same verdict on the same metadata.
+Both read one rule table, `py/ngff_zarr/rules.json`, run the same official JSON
+Schemas, and check every rule against the same examples. For the rules, see
+[[rule-reference]]; for usage, see [[api]].
 
-## The contract
+## The rule table
 
-Both ports must agree on six observable dimensions:
+Each rule of `rules.json` lists its code, the versions whose text states it,
+the line of each text, documents that break it (`examples`) and documents that
+must not (`valid`). Both suites run every example through the schema and the
+rules:
 
-1. **Rule identifiers** — the same `SpecRule` string values, in the same
-   canonical declaration/iteration order.
-2. **Identifier format** — every value is lower-kebab-case, matching the
-   anchored pattern `[a-z]+(-[a-z]+)*`.
-3. **Levels** — `ValidationLevel` has exactly `{ "schema_only", "strict" }`,
-   with `strict` as the default applied when no options are passed.
-4. **Fail-fast evaluation order** — each image/multiscales orchestrator
-   (`validate_structural` / `validateStructural`) evaluates rules in the same
-   canonical order, so the same metadata yields the same first violation in
-   both languages.
-5. **The RFC-4 orientation version set** — the three orientation rules are
-   normative at exactly the versions that adopt RFC-4 (and when no version is
-   given), and inert below. Both ports must treat the same version strings as
-   RFC-4, or the same metadata validates in one language and not the other.
+| Language   | Test file |
+| ---------- | --------- |
+| Python     | `py/test/test_rules.py` |
+| TypeScript | `ts/test/rules_test.ts` |
 
-Because both test suites assert these facts against the **same literal
-identifier list**, adding, removing, renaming, or reordering a rule — or
-changing the evaluation order, the kebab format, or the level set/default — in
-only one language makes that language's suite diverge from the shared manifest
-and fails CI. Such changes must therefore be deliberate, mirrored edits in both
-ports.
+An example passes the schema of its version, and its rule fires on it; a valid
+example raises no problem at all. TypeScript also checks that its generated
+`schemas/ngff_rules.ts` is the table the Python package bundles. The oztest
+corpus adds a third check: both ports refuse the same attribute documents
+(`ts/test/oztest_test.ts`).
 
-## The locked identifier manifest
+## The structural identifiers
 
-The canonical `SpecRule` set, in evaluation order:
+The structural pass keeps only the two HCS rules. Its `SpecRule` identifiers and
+`ValidationLevel` values stay, pinned as identical literals in
+`py/test/test_structural_validation_parity.py` and
+`ts/test/structural_validation_parity_test.ts`, until the structural API is
+removed:
 
 1. `axis-count`
 2. `axis-type`
@@ -70,83 +66,10 @@ The canonical `SpecRule` set, in evaluation order:
 14. `plate-row-index-consistency`
 15. `well-acquisition-missing`
 
-Entries 12–13 were the v0.5 namespacing rules; they are removed. Each suite pins this list as a `CANONICAL_SPEC_RULE_IDS`
-literal — byte-identical between the two languages so the tests are
-line-for-line comparable.
+Rules 1–9 and 11 are in the rule table and the JSON Schema; 10, 12 and 13 are
+removed (see [[rule-reference]]).
 
-Rules 1–8 are no longer run by the structural pass: the axis, dataset and
-OMERO rules are in the rule table (`NGFF-AX-001`, `NGFF-AX-003` to
-`NGFF-AX-005`, `NGFF-CT-003`, `NGFF-CT-004`, `NGFF-DS-001`, `NGFF-OM-001`,
-`NGFF-OM-003`), which both ports read and check
-against the same invalid and valid examples, and the axis counts and the one
-scale per dataset are the JSON Schema's (see [[rule-reference]]). The
-identifiers stay in the manifest until the structural API is removed.
-
-The versions at which the RFC-4 orientation rules are normative are pinned the
-same way, as a `CANONICAL_RFC4_VERSIONS` literal:
-
-1. `0.9.dev1`
-
-Rules 9–11 are enforced at those versions and when no version is given, and
-inert at every earlier version, where RFC-4 has no normative status (see
-[[rule-reference]]).
-
-## The parity tests
-
-| Language   | Test file |
-| ---------- | --------- |
-| Python     | `py/test/test_structural_validation_parity.py` |
-| TypeScript | `ts/test/structural_validation_parity_test.ts` |
-
-Each suite independently locks:
-
-- **Set equality** — the full set of `SpecRule` values equals the canonical
-  manifest (no more, no fewer).
-- **Declaration/iteration order** — the ordered list of values equals the
-  manifest in exact order (Python iterates the `Enum`; TypeScript reads
-  `Object.values(SpecRule)`).
-- **No silent aliases** — the value set size equals the manifest length, so no
-  two members may share a value.
-- **Lower-kebab-case format** — every value matches the anchored pattern
-  (`re.fullmatch(r"[a-z]+(-[a-z]+)*", value)` in Python; the equivalent
-  `/^[a-z]+(-[a-z]+)*$/` in TypeScript).
-- **Level set and default** — `ValidationLevel` has exactly `schema_only` and
-  `strict`, and `strict` is the default.
-- **Fail-fast evaluation order** — driving the orchestrator with v0.4 metadata
-  that violates the earliest rule plus every later rule, then repairing exactly
-  one rule per stage, the rule raised at each stage builds
-  a sequence equal to a shared `EXPECTED_EVALUATION_ORDER`. This proves every
-  rule is evaluated strictly before all rules after it; a final, fully-repaired
-  metadata is accepted with no violation.
-- **RFC-4 orientation version set** — the orientation rules are enforced at
-  exactly the versions in `CANONICAL_RFC4_VERSIONS` (and when no version is
-  given) and inert at every other supported version, asserted the same way,
-  once per orientation rule.
-
-Only the orientation rules appear in `EXPECTED_EVALUATION_ORDER`. Rules 1–8
-are in the rule table, rules 12 and 13 are removed (their identifiers stay in
-the manifest until the structural API goes), and the two HCS rules
-(`plate-row-index-consistency`, `well-acquisition-missing`) are dispatched by
-the separate plate/well orchestrators (see [[rule-reference]]).
-
-## Sanctioned TypeScript-only adaptations
-
-The two ports are equivalent on the wire, with two documented, behavior-neutral
-departures in the TypeScript suite:
-
-- **Member spelling** follows each language's convention — TypeScript uses a
-  PascalCase const object (`SpecRule.AxisCount`, `ValidationLevel.Strict`),
-  Python an `UPPER_SNAKE` `str, Enum` (`SpecRule.AXIS_COUNT`,
-  `ValidationLevel.STRICT`). The `.value` strings are identical, so the
-  cross-language assertions hold.
-- **The default check** — TypeScript asserts the `strict` default *observably*,
-  because its options type is a bare interface with no constructor, rather than
-  through a constructable options object. This alters neither the observed rule
-  set nor the evaluation order. The ordering fixtures themselves are identical
-  in both ports: `Axis.name` is `AxisName`, so TypeScript uses the same
-  free-form axis names as Python.
-
-Internal message-fidelity helpers in the TypeScript port (rendering whole-number
-scales with a trailing `.0`, Python-style quoted name lists, and `repr`-style
-strings) exist purely to keep `ValidationError` message bytes identical across
-languages; they are not part of the public surface.
+Member spelling follows each language's convention: TypeScript uses a
+PascalCase const object (`SpecRule.AxisCount`, `ValidationLevel.Strict`),
+Python an `UPPER_SNAKE` `str, Enum` (`SpecRule.AXIS_COUNT`,
+`ValidationLevel.STRICT`). The `.value` strings are identical.

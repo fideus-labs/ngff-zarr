@@ -221,5 +221,20 @@
     "valid": [
       {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}], "omero": {"channels": [{"window": {"min": 0, "max": 255, "start": 0, "end": 255}}]}}}
     ]
+  },
+  {
+    "code": "NZ-AX-001",
+    "versions": ["0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/0.9.dev1/index.md?plain=1#L271"
+    ],
+    "examples": [
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "anterior-to-posterior"}}, {"name": "x", "type": "space", "orientation": {"type": "anatomical", "value": "posterior-to-anterior"}}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "z", "type": "space", "orientation": {"type": "anatomical", "value": "left-to-right"}}, {"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "left-to-right"}}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "t", "type": "time", "orientation": {"type": "anatomical", "value": "inferior-to-superior"}}, {"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "dorsal-to-palmar"}}, {"name": "x", "type": "space", "orientation": {"type": "anatomical", "value": "dorsal-to-plantar"}}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "anterior-to-posterior"}}, {"name": "x", "type": "space", "orientation": {"type": "anatomical", "value": "posterior-to-anterior"}}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ]
   }
 ]

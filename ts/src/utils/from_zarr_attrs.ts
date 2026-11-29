@@ -25,10 +25,6 @@ import { NgffImage } from "../types/ngff_image.ts";
 import type { AxesType, AxisUnit, SupportedDims } from "../types/units.ts";
 import { parseOmero } from "./parse_metadata.ts";
 import type { MemoryStore } from "../io/from_ngff_zarr.ts";
-import {
-  validateStructural,
-  ValidationLevel,
-} from "./structural_validation.ts";
 import type { AnatomicalOrientation } from "../types/rfc4.ts";
 import { AnatomicalOrientationValues } from "../types/rfc4.ts";
 
@@ -104,29 +100,6 @@ function extractOrientationsFromAxes(
   }
 
   return hasOrientation ? orientations : undefined;
-}
-
-/**
- * Return whether an OME-Zarr spec version string is `0.4` or newer.
- *
- * The dotted version is compared component-wise as integers, so multi-digit
- * minor versions order correctly: `"0.10"` is newer than `"0.4"`, not older.
- * A plain `Number.parseFloat("0.10")` would yield `0.1` and wrongly drop v0.10+
- * metadata from structural validation. This mirrors the Python port's
- * `packaging.version.parse(version) >= packaging.version.parse("0.4")` gate.
- *
- * Returns `false` for an unparsable version (leading component not a number),
- * matching the prior `Number.isNaN` guard that skipped validation in that case.
- */
-function isSpecVersionAtLeastV04(version: string): boolean {
-  const [major, minor = 0] = version
-    .split(".")
-    .map((part) => Number.parseInt(part, 10));
-  if (Number.isNaN(major)) {
-    return false;
-  }
-  // A NaN minor (e.g. "0.x") fails `minor >= 4`, so it needs no separate guard.
-  return major > 0 || (major === 0 && minor >= 4);
 }
 
 /**
@@ -456,21 +429,6 @@ export async function fromZarrAttrsV04(
       : {}),
   };
 
-  // Strict structural validation of the parsed metadata, layered after the
-  // schema pass and RFC 4 dict check above. The structural rules encode the
-  // v0.4+ metadata model (typed axes and per-dataset coordinate
-  // transformations); the legacy v0.1-0.3 layouts predate it, so the rules are
-  // scoped to v0.4 and newer.
-  if (validate) {
-    if (isSpecVersionAtLeastV04(metadata.version)) {
-      validateStructural(
-        metadata,
-        { level: ValidationLevel.Strict },
-        metadata.version,
-      );
-    }
-  }
-
   return { metadata, images };
 }
 
@@ -540,7 +498,9 @@ export async function fromZarrAttrsV05(
 export async function fromZarrAttrsV06(
   rootAttrs: Record<string, unknown>,
   store: MemoryStore | zarr.FetchStore | zarr.Readable,
-  validate = false,
+  // A validated read checks the document with `validate` (`utils/validate.ts`)
+  // first; the parser keeps the argument for its callers.
+  _validate = false,
 ): Promise<FromZarrAttrsResult> {
   // v0.6 wraps the multiscales under the "ome" key; tolerate a root-level
   // layout for symmetry with the v0.5 reader.
@@ -760,25 +720,6 @@ export async function fromZarrAttrsV06(
         }
       : {}),
   };
-
-  // Run the structural pass against the normalized metadata (axes + per-dataset
-  // scale/translation), matching the v0.4/v0.5 readers. The metadata is
-  // reconstructed into the same shape, so the same rules apply. Full RFC-5 wire
-  // validation (coordinate-system graphs, arbitrary transform chains) remains
-  // deferred.
-  //
-  // The declared version is what decides whether the axis rules apply: it
-  // selects the RFC-3 axis model at 0.9.dev1 and the `array` coordinate-system
-  // arm of the v0.6 axes schema. Validating without it enforces the v0.4 caps
-  // on every store, so a document this port's own writer emits is refused on
-  // the way back in.
-  if (validate) {
-    validateStructural(
-      metadata,
-      { level: ValidationLevel.Strict },
-      declaredVersion,
-    );
-  }
 
   return { metadata, images };
 }

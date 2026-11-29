@@ -1,35 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
-"""Structural validation for OME-Zarr v0.4 image/multiscales metadata.
+"""What is left of the structural validation: the HCS plate and well rules,
+and the two axis counts the writers check because they do not run the JSON
+Schema.
 
-This module implements the OME-Zarr v0.4 specification MUSTs that a JSON
-Schema cannot express, layered conceptually on top of the schema validation
-performed by :mod:`ngff_zarr.validate` (which checks the raw attribute dict).
-Where schema validation answers "is this shaped like OME-Zarr?", the rules
-here answer "does this obey the spec's structural invariants?" -- e.g. axis
-counts, axis ordering, coordinate-transformation arity, finest-to-coarsest
-dataset ordering, and OMERO channel color format.
-
-The rules are pure Python (standard library only) and operate on already
-parsed metadata, so they run without the optional ``[validate]`` extra
-(``jsonschema``) installed. One rule is the exception:
-:func:`validate_axis_orientation` delegates to
-:func:`~ngff_zarr.rfc4_validation.validate_rfc4_orientation`, which imports
-``jsonschema``, so a document where some axis carries a non-empty
-``orientation`` raises :class:`ImportError` without the extra. Every other
-document, and every other rule, is unaffected.
-
-Both metadata models are accepted: the flat
-:class:`~ngff_zarr.v04.zarr_metadata.Metadata` of v0.4/v0.5 directly, and the
-``coordinateSystems`` model of v0.6 through the reduction in
-:func:`_flat_model` -- which matters because ``from_ome_zarr`` and
-``to_multiscales`` hand back the v0.6 model whatever the store's version.
-
-Each rule is identified by a stable, kebab-case :class:`SpecRule` value that
-is part of the observable surface (reused verbatim in logs, tests, and the
-TypeScript port). Rules fail fast: the orchestrator
-(:func:`validate_structural`) raises a :class:`ValidationError` on the first
-violation, in canonical spec-MUST order.
+The image/multiscales rules are checked on the document by
+:func:`ngff_zarr.validate`: the official JSON Schema, then the rule table
+(:mod:`ngff_zarr.rules`). :func:`validate_structural`, :class:`SpecRule`,
+:class:`ValidationLevel` and :class:`ValidateOptions` stay, unchanged in
+signature, until the structural API is removed.
 """
 
 # Canonical rule table (maintainers: keep in sync with SpecRule and the
@@ -86,14 +65,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from ._supported_versions import NgffVersion, is_v06_version
 from .validate import Problem
 from .validate import ValidationError as _ProblemsError
 
 if TYPE_CHECKING:
-    from .v04.zarr_metadata import Axis, Metadata, Plate, Well
+    from .v04.zarr_metadata import Metadata, Plate, Well
 
 
 class SpecRule(StrEnum):
@@ -175,39 +154,6 @@ class ValidationError(_ProblemsError):
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
 
 
-@dataclass(frozen=True)
-class _MetadataView:
-    """A ``coordinateSystems`` metadata rendered in the flat v0.4 shape.
-
-    Exposes exactly the attributes the rules read, and nothing more: it is a
-    view for validation, never written back or serialized. Its ``version`` is
-    ``None`` when the v0.6 model carries none, which is what leaves
-    ``zarr-format`` and ``ome-namespace`` inert on a v0.6 document.
-    """
-
-    axes: list[Axis]
-    omero: Any
-    version: str | None
-    extra: dict
-
-
-def _flat_model(metadata: Any) -> Any:
-    """Return ``metadata`` in the flat v0.4 shape the rules are written against.
-
-    v0.4 and v0.5 metadata already carry a flat ``axes`` list and are returned
-    unchanged. At v0.6 the axes live in ``coordinateSystems``; the model's
-    ``axes`` property returns those of the intrinsic system.
-    """
-    if not getattr(metadata, "coordinateSystems", None):
-        return metadata
-    return _MetadataView(
-        axes=metadata.axes,
-        omero=metadata.omero,
-        version=getattr(metadata, "version", None),
-        extra=getattr(metadata, "extra", {}),
-    )
-
-
 #: The v0.6 ``axes`` schema is a ``oneOf``: either 2 or 3 ``space`` axes, or
 #: two or more ``array`` axes. An RFC-5 array coordinate system takes the
 #: second branch and declares no ``space`` axis at all (see
@@ -239,23 +185,6 @@ def is_rfc3_axis_model_allowed(version: object | None = None) -> bool:
     test against ``"0.9"`` is ``False``.
     """
     return version is not None and version == NgffVersion.V09dev1
-
-
-def is_rfc4_orientation_enforced(version: object | None = None) -> bool:
-    """Whether ``version`` makes the RFC-4 orientation rules normative.
-
-    Only OME-Zarr ``0.9.dev1`` does (``ome/ngff-spec#190`` folds RFC-4 into
-    it): the released 0.4, 0.5 and 0.6 specs give ``orientation`` no normative
-    status, so when the caller declares one of those versions the orientation
-    rules are inert. ``None`` keeps them on: with no declared version,
-    enforcement is a strictness choice (see docs/validation/rule-reference.md).
-
-    The gate points the opposite way from :func:`is_rfc3_axis_model_allowed`:
-    at 0.9.dev1 RFC-3 *lifts* the axis restrictions while RFC-4 *adds* the
-    orientation requirements, so the rules exit early below 0.9.dev1 rather
-    than at it.
-    """
-    return version is None or version == NgffVersion.V09dev1
 
 
 def validate_axis_count(metadata: Metadata, version: object | None = None) -> None:
@@ -319,129 +248,6 @@ def validate_spatial_axis_order(
             f"OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; found {count}.",
             "multiscales[0].axes",
         )
-
-
-def _axis_to_validation_dict(axis: Axis) -> dict[str, Any]:
-    """Render a parsed :class:`Axis` back to the dict form RFC 4 consumes.
-
-    Emits only the fields the RFC 4 helpers inspect -- ``name``, ``type``, and
-    (for a spatial axis that declares it) ``orientation`` as a
-    ``{"type", "value"}`` dict. A stored ``orientation`` may be a raw dict (the
-    image read path builds axes via ``Axis(**axis_dict)``, so no coercion
-    happens) or an :class:`~ngff_zarr.rfc4.AnatomicalOrientation` dataclass; an
-    enum ``value`` is reduced to its string, mirroring the package's
-    ``hasattr(..., "value")`` convention.
-    """
-    axis_dict: dict[str, Any] = {"name": axis.name, "type": axis.type}
-    orientation = axis.orientation
-    if orientation is not None:
-        if isinstance(orientation, dict):
-            # An empty orientation object is undefined under RFC 4, exactly like
-            # an absent one, so it must not be rendered as a populated
-            # {type, value} dict -- that would read back as a real orientation.
-            if not orientation:
-                return axis_dict
-            orientation_type = orientation.get("type")
-            orientation_value = orientation.get("value")
-        else:
-            orientation_type = getattr(orientation, "type", None)
-            orientation_value = getattr(orientation, "value", None)
-        if hasattr(orientation_value, "value"):
-            orientation_value = orientation_value.value
-        axis_dict["orientation"] = {
-            "type": orientation_type,
-            "value": orientation_value,
-        }
-    return axis_dict
-
-
-def validate_axis_orientation(
-    metadata: Metadata, version: object | None = None
-) -> None:
-    """Validate RFC 4 anatomical-orientation metadata on the spatial axes.
-
-    This rule does not reimplement RFC 4; it wraps the package's existing logic
-    -- :func:`~ngff_zarr.rfc4_validation.has_any_rfc4_orientation` and
-    :func:`~ngff_zarr.rfc4_validation.validate_rfc4_orientation` -- and surfaces
-    its failures through the unified :class:`ValidationError` channel. The parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Axis` objects are first rendered back to
-    the axis-dict form those helpers expect (see :func:`_axis_to_validation_dict`).
-
-    Orientation is optional in RFC 4, so when no axis carries one the rule is a
-    no-op and the comparatively heavy ``jsonschema`` import inside
-    :func:`validate_rfc4_orientation` is never triggered.
-
-    Inert when ``version`` declares a release below 0.9.dev1, where RFC-4 has
-    no normative status; ``None`` keeps the checks on (see
-    :func:`is_rfc4_orientation_enforced`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE` when an orientation
-        ``type`` is not ``"anatomical"``,
-        :attr:`SpecRule.AXIS_ORIENTATION_ON_NON_SPACE` when orientation is declared
-        on a non-spatial axis, or :attr:`SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS`
-        when two spatial axes describe the same anatomical axis; location
-        ``multiscales[0].axes``. The original RFC 4 message text is preserved.
-    ngff_zarr.validate.ValidationError
-        With the code ``schema``, when an orientation value is outside the RFC 4
-        vocabulary, a schema-level concern with no structural rule.
-    """
-    if not is_rfc4_orientation_enforced(version):
-        return
-    from .rfc4_validation import (
-        has_any_rfc4_orientation,
-        validate_rfc4_orientation,
-    )
-
-    axes_dicts = [_axis_to_validation_dict(axis) for axis in metadata.axes]
-    # Gated on *any* orientation, not just a spatial one: an orientation on a
-    # non-spatial axis is itself the violation, so a spatial-only check would
-    # skip exactly the document that needs reporting.
-    if not has_any_rfc4_orientation(axes_dicts):
-        return
-    from jsonschema import ValidationError as SchemaError
-
-    try:
-        validate_rfc4_orientation(axes_dicts)
-    except SchemaError as exc:
-        raise _ProblemsError(
-            [Problem("schema", f"multiscales[0].axes: {exc.message}")]
-        ) from exc
-    except ValueError as exc:
-        # validate_rfc4_orientation raises three mappable ValueErrors: an
-        # orientation type that is not "anatomical", orientation on "non-space
-        # axes", and two axes on the "same anatomical axis".
-        #
-        # The marker substrings below ("must be anatomical", "non-space axes",
-        # "same anatomical axis") are a load-bearing contract
-        # with validate_rfc4_orientation's message text: an unrecognized
-        # ValueError falls through to the bare ``raise`` and is surfaced as a
-        # plain ValueError rather than a ValidationError. The message-stability
-        # test test_rfc4_orientation_messages_carry_mapping_markers pins the
-        # markers so editing that wording fails CI loudly instead of silently
-        # breaking this mapping.
-        message = str(exc)
-        if "must be anatomical" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        if "non-space axes" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_ON_NON_SPACE,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        if "same anatomical axis" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        raise
 
 
 def validate_plate_well_index_consistency(plate: Plate) -> None:
@@ -544,62 +350,11 @@ def validate_structural(
     options: ValidateOptions | None = None,
     version: object | None = None,
 ) -> None:
-    """Run the structural image/multiscales rules in canonical spec order.
-
-    Orchestrates the per-rule ``validate_*`` functions in this module. It is
-    fail-fast: the rules run in canonical spec-MUST order and the first
-    :class:`ValidationError` raised propagates to the caller -- later rules do
-    not run.
-
-    The rules run in this order:
-
-    1. :func:`validate_axis_orientation`
-
-    The axis, dataset and OMERO rules are in the rule table
-    (:mod:`ngff_zarr.rules`) and the JSON Schema.
-
-    Parameters
-    ----------
-    metadata:
-        The parsed OME-Zarr v0.4+ multiscales metadata to validate, in either
-        model: the flat ``axes`` metadata of v0.4/v0.5, or the
-        ``coordinateSystems`` metadata of v0.6, which is reduced to the flat
-        shape once here (see :func:`_flat_model`) and passed to every rule.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-    version:
-        The OME-Zarr version the metadata declares. The RFC 4 orientation
-        checks (:func:`validate_axis_orientation`) are normative from
-        0.9.dev1, inert when an earlier version is declared, and kept on when
-        the version is omitted.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
-
-    Notes
-    -----
-    This orchestrator covers the image/multiscales rules, including the RFC 4
-    anatomical-orientation checks (:func:`validate_axis_orientation`, a no-op
-    when no axis declares orientation and inert when ``version`` declares a
-    release below 0.9.dev1). The HCS plate/well structural rules
-    operate on separate metadata objects and are dispatched by the companion
-    :func:`validate_plate` and :func:`validate_well` entry points.
-    """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
-        return
-    metadata = _flat_model(metadata)
-    validate_axis_orientation(metadata, version)
+    """Run no rule: every image/multiscales rule is now checked on the
+    document by :func:`ngff_zarr.validate`, the JSON Schema then the rule
+    table (:mod:`ngff_zarr.rules`). Kept, with its signature, until the
+    structural API is removed; the HCS rules stay in :func:`validate_plate`
+    and :func:`validate_well`."""
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:

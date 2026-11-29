@@ -32,7 +32,6 @@ import * as zarr from "zarrita";
 import { fromOmeZarr, type MemoryStore } from "../src/io/from_ngff_zarr.ts";
 import { ValidationError } from "../src/utils/validate.ts";
 import { fromZarrAttrsV04 } from "../src/utils/from_zarr_attrs.ts";
-import { SpecRule } from "../src/utils/structural_validation.ts";
 
 /**
  * Build an in-memory v0.4 store from the given multiscales metadata, creating a
@@ -379,19 +378,37 @@ test("reader - a 0.6 store with orientation on a non-space axis reads under vali
   assertEquals(result.images[0].dims, ["t", "y", "x"]);
 });
 
-test("reader - the same store tagged 0.9.dev1 is refused", async () => {
-  // The negative control: at 0.9.dev1 the orientation rules are normative,
-  // so the same document is refused with the on-non-space rule.
-  const store = await createOmeNamespacedStore(
+test("reader - at 0.9.dev1 an orientation and its inverse are refused", async () => {
+  // The negative control: at 0.9.dev1 the orientation rules are normative. An
+  // orientation on a time axis is allowed; a value and its inverse in one
+  // coordinate system are not (NZ-AX-001).
+  const accepted = await createOmeNamespacedStore(
     omeBlock("0.9.dev1", NON_SPACE_ORIENTED_AXES),
     [2, 2, 2],
   );
+  await fromOmeZarr(accepted, { validate: true });
 
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
+  const axes = [
+    {
+      name: "y",
+      type: "space",
+      orientation: { type: "anatomical", value: "anterior-to-posterior" },
+    },
+    {
+      name: "x",
+      type: "space",
+      orientation: { type: "anatomical", value: "posterior-to-anterior" },
+    },
+  ];
+  const refused = await createOmeNamespacedStore(
+    omeBlock("0.9.dev1", axes),
+    [2, 2],
   );
-  assertStringIncludes(error.message, SpecRule.AxisOrientationOnNonSpace);
+  await assertRejects(
+    () => fromOmeZarr(refused, { validate: true }),
+    ValidationError,
+    "NZ-AX-001",
+  );
 });
 
 test("fromZarrAttrsV04 - an out-of-vocabulary orientation reads under validate", async () => {

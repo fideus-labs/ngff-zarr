@@ -34,24 +34,6 @@ import {
   type Metadata,
 } from "../src/types/zarr_metadata.ts";
 
-/**
- * Return a fully valid v0.4 `[c, y, x]` two-level multiscales metadata.
- *
- * Three axes (one channel, two space); two datasets, each with a single
- * length-3 `scale`; the second level is coarser than the first. This baseline
- * passes every structural rule, so each test mutates exactly one field of a
- * fresh copy to trip exactly one rule.
- */
-/** The valid baseline with an orientation on its channel axis. */
-function orientedChannel(): Metadata {
-  const metadata = buildValidMetadata();
-  metadata.axes[0] = {
-    ...metadata.axes[0],
-    orientation: { type: "anatomical", value: "left-to-right" },
-  };
-  return metadata;
-}
-
 function buildValidMetadata(): Metadata {
   return {
     axes: [
@@ -192,49 +174,6 @@ test("validateStructural - accepts the valid baseline", () => {
   // Default options (strict) and an explicit strict both accept the baseline.
   validateStructural(buildValidMetadata());
   validateStructural(buildValidMetadata(), { level: ValidationLevel.Strict });
-});
-
-test("validateStructural - default is strict; schema_only skips", () => {
-  // An orientation on the channel axis is a clear violation under strict...
-  const metadata = orientedChannel();
-  // ...with no options the default strict level runs the rules and rejects it,
-  // confirming the documented default; an explicit strict rejects it too.
-  assertThrows(() => validateStructural(metadata), ValidationError);
-  assertThrows(
-    () => validateStructural(metadata, { level: ValidationLevel.Strict }),
-    ValidationError,
-  );
-  // ...but schema_only runs no structural rule, so the same metadata passes.
-  validateStructural(metadata, { level: ValidationLevel.SchemaOnly });
-});
-
-test("validateStructural - option defaults: strict, allowUnknownFields true", () => {
-  // ValidateOptions is a bare interface, so its documented defaults --
-  // { level: "strict", allowUnknownFields: true } -- are resolved inside
-  // validateStructural rather than on a constructable options object (unlike
-  // Python's ValidateOptions dataclass). Pin the defaults' observable contract:
-  // omitting options, an empty object, and either allowUnknownFields value all
-  // accept the valid baseline (the default level is strict and the baseline
-  // passes the strict rules).
-  validateStructural(buildValidMetadata());
-  validateStructural(buildValidMetadata(), {});
-  validateStructural(buildValidMetadata(), { allowUnknownFields: true });
-  validateStructural(buildValidMetadata(), { allowUnknownFields: false });
-
-  // allowUnknownFields is inert with respect to the structural rules (matching
-  // Python): a structural violation is still reported under its default-true
-  // value and when explicitly disabled.
-  const invalid = orientedChannel();
-  assertRuleViolation(
-    () => validateStructural(invalid, { allowUnknownFields: true }),
-    SpecRule.AxisOrientationOnNonSpace,
-    "multiscales[0].axes",
-  );
-  assertRuleViolation(
-    () => validateStructural(invalid, { allowUnknownFields: false }),
-    SpecRule.AxisOrientationOnNonSpace,
-    "multiscales[0].axes",
-  );
 });
 
 test("axis rules are inert at 0.9.dev1 but enforced below it", () => {

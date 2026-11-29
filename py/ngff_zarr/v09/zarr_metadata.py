@@ -386,7 +386,7 @@ class Metadata:
 
             patched["ome"]["version"] = "0.5"
             metadata_v05, images = Metadata_v05._from_zarr_attrs(
-                patched, store, validate=False, subpath=subpath
+                patched, store, subpath=subpath
             )
             return cls.from_version(metadata_v05), images
 

@@ -21,10 +21,10 @@ related:
 This is the canonical table of OME-Zarr structural rules. Each rule has a
 stable, lower-kebab-case identifier (the `SpecRule` value) that is identical
 across the Python and TypeScript ports — see [[parity]] for the guarantee. Most
-rules enforce OME-Zarr v0.4 MUSTs. The three RFC 4 orientation rules (9–11) are normative from
-OME-Zarr 0.9.dev1, which incorporates RFC-4 through `ome/ngff-spec#190`: they are
-inert when the caller declares 0.4, 0.5 or 0.6, where RFC 4 has no normative
-status, and stay on when no version is declared — a strictness choice. For the
+rules enforce OME-Zarr v0.4 MUSTs. Each row says where the rule is now: the
+image/multiscales rules are in the rule table (`py/ngff_zarr/rules.json`) or
+the official JSON Schema, both run by `validate`, and only the two HCS rules
+remain in the structural pass. For the
 conceptual background and the two validation levels, see [[overview]]; for
 invocation, see [[api]].
 
@@ -46,9 +46,9 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 | 6 | `global-coord-transform-after-per-level` | images/multiscales | Exactly one `scale` per dataset is checked by the JSON Schema; the order is in the rule table as `NGFF-CT-003` (0.4, 0.5: a `translation` follows its `scale`); from 0.6 the schema checks the dataset transformations. | v0.4: each dataset defines exactly one scale; a translation follows its scale. | `multiscales[0].datasets[1].coordinateTransformations` |
 | 7 | `dataset-order-highest-to-lowest` | images/multiscales | Moved to the rule table as `NGFF-DS-001`: no spatial scale of a dataset is smaller than in the dataset before it. The text orders the arrays by size; the scales stand in for it until the rules read the array headers. | v0.4: multiscale datasets ordered from highest to lowest resolution. | `multiscales[0].datasets[2]` |
 | 8 | `omero-channel-color-format` | OMERO | Moved to the rule table as `NGFF-OM-001` (a channel `color` is six hexadecimal digits, 0.4 to 0.9.dev1) and `NGFF-OM-003` (each channel has a `color`, 0.5 and 0.6; the 0.4 schema requires it, and 0.9.dev1 makes it optional). | v0.4: OMERO channel color is 6 hex digits. | `omero.channels[0]` |
-| 9 | `axis-orientation-anatomical-type` | RFC 4 orientation | Every declared spatial-axis `orientation` has `type` `anatomical`. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): an orientation's `type` is `anatomical`. No released spec below 0.9.dev1 adopts RFC 4, so enforcement without a declared version is a strictness choice, not a spec MUST of those versions. | `multiscales[0].axes` |
-| 10| `axis-orientation-on-non-space` | RFC 4 orientation | An `orientation` is declared only on `space` axes, never on a non-spatial axis. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): orientation applies to spatial axes only. Same below-0.9.dev1 status as rule 9. | `multiscales[0].axes[0]` |
-| 11| `axis-orientation-unique-axis` | RFC 4 orientation | No two spatial axes declare orientations describing the same anatomical axis. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): each spatial axis describes a distinct anatomical axis. Same below-0.9.dev1 status as rule 9. | `multiscales[0].axes` |
+| 9 | `axis-orientation-anatomical-type` | RFC 4 orientation | Checked by the 0.9 JSON Schema, with the vocabulary of orientation values. | RFC 4 (normative from 0.9.dev1): an orientation's `type` is `anatomical`. | `multiscales[0].axes` |
+| 10| `axis-orientation-on-non-space` | RFC 4 orientation | Removed: the 0.9.dev1 text says a spatial axis may carry an orientation, and does not forbid one on another axis. | — | `multiscales[0].axes[0]` |
+| 11| `axis-orientation-unique-axis` | RFC 4 orientation | Moved to the rule table as `NZ-AX-001` (0.9.dev1): an orientation value or its inverse appears once in a coordinate system. `NZ-` codes are ngff-zarr's own, for rules no ome/ngff#646 code covers yet. | RFC 4 (normative from 0.9.dev1): a value or its inverse MUST NOT appear more than once in a coordinate system. | `multiscales[0].axes` |
 | 12| `zarr-format` | images/multiscales (v0.5) | Removed: it read a `zarr_format` key inside the multiscales entry, which no text defines. That OME-Zarr from 0.5 is stored in Zarr v3 is a property of the store, checked once the rules read the node headers. | v0.5: OME-Zarr is implemented using version 3 of the Zarr specification. | `multiscales[0]` |
 | 13| `ome-namespace` | images/multiscales (v0.5) | Removed: no text forbids an `ome` or `multiscales` key inside a multiscales entry. | — | `multiscales[0]` |
 | 14| `plate-row-index-consistency` | HCS plate | Each well's `path` is `<row>/<column>`, naming declared row/column entries, with `rowIndex`/`columnIndex` equal to those entries' positions. | v0.4: well `rowIndex`/`columnIndex` match the named row/column positions in `plate.rows`/`plate.columns`. | `plate.wells[3]` |
@@ -60,10 +60,9 @@ The rules are evaluated fail-fast: the first violation raises a
 `ValidationError` and later rules do not run. Three orchestrators dispatch the
 rules:
 
-- **`validate_structural` / `validateStructural`** evaluates rules **9–11**,
-  the RFC 4 orientation checks, which are inert when the caller declares a
-  version below 0.9.dev1; rules 1–8 are in the rule table and the JSON Schema,
-  and rules 12 and 13 are removed.
+- **`validate_structural` / `validateStructural`** runs no rule: rules 1–9 and
+  11 are in the rule table and the JSON Schema, and rules 10, 12 and 13 are
+  removed. It stays, with its signature, until the structural API is removed.
 - **`validate_plate` / `validatePlate`** evaluates rule **14**
   (`plate-row-index-consistency`).
 - **`validate_well` / `validateWell`** evaluates rule **15**
@@ -93,7 +92,7 @@ discards is not gated. Python reaches that set by gating after
   `dataset-order-highest-to-lowest`.
 - **OMERO** — `omero-channel-color-format`.
 - **RFC 4 orientation** (normative from 0.9.dev1) —
-  `axis-orientation-anatomical-type`, `axis-orientation-on-non-space`,
-  `axis-orientation-unique-axis`.
+  `axis-orientation-anatomical-type`, `axis-orientation-unique-axis`
+  (`axis-orientation-on-non-space` is removed).
 - **HCS plate / well** — `plate-row-index-consistency`,
   `well-acquisition-missing`.

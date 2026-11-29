@@ -26,15 +26,10 @@
 
 import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
-import {
-  hasRfc4OrientationMetadata,
-  validateRfc4Orientation,
-} from "./rfc4_validation.ts";
 import { pyRepr } from "./py_format.ts";
 import { ValidationError as ProblemsError } from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
-  isRfc4OrientationEnforced,
   isV06Version,
 } from "../types/supported_versions.ts";
 
@@ -243,146 +238,6 @@ export function validateSpatialAxisOrder(
 }
 
 /**
- * Render a parsed {@link Axis} back to the record form the RFC 4 helpers
- * consume.
- *
- * Emits only the fields the RFC 4 helpers inspect -- `name`, `type`, and (for a
- * spatial axis that declares it) `orientation` as a `{ type, value }` record. A
- * stored `orientation` may be the serialized {@link AxisOrientation} form or
- * an {@link AnatomicalOrientation}; both already expose a string `type` and
- * `value`, so the record is built directly without further coercion.
- *
- * @param axis - The parsed axis to render.
- * @returns A plain record carrying `name`, `type`, and, when present,
- * `orientation`.
- */
-function axisToValidationRecord(axis: Axis): Record<string, unknown> {
-  const record: Record<string, unknown> = {
-    name: axis.name,
-    type: axis.type,
-  };
-  const orientation = axis.orientation;
-  // An empty orientation object is undefined under RFC 4, exactly like an absent
-  // one, so it must not be rendered as a populated { type, value } object -- that
-  // would read back as a real orientation.
-  if (
-    orientation !== undefined &&
-    orientation !== null &&
-    Object.keys(orientation).length > 0
-  ) {
-    record.orientation = {
-      type: orientation.type,
-      value: orientation.value,
-    };
-  }
-  return record;
-}
-
-/**
- * Validate RFC 4 anatomical-orientation metadata on the spatial axes.
- *
- * This rule does not reimplement RFC 4; it wraps the package's existing
- * logic -- {@link hasRfc4OrientationMetadata} and
- * {@link validateRfc4Orientation} -- and surfaces its failures through the
- * unified {@link ValidationError} channel. The parsed {@link Axis} objects are
- * first rendered back to the record form those helpers expect (see
- * {@link axisToValidationRecord}).
- *
- * Orientation is optional in RFC 4, so when no spatial axis carries it the rule
- * is a no-op.
- *
- * Inert when `version` declares a release below 0.9.dev1, where RFC-4 has no
- * normative status; `undefined` keeps the checks on (see
- * {@link isRfc4OrientationEnforced}).
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @param version - The OME-Zarr version the metadata declares.
- * @throws {ValidationError} With {@link SpecRule.AxisOrientationAnatomicalType}
- * when an orientation `type` is not `"anatomical"`,
- * {@link SpecRule.AxisOrientationOnNonSpace} when
- * orientation is declared on a non-spatial axis, or
- * {@link SpecRule.AxisOrientationUniqueAxis} when two spatial axes describe the
- * same anatomical axis; location `multiscales[0].axes`. The original
- * RFC 4 message text is preserved. An orientation value outside the RFC 4
- * vocabulary, a schema-level concern with no structural rule, is reported
- * with the code `schema`.
- */
-export function validateAxisOrientation(
-  metadata: Metadata,
-  version?: string,
-): void {
-  if (!isRfc4OrientationEnforced(version)) {
-    return;
-  }
-  const axesRecords = metadata.axes.map(axisToValidationRecord);
-  // A stray orientation on a non-spatial axis carries no spatial-axis
-  // orientation, so hasRfc4OrientationMetadata alone would skip it; check for any
-  // real (non-empty) orientation so the non-space rule is reachable. A null or
-  // empty orientation is undefined under RFC 4 and so is not a violation.
-  const nonSpaceOrientation = axesRecords.some(
-    (axisRecord) =>
-      typeof axisRecord === "object" &&
-      axisRecord !== null &&
-      axisRecord.type !== "space" &&
-      typeof axisRecord.orientation === "object" &&
-      axisRecord.orientation !== null &&
-      Object.keys(axisRecord.orientation as Record<string, unknown>).length > 0,
-  );
-  if (!hasRfc4OrientationMetadata(axesRecords) && !nonSpaceOrientation) {
-    return;
-  }
-  try {
-    validateRfc4Orientation(axesRecords);
-  } catch (error) {
-    // validateRfc4Orientation throws three messages this rule maps: an
-    // orientation type that is not "anatomical", orientation on "non-space
-    // axes", and two axes on the "same anatomical axis". An out-of-vocabulary
-    // orientation value, a schema-level concern with no structural rule, is a
-    // `schema` problem, as in the package's Python implementation.
-    //
-    // The marker substrings below ("must be anatomical", "non-space axes",
-    // "same anatomical axis") are a load-bearing contract with
-    // validateRfc4Orientation's message text: an unrecognized error falls
-    // through to the final `throw` and surfaces as a plain Error rather than a
-    // ValidationError. The message-stability test in
-    // structural_validation_orientation_test.ts pins the markers so editing that
-    // wording fails CI loudly instead of silently breaking this mapping.
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("Invalid orientation value")) {
-      throw new ProblemsError([
-        {
-          code: "schema",
-          message: `multiscales[0].axes: ${message}`,
-          path: "",
-        },
-      ]);
-    }
-    if (message.includes("must be anatomical")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationAnatomicalType,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    if (message.includes("non-space axes")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationOnNonSpace,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    if (message.includes("same anatomical axis")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationUniqueAxis,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    throw error;
-  }
-}
-
-/**
  * Validate each plate well's recorded indices against its `path`.
  *
  * Every `PlateWell` records a `path` of the form `"<row>/<column>"` (e.g.
@@ -491,55 +346,17 @@ export function validateWellAcquisition(
 }
 
 /**
- * Run the structural image/multiscales rules in canonical specification order.
- *
- * Orchestrates the per-rule `validate*` functions in this module. It is
- * fail-fast: the rules run in canonical specification-MUST order and the first
- * {@link ValidationError} thrown propagates to the caller -- later rules do not
- * run. The rules run in this order:
- *
- * 1. {@link validateAxisOrientation}
- *
- * The axis, dataset and OMERO rules are in the rule table (`rules.ts`) and the
- * JSON Schema.
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw
- * attributes via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * This orchestrator covers the image/multiscales rules, including the RFC 4
- * anatomical-orientation checks ({@link validateAxisOrientation}, a no-op when
- * no axis declares orientation and inert when `version` declares a release
- * below 0.9.dev1). The HCS plate/well structural rules operate on
- * separate metadata objects and are dispatched by the companion
- * {@link validatePlate} and {@link validateWell} entry points.
- *
- * @param metadata - The parsed OME-Zarr v0.4 multiscales metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @param version - The OME-Zarr version the metadata declares. The RFC 4
- * orientation checks ({@link validateAxisOrientation}) are normative from
- * 0.9.dev1, inert when an earlier version is declared, and kept on when the
- * version is omitted.
- * @throws {ValidationError} For the first structural rule violated, carrying
- * the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * Run no rule: every image/multiscales rule is now checked on the document by
+ * {@link validate} (`utils/validate.ts`), the JSON Schema then the rule table
+ * (`rules.ts`). Kept, with its signature, until the structural API is
+ * removed; the HCS rules stay in {@link validatePlate} and
+ * {@link validateWell}.
  */
 export function validateStructural(
-  metadata: Metadata,
-  options?: ValidateOptions,
-  version?: string,
-): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
-  }
-  validateAxisOrientation(metadata, version);
-}
+  _metadata: Metadata,
+  _options?: ValidateOptions,
+  _version?: string,
+): void {}
 
 /**
  * Run the structural HCS plate rules in canonical specification order.

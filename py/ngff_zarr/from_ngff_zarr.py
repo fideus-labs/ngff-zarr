@@ -488,13 +488,6 @@ def from_ome_zarr(
         metadata_obj, images = Metadata._from_zarr_attrs(
             root_attrs, store, subpath=subpath
         )
-        if validate:
-            # The v0.4 and v0.5 parsers run this pass themselves. The version
-            # lifts the axis caps at 0.9.dev1 and turns the RFC-4 orientation
-            # rules on there.
-            from .structural_validation import validate_structural
-
-            validate_structural(metadata_obj, version=version)
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["ome"]["multiscales"][0]
         )
@@ -530,7 +523,7 @@ def from_ome_zarr(
             raise ValueError(error_msg)
 
         metadata_obj, images = Metadata._from_zarr_attrs(
-            root_attrs, store, validate=validate, subpath=subpath
+            root_attrs, store, subpath=subpath
         )
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["ome"]["multiscales"][0]
@@ -541,7 +534,7 @@ def from_ome_zarr(
 
         # v0.4 metadata validation is handled by Metadata._from_zarr_attrs
         metadata_obj, images = Metadata._from_zarr_attrs(
-            root_attrs, store, validate=validate, subpath=subpath
+            root_attrs, store, subpath=subpath
         )
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["multiscales"][0]
