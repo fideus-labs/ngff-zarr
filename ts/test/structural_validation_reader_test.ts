@@ -198,39 +198,6 @@ test("fromOmeZarr - scale-length violation throws only when validating", async (
   assertExists(multiscales);
 });
 
-test("fromZarrAttrsV04 - structural validation gates a multi-digit minor version", async () => {
-  // A future "0.10" minor is newer than "0.4" and must still be validated.
-  // The gate compares version components as integers; a naive parseFloat
-  // would read "0.10" as 0.1 (< 0.4) and silently skip the structural pass.
-  // Exercised directly on fromZarrAttrsV04 because fromOmeZarr's version
-  // detection does not (yet) admit a "0.10" store.
-  const metadata = buildValidImageMetadata();
-  metadata.version = "0.10";
-  const omero = {
-    channels: [
-      { color: "xyz", window: { min: 0, max: 255, start: 0, end: 255 } },
-    ],
-  };
-  const store = await createImageStore(metadata);
-
-  const error = await assertRejects(
-    () => fromZarrAttrsV04({ multiscales: [metadata], omero }, store, true),
-    Error,
-    SpecRule.OmeroChannelColorFormat,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  // A pre-0.4 minor is still skipped: structural rules predate that model.
-  metadata.version = "0.3";
-  const v03Store = await createImageStore(metadata);
-  const result = await fromZarrAttrsV04(
-    { multiscales: [metadata], omero },
-    v03Store,
-    true,
-  );
-  assertExists(result.metadata);
-});
-
 /** The root document of an in-memory store, to edit and store again. */
 function rootDocument(store: MemoryStore): Record<string, unknown> {
   return JSON.parse(new TextDecoder().decode(store.get("/zarr.json")!));
@@ -464,8 +431,8 @@ test("reader - a channel without a color is refused when validating", async () =
 
   await assertRejects(
     () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.OmeroChannelColorFormat,
+    ValidationError,
+    "NGFF-OM-003",
   );
 });
 

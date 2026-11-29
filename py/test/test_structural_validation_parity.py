@@ -32,9 +32,6 @@ from ngff_zarr.v04.zarr_metadata import (
     Axis,
     Dataset,
     Metadata,
-    Omero,
-    OmeroChannel,
-    OmeroWindow,
     Scale,
     Translation,
 )
@@ -86,27 +83,14 @@ PRE_RFC4_VERSIONS = [
 # The canonical fail-fast evaluation order of the image/multiscales
 # orchestrator (validate_structural). Each entry is the SpecRule the
 # orchestrator must raise when that rule -- and every rule after it -- is
-# violated at once. The axis and dataset rules are in the rule table and the
-# JSON Schema. The two HCS rules are absent: they are not part of the
+# violated at once. The axis, dataset and OMERO rules are in the rule table
+# and the JSON Schema. The two HCS rules are absent: they are not part of the
 # image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
 # ome-namespace) run last in the orchestrator but are inert for the v0.4
 # metadata exercised here, so they never appear in the observed order.
 EXPECTED_EVALUATION_ORDER = [
-    SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
     SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
 ]
-
-
-def _omero(color: str) -> Omero:
-    """Build a single-channel OMERO block with the given channel ``color``."""
-    return Omero(
-        channels=[
-            OmeroChannel(
-                color=color,
-                window=OmeroWindow(min=0.0, max=255.0, start=0.0, end=255.0),
-            )
-        ]
-    )
 
 
 def _orientation(orientation_type: str, value: str) -> dict:
@@ -196,9 +180,8 @@ def test_orchestrator_evaluation_order():
     must equal :data:`EXPECTED_EVALUATION_ORDER`.
     """
     observed: list[SpecRule] = []
-    # Stage 1 -> OMERO color. The axes are valid [c, z, y, x] with an
-    # inconsistent-orientation violation lurking, and the channel color is not
-    # hexadecimal.
+    # Stage 1 -> orientation. The axes are valid [c, z, y, x] except that the y
+    # axis declares a different orientation type than its spatial siblings.
     metadata = Metadata(
         axes=_valid_axes_with_inconsistent_orientation(),
         datasets=[
@@ -206,12 +189,6 @@ def test_orchestrator_evaluation_order():
         ],
         coordinateTransformations=None,
     )
-    metadata.omero = _omero("xyz")
-    observed.append(_first_violated_rule(metadata))
-
-    # Stage 2 -> orientation. OMERO color fixed; the y axis still declares a
-    # different orientation type than its spatial siblings.
-    metadata.omero = _omero("00FF88")
     observed.append(_first_violated_rule(metadata))
 
     assert observed == EXPECTED_EVALUATION_ORDER

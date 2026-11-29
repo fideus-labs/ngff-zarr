@@ -47,7 +47,7 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 | 5 | `scale-length-mismatch` | images/multiscales | Moved to the rule table as `NGFF-CT-004` (0.4, 0.5: every `scale`/`translation` of the entry and its datasets has one value per axis); from 0.6 `NGFF-CT-015` measures each transformation against the coordinate systems it maps between. | v0.4: each scale/translation has exactly one entry per axis. | `multiscales[0].datasets[2].coordinateTransformations[0]` |
 | 6 | `global-coord-transform-after-per-level` | images/multiscales | Exactly one `scale` per dataset is checked by the JSON Schema; the order is in the rule table as `NGFF-CT-003` (0.4, 0.5: a `translation` follows its `scale`); from 0.6 the schema checks the dataset transformations. | v0.4: each dataset defines exactly one scale; a translation follows its scale. | `multiscales[0].datasets[1].coordinateTransformations` |
 | 7 | `dataset-order-highest-to-lowest` | images/multiscales | Moved to the rule table as `NGFF-DS-001`: no spatial scale of a dataset is smaller than in the dataset before it. The text orders the arrays by size; the scales stand in for it until the rules read the array headers. | v0.4: multiscale datasets ordered from highest to lowest resolution. | `multiscales[0].datasets[2]` |
-| 8 | `omero-channel-color-format` | OMERO | Each OMERO channel `color` is exactly six hexadecimal digits (RGB). | v0.4: OMERO channel color is 6 hex digits. | `multiscales[0].omero.channels[0].color` |
+| 8 | `omero-channel-color-format` | OMERO | Moved to the rule table as `NGFF-OM-001` (a channel `color` is six hexadecimal digits, 0.4 to 0.9.dev1) and `NGFF-OM-003` (each channel has a `color`, 0.5 and 0.6; the 0.4 schema requires it, and 0.9.dev1 makes it optional). | v0.4: OMERO channel color is 6 hex digits. | `omero.channels[0]` |
 | 9 | `axis-orientation-anatomical-type` | RFC 4 orientation | Every declared spatial-axis `orientation` has `type` `anatomical`. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): an orientation's `type` is `anatomical`. No released spec below 0.9.dev1 adopts RFC 4, so enforcement without a declared version is a strictness choice, not a spec MUST of those versions. | `multiscales[0].axes` |
 | 10| `axis-orientation-on-non-space` | RFC 4 orientation | An `orientation` is declared only on `space` axes, never on a non-spatial axis. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): orientation applies to spatial axes only. Same below-0.9.dev1 status as rule 9. | `multiscales[0].axes[0]` |
 | 11| `axis-orientation-unique-axis` | RFC 4 orientation | No two spatial axes declare orientations describing the same anatomical axis. Inert below 0.9.dev1 when the caller declares a version; kept on when none is given. | RFC 4 (normative from 0.9.dev1): each spatial axis describes a distinct anatomical axis. Same below-0.9.dev1 status as rule 9. | `multiscales[0].axes` |
@@ -62,15 +62,14 @@ The rules are evaluated fail-fast: the first violation raises a
 `ValidationError` and later rules do not run. Three orchestrators dispatch the
 rules:
 
-- **`validate_structural` / `validateStructural`** evaluates rules **8–13** (the
-  OMERO color check, the RFC 4 orientation checks, and the two v0.5
-  namespacing rules); rules 1–7 are in the rule table and the JSON Schema. The
-  v0.5 namespacing rules (12 and
+- **`validate_structural` / `validateStructural`** evaluates rules **9–13** (the
+  RFC 4 orientation checks and the two v0.5 namespacing rules); rules 1–8 are
+  in the rule table and the JSON Schema. The v0.5 namespacing rules (12 and
   13) run last and are inert for v0.4 input, and the orientation rules (9–11)
   are inert when the caller declares a version below 0.9.dev1. The orientation
   rules `axis-orientation-on-non-space` (10) and `axis-orientation-unique-axis`
   (11) fire only for specific axis shapes, so the linear fail-fast cascade for
-  a v0.4-shaped metadata validated with no declared version is a 2-step
+  a v0.4-shaped metadata validated with no declared version is a 1-step
   sequence ending at `axis-orientation-anatomical-type`.
 - **`validate_plate` / `validatePlate`** evaluates rule **14**
   (`plate-row-index-consistency`).

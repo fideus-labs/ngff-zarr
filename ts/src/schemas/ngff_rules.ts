@@ -21,4 +21,6 @@ export const NGFF_RULES: ReadonlyArray<NgffRule> = [
   { code: "NGFF-CT-030", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-CT-040", versions: ["0.6", "0.9.dev1"] },
   { code: "NGFF-DS-001", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
+  { code: "NGFF-OM-001", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
+  { code: "NGFF-OM-003", versions: ["0.5", "0.6"] },
 ];

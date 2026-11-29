@@ -46,7 +46,6 @@ import {
   createScale,
   createTranslation,
   type Metadata,
-  type Omero,
 } from "../src/types/zarr_metadata.ts";
 
 // The locked rule manifest: every active OME-Zarr structural rule, in canonical
@@ -91,27 +90,14 @@ const PRE_RFC4_VERSIONS: string[] = SUPPORTED_VERSIONS.map(
 // The canonical fail-fast evaluation order of the image/multiscales
 // orchestrator (validateStructural). Each entry is the SpecRule the
 // orchestrator must raise when that rule -- and every rule after it -- is
-// violated at once. The axis and dataset rules are in the rule table and the
-// JSON Schema. The two HCS rules are absent: they are not part of the
+// violated at once. The axis, dataset and OMERO rules are in the rule table
+// and the JSON Schema. The two HCS rules are absent: they are not part of the
 // image/multiscales orchestrator. The two v0.5 namespacing rules (zarr-format,
 // ome-namespace) run last in the orchestrator but are inert for the v0.4
 // metadata exercised here, so they never appear in the observed order.
 const EXPECTED_EVALUATION_ORDER: SpecRule[] = [
-  SpecRule.OmeroChannelColorFormat,
   SpecRule.AxisOrientationAnatomicalType,
 ];
-
-/** Build a single-channel OMERO block with the given channel `color`. */
-function makeOmero(color: string): Omero {
-  return {
-    channels: [
-      {
-        color,
-        window: { min: 0.0, max: 255.0, start: 0.0, end: 255.0 },
-      },
-    ],
-  };
-}
 
 /** Render an anatomical orientation as the record an image read produces. */
 function orientation(type: string, value: string): AxisOrientation {
@@ -199,15 +185,15 @@ test("ValidationLevel manifest and default", () => {
   // observably: omitting options (and an empty options object) runs the strict
   // rules and rejects an invalid metadata, while schema_only skips them.
   const invalid: Metadata = {
-    axes: [
-      { name: "y", type: "space", unit: undefined },
-      { name: "x", type: "space", unit: undefined },
-    ],
+    axes: validAxesWithInconsistentOrientation(),
     datasets: [
-      { path: "0", coordinateTransformations: [createScale([1.0, 1.0])] },
+      {
+        path: "0",
+        coordinateTransformations: [createScale([1.0, 1.0, 1.0, 1.0])],
+      },
     ],
     coordinateTransformations: undefined,
-    omero: makeOmero("xyz"),
+    omero: undefined,
     name: "image",
     version: "0.4",
   };
@@ -227,9 +213,8 @@ test("validateStructural evaluates rules in canonical order", () => {
   // is evaluated strictly before every rule after it. The observed sequence
   // must equal EXPECTED_EVALUATION_ORDER.
   const observed: SpecRule[] = [];
-  // Stage 1 -> OMERO color. The axes are valid [c, z, y, x] with an
-  // inconsistent-orientation violation lurking, and the channel color is not
-  // hexadecimal.
+  // Stage 1 -> orientation. The axes are valid [c, z, y, x] except that the y
+  // axis declares a different orientation type than its spatial siblings.
   const metadata: Metadata = {
     axes: validAxesWithInconsistentOrientation(),
     datasets: [
@@ -239,15 +224,10 @@ test("validateStructural evaluates rules in canonical order", () => {
       },
     ],
     coordinateTransformations: undefined,
-    omero: makeOmero("xyz"),
+    omero: undefined,
     name: "image",
     version: "0.4",
   };
-  observed.push(firstViolatedRule(metadata));
-
-  // Stage 2 -> orientation. OMERO color fixed; the y axis still declares a
-  // different orientation type than its spatial siblings.
-  metadata.omero = makeOmero("00FF88");
   observed.push(firstViolatedRule(metadata));
 
   assertEquals(observed, EXPECTED_EVALUATION_ORDER);

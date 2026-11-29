@@ -228,7 +228,7 @@ export interface OmeroWindow {
 }
 
 export interface OmeroChannel {
-  color: string;
+  color?: string;
   window: OmeroWindow;
   label?: string;
   active?: boolean;
@@ -356,8 +356,8 @@ export function getDimensionNames(metadata: MetadataInterface): string[] {
   return metadata.axes.map((ax) => ax.name);
 }
 
-export function validateColor(color: string): void {
-  if (!/^[0-9A-Fa-f]{6}$/.test(color)) {
+export function validateColor(color?: string): void {
+  if (color === undefined || !/^[0-9A-Fa-f]{6}$/.test(color)) {
     throw new Error(`Invalid color '${color}'. Must be 6 hex digits.`);
   }
 }

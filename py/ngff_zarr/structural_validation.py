@@ -321,34 +321,6 @@ def validate_spatial_axis_order(
         )
 
 
-def validate_omero_color_hex(metadata: Metadata) -> None:
-    """Validate the color format of each OMERO channel.
-
-    When OMERO rendering metadata is present, every channel ``color`` must be
-    exactly six hexadecimal digits (RGB). This reuses the existing
-    :meth:`~ngff_zarr.v04.zarr_metadata.OmeroChannel.validate_color` predicate
-    rather than re-implementing the format check.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.OMERO_CHANNEL_COLOR_FORMAT` for the first channel
-        whose ``color`` is not six hex digits; location
-        ``multiscales[0].omero.channels[i].color``.
-    """
-    if metadata.omero is None:
-        return
-    for i, channel in enumerate(metadata.omero.channels):
-        try:
-            channel.validate_color()
-        except ValueError as exc:
-            raise ValidationError(
-                SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
-                str(exc),
-                f"multiscales[0].omero.channels[{i}].color",
-            ) from exc
-
-
 def _axis_to_validation_dict(axis: Axis) -> dict[str, Any]:
     """Render a parsed :class:`Axis` back to the dict form RFC 4 consumes.
 
@@ -657,14 +629,13 @@ def validate_structural(
 
     The rules run in this order:
 
-    1. :func:`validate_omero_color_hex`
-    2. :func:`validate_axis_orientation`
-    3. :func:`validate_zarr_format_for_version`
-    4. :func:`validate_ome_namespace`
+    1. :func:`validate_axis_orientation`
+    2. :func:`validate_zarr_format_for_version`
+    3. :func:`validate_ome_namespace`
 
-    Rules 3 and 4 are the OME-Zarr v0.5 namespacing checks; they fire only for
-    v0.5 metadata and are inert (a no-op) for v0.4. The axis and dataset rules
-    are in the rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
+    Rules 2 and 3 are the OME-Zarr v0.5 namespacing checks; they fire only for
+    v0.5 metadata and are inert (a no-op) for v0.4. The axis, dataset and OMERO
+    rules are in the rule table (:mod:`ngff_zarr.rules`) and the JSON Schema.
 
     Parameters
     ----------
@@ -707,7 +678,6 @@ def validate_structural(
     if options.level == ValidationLevel.SCHEMA_ONLY:
         return
     metadata = _flat_model(metadata)
-    validate_omero_color_hex(metadata)
     validate_axis_orientation(metadata, version)
     validate_zarr_format_for_version(metadata)
     validate_ome_namespace(metadata)

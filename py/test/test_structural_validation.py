@@ -20,7 +20,6 @@ from ngff_zarr.structural_validation import (
     ValidationError,
     ValidationLevel,
     validate_axis_count,
-    validate_omero_color_hex,
     validate_spatial_axis_order,
     validate_structural,
 )
@@ -28,9 +27,6 @@ from ngff_zarr.v04.zarr_metadata import (
     Axis,
     Dataset,
     Metadata,
-    Omero,
-    OmeroChannel,
-    OmeroWindow,
     Scale,
 )
 
@@ -67,23 +63,6 @@ def build_valid_metadata() -> Metadata:
 def valid_metadata() -> Metadata:
     """A fresh, fully valid baseline metadata for each test."""
     return build_valid_metadata()
-
-
-def _omero(color: str) -> Omero:
-    """Build a single-channel OMERO block with the given channel ``color``."""
-    return Omero(
-        channels=[
-            OmeroChannel(
-                color=color,
-                window=OmeroWindow(min=0.0, max=255.0, start=0.0, end=255.0),
-            )
-        ]
-    )
-
-
-# ---------------------------------------------------------------------------
-# Per-rule paired pass/fail tests
-# ---------------------------------------------------------------------------
 
 
 def test_axis_count_valid(valid_metadata):
@@ -211,25 +190,6 @@ def test_spatial_axis_order_needs_two_array_axes(valid_metadata):
         validate_spatial_axis_order(valid_metadata, "0.6")
 
 
-def test_omero_color_valid(valid_metadata):
-    validate_omero_color_hex(valid_metadata)  # omero is None
-    valid_metadata.omero = _omero("00FF88")
-    validate_omero_color_hex(valid_metadata)
-
-
-def test_omero_color_invalid(valid_metadata):
-    valid_metadata.omero = _omero("xyz")
-    with pytest.raises(ValidationError) as exc_info:
-        validate_omero_color_hex(valid_metadata)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
-    assert exc_info.value.location == "multiscales[0].omero.channels[0].color"
-
-
-# ---------------------------------------------------------------------------
-# Public-surface tests
-# ---------------------------------------------------------------------------
-
-
 def test_spec_rule_values():
     assert SpecRule.AXIS_COUNT.value == "axis-count"
     assert SpecRule.AXIS_TYPE.value == "axis-type"
@@ -280,8 +240,11 @@ def test_validate_structural_accepts_valid(valid_metadata):
 
 
 def test_validate_structural_schema_only_skips(valid_metadata):
-    # A non-hex channel color is a clear violation under STRICT...
-    valid_metadata.omero = _omero("xyz")
+    # An orientation on the channel axis is a clear violation under STRICT...
+    valid_metadata.axes[0].orientation = {
+        "type": "anatomical",
+        "value": "left-to-right",
+    }
     with pytest.raises(ValidationError):
         validate_structural(valid_metadata)
     # ...but SCHEMA_ONLY runs no structural rule, so the same metadata passes.

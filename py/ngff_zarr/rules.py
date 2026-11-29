@@ -11,6 +11,7 @@ schema enforces.
 """
 
 import json
+import re
 from collections.abc import Iterator
 from itertools import pairwise
 
@@ -38,6 +39,7 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
         for findings in (
             _axis_findings(ome),
             _dataset_findings(ome),
+            _omero_findings(ome),
             _transformation_findings(ome),
         )
         for code, message in findings
@@ -202,6 +204,22 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
             ):
                 message = f"multiscales[{m}].datasets[{d}]: a spatial scale is finer than in the dataset before"
                 yield "NGFF-DS-001", message
+
+
+def _omero_findings(ome: dict) -> Iterator[Finding]:
+    """Check the color of each OMERO channel."""
+    omero = ome.get("omero")
+    channels = _records(omero.get("channels")) if isinstance(omero, dict) else []
+    for c, channel in enumerate(channels):
+        where = f"omero.channels[{c}]"
+        color = channel.get("color")
+        if "color" not in channel:
+            yield "NGFF-OM-003", f"{where}: the channel has no color"
+        elif not (isinstance(color, str) and re.fullmatch(r"[0-9A-Fa-f]{6}", color)):
+            yield (
+                "NGFF-OM-001",
+                f"{where}: the color {color!r} is not 6 hexadecimal digits",
+            )
 
 
 def _transformation_findings(ome: dict) -> Iterator[Finding]:

@@ -271,16 +271,15 @@ def test_a_v06_read_runs_the_axis_rules(tmp_path):
 
 
 @requires_zarr_v3
-def test_a_0_9_dev1_read_runs_the_structural_rules(tmp_path):
-    # The image schema types a channel color as any string; the
-    # omero-channel-color-format rule holds it to six hex digits.
+def test_a_0_9_dev1_read_runs_the_omero_rules(tmp_path):
+    # The image schema types a channel color as any string; NGFF-OM-001 holds
+    # it to six hex digits.
     store = _write_czyx_store(tmp_path / "v09.zarr", "0.9.dev1")
     channel = {"color": "ZZZZZZ", "window": _WINDOW}
     _edit_ome(store, lambda ome: ome.update(omero={"channels": [channel]}))
 
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError, match="NGFF-OM-001"):
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
 
     assert from_ngff_zarr(store, validate=False) is not None
 
@@ -292,9 +291,8 @@ def test_a_channel_without_a_color_is_refused_when_validating(tmp_path, version)
     store = _write_czyx_store(tmp_path / "store.zarr", version)
     _edit_ome(store, lambda ome: ome.update(omero={"channels": [{"window": _WINDOW}]}))
 
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError, match="NGFF-OM-003"):
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
 
     channel = from_ngff_zarr(store, validate=False).metadata.omero.channels[0]
     assert channel.color is None

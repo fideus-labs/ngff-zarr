@@ -23,7 +23,6 @@ import { assertEquals, assertInstanceOf, assertThrows } from "./_assert.ts";
 import {
   SpecRule,
   validateAxisCount,
-  validateOmeroColorHex,
   validateSpatialAxisOrder,
   validateStructural,
   ValidationError,
@@ -33,7 +32,6 @@ import {
   type Axis,
   createScale,
   type Metadata,
-  type Omero,
 } from "../src/types/zarr_metadata.ts";
 
 /**
@@ -44,6 +42,16 @@ import {
  * passes every structural rule, so each test mutates exactly one field of a
  * fresh copy to trip exactly one rule.
  */
+/** The valid baseline with an orientation on its channel axis. */
+function orientedChannel(): Metadata {
+  const metadata = buildValidMetadata();
+  metadata.axes[0] = {
+    ...metadata.axes[0],
+    orientation: { type: "anatomical", value: "left-to-right" },
+  };
+  return metadata;
+}
+
 function buildValidMetadata(): Metadata {
   return {
     axes: [
@@ -65,18 +73,6 @@ function buildValidMetadata(): Metadata {
     omero: undefined,
     name: "image",
     version: "0.4",
-  };
-}
-
-/** Build a single-channel OMERO block with the given channel `color`. */
-function makeOmero(color: string): Omero {
-  return {
-    channels: [
-      {
-        color,
-        window: { min: 0.0, max: 255.0, start: 0.0, end: 255.0 },
-      },
-    ],
   };
 }
 
@@ -149,23 +145,6 @@ test("validateSpatialAxisOrder - rejects too many space axes", () => {
   );
 });
 
-test("validateOmeroColorHex - accepts absent omero and valid hex", () => {
-  validateOmeroColorHex(buildValidMetadata()); // omero is undefined
-  const metadata = buildValidMetadata();
-  metadata.omero = makeOmero("00FF88");
-  validateOmeroColorHex(metadata);
-});
-
-test("validateOmeroColorHex - rejects a non-hex channel color", () => {
-  const metadata = buildValidMetadata();
-  metadata.omero = makeOmero("xyz");
-  assertRuleViolation(
-    () => validateOmeroColorHex(metadata),
-    SpecRule.OmeroChannelColorFormat,
-    "multiscales[0].omero.channels[0].color",
-  );
-});
-
 // ---------------------------------------------------------------------------
 // Public-surface tests
 // ---------------------------------------------------------------------------
@@ -216,9 +195,8 @@ test("validateStructural - accepts the valid baseline", () => {
 });
 
 test("validateStructural - default is strict; schema_only skips", () => {
-  // A non-hex channel color is a clear violation under strict...
-  const metadata = buildValidMetadata();
-  metadata.omero = makeOmero("xyz");
+  // An orientation on the channel axis is a clear violation under strict...
+  const metadata = orientedChannel();
   // ...with no options the default strict level runs the rules and rejects it,
   // confirming the documented default; an explicit strict rejects it too.
   assertThrows(() => validateStructural(metadata), ValidationError);
@@ -246,17 +224,16 @@ test("validateStructural - option defaults: strict, allowUnknownFields true", ()
   // allowUnknownFields is inert with respect to the structural rules (matching
   // Python): a structural violation is still reported under its default-true
   // value and when explicitly disabled.
-  const invalid = buildValidMetadata();
-  invalid.omero = makeOmero("xyz");
+  const invalid = orientedChannel();
   assertRuleViolation(
     () => validateStructural(invalid, { allowUnknownFields: true }),
-    SpecRule.OmeroChannelColorFormat,
-    "multiscales[0].omero.channels[0].color",
+    SpecRule.AxisOrientationOnNonSpace,
+    "multiscales[0].axes",
   );
   assertRuleViolation(
     () => validateStructural(invalid, { allowUnknownFields: false }),
-    SpecRule.OmeroChannelColorFormat,
-    "multiscales[0].omero.channels[0].color",
+    SpecRule.AxisOrientationOnNonSpace,
+    "multiscales[0].axes",
   );
 });
 

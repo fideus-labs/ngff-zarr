@@ -75,9 +75,10 @@ and are inert for v0.4. Each suite pins this list as a `CANONICAL_SPEC_RULE_IDS`
 literal — byte-identical between the two languages so the tests are
 line-for-line comparable.
 
-Rules 1–7 are no longer run by the structural pass: the axis and dataset
-rules are in the rule table (`NGFF-AX-001`, `NGFF-AX-003` to `NGFF-AX-005`,
-`NGFF-CT-003`, `NGFF-CT-004`, `NGFF-DS-001`), which both ports read and check
+Rules 1–8 are no longer run by the structural pass: the axis, dataset and
+OMERO rules are in the rule table (`NGFF-AX-001`, `NGFF-AX-003` to
+`NGFF-AX-005`, `NGFF-CT-003`, `NGFF-CT-004`, `NGFF-DS-001`, `NGFF-OM-001`,
+`NGFF-OM-003`), which both ports read and check
 against the same invalid and valid examples, and the axis counts and the one
 scale per dataset are the JSON Schema's (see [[rule-reference]]). The
 identifiers stay in the manifest until the structural API is removed.
@@ -114,7 +115,7 @@ Each suite independently locks:
   `strict`, and `strict` is the default.
 - **Fail-fast evaluation order** — driving the orchestrator with v0.4 metadata
   that violates the earliest rule plus every later rule, then repairing exactly
-  one rule per stage across two stages, the rule raised at each stage builds
+  one rule per stage, the rule raised at each stage builds
   a sequence equal to a shared `EXPECTED_EVALUATION_ORDER`. This proves every
   rule is evaluated strictly before all rules after it; a final, fully-repaired
   metadata is accepted with no violation.

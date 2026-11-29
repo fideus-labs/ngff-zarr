@@ -24,11 +24,7 @@
  * {@link validatePlate} and {@link validateWell} entry points.
  */
 
-import {
-  type Axis,
-  type Metadata,
-  validateColor,
-} from "../types/zarr_metadata.ts";
+import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
 import {
   hasRfc4OrientationMetadata,
@@ -243,38 +239,6 @@ export function validateSpatialAxisOrder(
         `found ${count}.`,
       "multiscales[0].axes",
     );
-  }
-}
-
-/**
- * Validate the color format of each OMERO channel.
- *
- * When OMERO rendering metadata is present, every channel `color` must be
- * exactly six hexadecimal digits (RGB). This reuses the package's existing
- * {@link validateColor} predicate rather than re-implementing the format check,
- * surfacing its failure message through the unified {@link ValidationError}
- * channel.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.OmeroChannelColorFormat} for
- * the first channel whose `color` is not six hex digits; location
- * `multiscales[0].omero.channels[i].color`.
- */
-export function validateOmeroColorHex(metadata: Metadata): void {
-  const omero = metadata.omero;
-  if (omero === undefined) {
-    return;
-  }
-  for (let i = 0; i < omero.channels.length; i++) {
-    try {
-      validateColor(omero.channels[i].color);
-    } catch (error) {
-      throw new ValidationError(
-        SpecRule.OmeroChannelColorFormat,
-        error instanceof Error ? error.message : String(error),
-        `multiscales[0].omero.channels[${i}].color`,
-      );
-    }
   }
 }
 
@@ -602,14 +566,13 @@ export function validateWellAcquisition(
  * {@link ValidationError} thrown propagates to the caller -- later rules do not
  * run. The rules run in this order:
  *
- * 1. {@link validateOmeroColorHex}
- * 2. {@link validateAxisOrientation}
- * 3. {@link validateZarrFormatForVersion}
- * 4. {@link validateOmeNamespace}
+ * 1. {@link validateAxisOrientation}
+ * 2. {@link validateZarrFormatForVersion}
+ * 3. {@link validateOmeNamespace}
  *
- * Rules 3 and 4 are the OME-Zarr v0.5 namespacing checks; they fire only for
- * v0.5 metadata and are inert (a no-op) for v0.4. The axis and dataset rules
- * are in the rule table (`rules.ts`) and the JSON Schema.
+ * Rules 2 and 3 are the OME-Zarr v0.5 namespacing checks; they fire only for
+ * v0.5 metadata and are inert (a no-op) for v0.4. The axis, dataset and OMERO
+ * rules are in the rule table (`rules.ts`) and the JSON Schema.
  *
  * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
  * without running any structural rule -- shape/schema validation is the
@@ -646,7 +609,6 @@ export function validateStructural(
   if (resolved.level === ValidationLevel.SchemaOnly) {
     return;
   }
-  validateOmeroColorHex(metadata);
   validateAxisOrientation(metadata, version);
   validateZarrFormatForVersion(metadata);
   validateOmeNamespace(metadata);

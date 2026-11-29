@@ -128,7 +128,7 @@ export function parseOmero(
     };
 
     const omeroChannel: OmeroChannel = {
-      color: String(channel.color),
+      ...("color" in channel ? { color: String(channel.color) } : {}),
       window,
       ...(channel.label !== undefined && channel.label !== null
         ? { label: String(channel.label) }

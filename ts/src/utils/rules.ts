@@ -48,6 +48,7 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
   return [
     ...axisFindings(ome),
     ...datasetFindings(ome),
+    ...omeroFindings(ome),
     ...transformationFindings(ome),
   ].filter(([code]) => RULES.get(code)!.versions.includes(version));
 }
@@ -247,6 +248,23 @@ function* datasetFindings(ome: Json): Generator<Finding> {
           `multiscales[${m}].datasets[${d}]: a spatial scale is finer than in the dataset before`,
         ];
       }
+    }
+  }
+}
+
+/** Check the color of each OMERO channel. */
+function* omeroFindings(ome: Json): Generator<Finding> {
+  const channels = isRecord(ome.omero) ? records(ome.omero.channels) : [];
+  for (const [c, channel] of channels.entries()) {
+    const where = `omero.channels[${c}]`;
+    const color = channel.color;
+    if (!("color" in channel)) {
+      yield ["NGFF-OM-003", `${where}: the channel has no color`];
+    } else if (typeof color !== "string" || !/^[0-9A-Fa-f]{6}$/.test(color)) {
+      yield [
+        "NGFF-OM-001",
+        `${where}: the color '${String(color)}' is not 6 hexadecimal digits`,
+      ];
     }
   }
 }
