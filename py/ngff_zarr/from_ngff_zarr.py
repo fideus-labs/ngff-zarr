@@ -455,7 +455,7 @@ def from_ome_zarr(
         try:
             root = root[subpath]
         except KeyError:
-            raise ValueError(
+            raise _NoValidZarrGroupError(
                 f"Sub-path '{subpath}' not found in store. "
                 f"Ensure the path is correct (e.g., 'A/1/0' for well A1, field 0)."
             )

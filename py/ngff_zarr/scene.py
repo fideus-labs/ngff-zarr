@@ -207,18 +207,18 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
                 continue
             image = scene.images.get(reference.path)
             if image is None:
-                raise ValueError(
-                    f"{where} references image {reference.path!r}, which the "
-                    f"scene does not contain; its images are "
-                    f"{sorted(scene.images)}."
+                message = (
+                    f"scene.{where}: references image {reference.path!r}, which "
+                    f"the scene does not contain; its images are {sorted(scene.images)}"
                 )
+                raise ValidationError([Problem("NGFF-SC-007", message)])
             declared = {system.name: system for system in _image_systems(image)}
             if reference.name not in declared:
-                raise ValueError(
-                    f"{where} names coordinate system {reference.name!r} of "
-                    f"image {reference.path!r}, which declares "
-                    f"{sorted(declared)}."
+                message = (
+                    f"scene.{where}: names coordinate system {reference.name!r} of "
+                    f"image {reference.path!r}, which declares {sorted(declared)}"
                 )
+                raise ValidationError([Problem("NGFF-SC-007", message)])
             systems.append(declared[reference.name])
 
         if len(systems) < 2:
@@ -462,8 +462,9 @@ def _read_scene(
     checks the root against the bundled ``scene`` schema, validates each
     image, and runs the spec checks of :func:`_check_scene` on the result.
     """
-    from .from_ngff_zarr import from_ome_zarr
+    from .from_ngff_zarr import _NoValidZarrGroupError, from_ome_zarr
     from .parse_metadata import _detect_version
+    from .validate import Problem, ValidationError
 
     document = root_attrs["ome"]["scene"]
     if not isinstance(document, dict):
@@ -471,7 +472,7 @@ def _read_scene(
     if version is None:
         version = _detect_version(root_attrs).value
     if validate:
-        from .validate import ValidationError, rule_problems, schema_problems
+        from .validate import rule_problems, schema_problems
 
         # The schema reads the document as stored, before any matrix is loaded.
         if problems := schema_problems(root_attrs, version, model="scene"):
@@ -493,11 +494,17 @@ def _read_scene(
                 # The path comes from the store's own metadata and is joined
                 # to the store, so it must not reach outside the scene group.
                 _check_image_path(path)
-                image = from_ome_zarr(
-                    _child_store(store, path),
-                    validate=validate,
-                    storage_options=storage_options,
-                )
+                try:
+                    image = from_ome_zarr(
+                        _child_store(store, path),
+                        validate=validate,
+                        storage_options=storage_options,
+                    )
+                except _NoValidZarrGroupError:
+                    if not validate:
+                        raise
+                    message = f"scene: the path {path!r} names no image group"
+                    raise ValidationError([Problem("NGFF-SC-007", message)]) from None
                 if not isinstance(image, NgffMultiscales):
                     raise ValueError(
                         f"The scene references image {path!r}, but that node "

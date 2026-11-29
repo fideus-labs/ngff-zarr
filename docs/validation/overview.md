@@ -63,9 +63,10 @@ The structural pass runs no rule. A validated HCS read checks each well with
 its plate beside it, so the rules that compare the two (the acquisitions its
 fields name) run on that pair. The writers keep the two axis counts of the schema (2 to 5 axes, 2 or 3 of type `space`)
 because they do not run the schema. The scene writer, and a validated scene
-read, also resolve each reference that names an image's coordinate system and
-check the transformation against it, and refuse an image no transformation
-links: those need the images, which the scene document does not hold. A
+read, also resolve each reference that names an image's coordinate system
+(`NGFF-SC-007`) and check the transformation against it; the writer also
+refuses an image it is given that no transformation links (`NGFF-CT-042`).
+Those checks need the images, which the scene document does not hold. A
 transformation model refuses parameters that break its own constraints (a
 `mapAxis` that is not a permutation, a repeated `byDimension` output axis)
 when it is built or read. `validate_structural` / `validateStructural`,

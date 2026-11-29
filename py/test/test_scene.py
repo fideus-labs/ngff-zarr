@@ -452,6 +452,17 @@ def test_write_refuses_versions_before_0_6(tmp_path):
         to_ome_zarr(tmp_path / "tiles.ome.zarr", scene, version="0.5")
 
 
+def test_a_validated_read_reports_a_missing_image(tmp_path):
+    import shutil
+
+    _, scene = _tiles_scene()
+    store = tmp_path / "tiles.ome.zarr"
+    to_ome_zarr(store, scene)
+    shutil.rmtree(store / "tile_1")
+    with pytest.raises(ValidationError, match="NGFF-SC-007.*'tile_1'"):
+        from_ome_zarr(store, kind="scene", validate=True)
+
+
 def test_read_validates_references_against_the_store(tmp_path):
     _, scene = _tiles_scene()
     store = tmp_path / "tiles.ome.zarr"

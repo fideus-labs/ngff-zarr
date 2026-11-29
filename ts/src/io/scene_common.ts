@@ -314,21 +314,21 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
         ? scene.images[reference.path]
         : undefined;
       if (image === undefined) {
-        throw new Error(
-          `${where} references image '${reference.path}', which the scene ` +
-            `does not contain; its images are ${JSON.stringify(
+        throw sceneReferenceError(
+          `scene.${where}: references image '${reference.path}', which the ` +
+            `scene does not contain; its images are ${JSON.stringify(
               Object.keys(scene.images).sort(),
-            )}.`,
+            )}`,
         );
       }
       const declared = imageSystems(image);
       const system = declared.find((s) => s.name === reference.name);
       if (system === undefined) {
-        throw new Error(
-          `${where} names coordinate system '${reference.name}' of image ` +
-            `'${reference.path}', which declares ${JSON.stringify(
+        throw sceneReferenceError(
+          `scene.${where}: names coordinate system '${reference.name}' of ` +
+            `image '${reference.path}', which declares ${JSON.stringify(
               declared.map((s) => s.name).sort(),
-            )}.`,
+            )}`,
         );
       }
       systems.push(system);
@@ -393,6 +393,22 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
       },
     ]);
   }
+}
+
+/** Whether `store` holds a group at `path`. */
+async function hasGroup(store: zarr.Readable, path: string): Promise<boolean> {
+  try {
+    await zarr.open(zarr.root(store).resolve(path), { kind: "group" });
+    return true;
+  } catch (error) {
+    if (zarr.isZarritaError(error, "NotFoundError")) return false;
+    throw error;
+  }
+}
+
+/** A scene reference that resolves to no coordinate system of an image. */
+function sceneReferenceError(message: string): ValidationError {
+  return new ValidationError([{ code: "NGFF-SC-007", message, path: "" }]);
 }
 
 /** Serialize a scene's metadata to its `ome.scene` object. */
@@ -528,6 +544,11 @@ export async function readScene(
         // The path comes from the store's own metadata and is joined to
         // the store, so it must not reach outside the scene group.
         checkImagePath(path);
+        if (validate && !(await hasGroup(resolved, path))) {
+          throw sceneReferenceError(
+            `scene: the path '${path}' names no image group`,
+          );
+        }
         images[path] = await readImage(childStore(store, path), {
           validate,
           ...(options.cache !== undefined && { cache: options.cache }),

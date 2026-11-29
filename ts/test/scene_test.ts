@@ -589,6 +589,20 @@ test("a requested version is checked against the stored one", async () => {
   });
 });
 
+test("a validated read reports a missing image", async () => {
+  await withTempDir(async (dir) => {
+    const { scene } = await tilesScene();
+    const store = `${dir}/tiles.ome.zarr`;
+    await toOmeZarr(store, scene);
+    await remove(`${store}/tile_1`, { recursive: true });
+    await assertRejects(
+      () => fromOmeZarr(store, { kind: "scene", validate: true }),
+      Error,
+      "NGFF-SC-007",
+    );
+  });
+});
+
 test("read validates references against the store", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
