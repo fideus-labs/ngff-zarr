@@ -4,7 +4,7 @@
 import numpy as np
 
 from .ngff_image import NgffImage
-from .rfc4 import AnatomicalOrientationValues
+from .rfc4 import AnatomicalOrientation, AnatomicalOrientationValues
 
 
 def decompose_affine_with_shear(affine):
@@ -183,7 +183,11 @@ def nibabel_image_to_ngff_image(
         orientation = {dim: ornt for dim, ornt in zip(["x", "y", "z"], orientation)}
 
         spatial_dims = [dim for dim in dims if dim in ["x", "y", "z"]]
-        axes_orientations = {dim: orientation[dim] for dim in spatial_dims}
+        axes_orientations = {
+            dim: AnatomicalOrientation(value=orientation[dim])
+            for dim in spatial_dims
+            if orientation[dim] is not None
+        }
 
     # Create NgffImage
     ngff_img = NgffImage(
