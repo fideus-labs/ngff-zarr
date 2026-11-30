@@ -13,7 +13,7 @@
  * `py/ngff_zarr/structural_validation.py`.
  */
 
-import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
+import type { Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
 import { buildRootDocument } from "../io/to_ngff_zarr_ozx_common.ts";
 import {
