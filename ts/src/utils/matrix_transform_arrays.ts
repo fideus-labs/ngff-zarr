@@ -19,6 +19,21 @@
 import * as zarr from "zarrita";
 import { bytesOnlyCodecs } from "./codecs.ts";
 import { isPathBelowRoot } from "./store_below.ts";
+import { ValidationError } from "./validate.ts";
+
+/** The rule a missing matrix array breaks, and the one a misshapen one breaks. */
+const MISSING_CODES: Record<string, string> = {
+  affine: "NGFF-CT-023",
+  rotation: "NGFF-CT-028",
+};
+const SHAPE_CODES: Record<string, string> = {
+  affine: "NGFF-CT-024",
+  rotation: "NGFF-CT-029",
+};
+
+function matrixError(code: string, message: string): ValidationError {
+  return new ValidationError([{ code, message, path: "" }]);
+}
 
 /**
  * The group generated matrix arrays are written under, as in the
@@ -458,22 +473,33 @@ export async function resolveMatrixTransforms(
       // shortcut: refuses matrices over 64x64 (63 axes); raise if RFC-3
       // stores need more axes.
       if (array.shape.length !== 2 || array.shape.some((n) => n > 64)) {
-        throw new Error(
-          `expected a 2D matrix of at most 64x64; got shape ${array.shape.join(
-            "x",
-          )}`,
+        throw matrixError(
+          SHAPE_CODES[kind],
+          `${describe(transform)} stores its matrix in the array at '${path}', ` +
+            `expected a 2D matrix of at most 64x64; got shape ${array.shape.join(
+              "x",
+            )}`,
         );
       }
       chunk = await zarr.get(array);
     } catch (error) {
-      throw new Error(
+      if (error instanceof ValidationError) throw error;
+      throw matrixError(
+        MISSING_CODES[kind],
         `${describe(transform)} stores its matrix in the array at '${path}', ` +
           `which could not be read: ${
             error instanceof Error ? error.message : String(error)
           }`,
       );
     }
-    transform[kind] = matrixValues(chunk, transform);
+    try {
+      transform[kind] = matrixValues(chunk, transform);
+    } catch (error) {
+      throw matrixError(
+        SHAPE_CODES[kind],
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
   return resolved;
 }

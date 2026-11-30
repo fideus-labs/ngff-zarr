@@ -31,7 +31,7 @@ from .scene import (
     _resolve_matrices,
     _scene_from_dict,
 )
-from .v06.zarr_metadata import Transform
+from .v06.zarr_metadata import Transform, validate_transform
 
 
 def _is_transformation_document(ome: object) -> bool:
@@ -74,9 +74,9 @@ def _write_transformation(
         )
     store_path = normalize_store(store)
     serialized = [_remove_none_values(transform.to_dict())]
-    from .validate import check_rules
-
-    check_rules({"coordinateTransformations": serialized}, version)
+    # Read back first, so a transform changed after it was built meets its own
+    # constraints again (a mapAxis that is a permutation), then the rules.
+    validate_transform(transform, None, version)
     matrix_arrays, fields = _externalize_matrices([transform], serialized)
     for path in [*fields, *matrix_arrays]:
         _check_image_path(path)

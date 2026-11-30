@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
 import json
+import posixpath
 import warnings
 from dataclasses import dataclass
 from functools import cache
@@ -411,12 +412,14 @@ def _image_problems(
     """``group_problems`` for the image group ``node``, whose rules read the
     matrices it keeps in arrays and the headers of its arrays."""
     attributes = node.attrs.asdict()
-    return schema_problems(attributes, version, path, "image") or rule_problems(
-        _with_references(
-            _with_arrays(_with_matrices(attributes, store, location), node), node
-        ),
-        version,
-        path,
+    if problems := schema_problems(attributes, version, path, "image"):
+        return problems
+    try:
+        attributes = _with_matrices(attributes, store, location)
+    except ValidationError as error:
+        return [Problem(p.code, p.message, path) for p in error.problems]
+    return rule_problems(
+        _with_references(_with_arrays(attributes, node), node), version, path
     )
 
 
@@ -487,7 +490,7 @@ def _field_header(node) -> dict | None:
     """What the field rules read of the field image group ``node``: the axes of
     the coordinate system its first dataset maps to and the shape of that
     dataset's array, or None when ``node`` holds no multiscale image."""
-    attributes = _with_arrays(node.attrs.asdict(), node)
+    attributes = node.attrs.asdict()
     ome = attributes.get("ome", attributes)
     entries = ome.get("multiscales") if isinstance(ome, dict) else None
     if not (isinstance(entries, list) and entries and isinstance(entries[0], dict)):
@@ -497,6 +500,9 @@ def _field_header(node) -> dict | None:
     dataset = datasets[0] if isinstance(datasets, list) and datasets else None
     if not isinstance(dataset, dict):
         return None
+    # Only the first dataset's array is read.
+    first_only = {"multiscales": [{**entry, "datasets": [dataset]}]}
+    dataset = _with_arrays(first_only, node)["multiscales"][0]["datasets"][0]
     transforms = dataset.get("coordinateTransformations")
     first = transforms[0] if isinstance(transforms, list) and transforms else {}
     output = first.get("output") if isinstance(first, dict) else None
@@ -510,7 +516,10 @@ def _field_header(node) -> dict | None:
         # The first dataset names no array: no multiscale image is there.
         return None
     header = dataset.get("array")
-    return {"axes": axes, "shape": header["shape"] if header else None}
+    return {
+        "axes": axes,
+        "shape": header.get("shape") if isinstance(header, dict) else None,
+    }
 
 
 def _group(node, name: str):
@@ -543,7 +552,7 @@ def store_problems(
     attributes = labels.attrs.asdict()
     ome = attributes.get("ome", attributes)
     if not isinstance(ome, dict):
-        return problems
+        return [*problems, Problem("schema", "'ome' is not a JSON object", "labels")]
     names = ome.get("labels")
     groups, intermediate = {}, {}
     for name in names if isinstance(names, list) else []:
@@ -556,7 +565,9 @@ def store_problems(
             if group is not None:
                 intermediate[between] = sorted(group.attrs.asdict())
         label = _group(labels, name)
-        groups[name] = None if label is None else {"datasets": _label_datasets(label)}
+        groups[name] = (
+            None if label is None else {"datasets": _label_datasets(label, name)}
+        )
         if label is not None:
             # A label image implements the multiscales specification.
             path = f"labels/{name}"
@@ -570,16 +581,16 @@ def store_problems(
     return problems + rule_problems(document, version, "labels")
 
 
-def _label_datasets(label) -> int | None:
-    """The number of datasets of the label image group ``label``, when its
-    original image is the image the ``labels`` group belongs to: the default
-    of ``image-label.source.image``."""
+def _label_datasets(label, name: str) -> int | None:
+    """The number of datasets of the label image group ``label``, at
+    ``labels/<name>``, when its original image is the image the ``labels``
+    group belongs to, as the default of ``image-label.source.image`` names it."""
     attributes = label.attrs.asdict()
     ome = attributes.get("ome", attributes)
     image_label = ome.get("image-label") if isinstance(ome, dict) else None
     source = image_label.get("source") if isinstance(image_label, dict) else None
     image = source.get("image") if isinstance(source, dict) else None
-    if image is not None and str(image).rstrip("/") != "../..":
+    if image is not None and posixpath.normpath(f"labels/{name}/{image}") != ".":
         return None
     return _dataset_count(label)
 

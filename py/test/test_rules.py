@@ -108,3 +108,15 @@ def test_a_0_4_group_read_as_a_kind_holds_its_metadata(model):
 
 def test_a_kind_its_version_does_not_define_is_a_problem():
     assert schema_problems({"ome": {"version": "0.5"}}, "0.5", model="scene")
+
+
+def test_a_message_quotes_a_name_the_way_python_repr_does():
+    from ngff_zarr.rules import rule_problems as findings
+
+    axes = [{"name": "a\nb", "type": "space"}] * 2
+    document = {
+        "ome": {"version": "0.5", "multiscales": [{"axes": axes, "datasets": []}]}
+    }
+    assert findings(document, "0.5")[0][1] == (
+        "multiscales[0].axes: the axis name 'a\\nb' is repeated"
+    )

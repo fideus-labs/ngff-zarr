@@ -552,10 +552,25 @@ function* plateFindings(ome: Json): Generator<Finding> {
 /** A JSON value as the Python port's `repr` writes it. */
 function quote(value: unknown): string {
   if (typeof value === "string") {
-    // Python quotes a string that holds a single quote with double quotes.
-    return value.includes("'") && !value.includes('"')
-      ? `"${value}"`
-      : `'${value}'`;
+    // Python quotes a string that holds a single quote with double quotes,
+    // and escapes the backslash, control characters and the quote it uses.
+    const mark = value.includes("'") && !value.includes('"') ? '"' : "'";
+    const escaped = [...value]
+      .map((char) => {
+        if (char === "\\" || char === mark) return `\\${char}`;
+        const named: Record<string, string> = {
+          "\n": "\\n",
+          "\r": "\\r",
+          "\t": "\\t",
+        };
+        if (named[char] !== undefined) return named[char];
+        const code = char.charCodeAt(0);
+        return code < 0x20 || code === 0x7f
+          ? `\\x${code.toString(16).padStart(2, "0")}`
+          : char;
+      })
+      .join("");
+    return `${mark}${escaped}${mark}`;
   }
   if (value === null || value === undefined) return "None";
   if (typeof value === "boolean") return value ? "True" : "False";
@@ -565,6 +580,11 @@ function quote(value: unknown): string {
     return `{${entries.map(([k, v]) => `'${k}': ${quote(v)}`).join(", ")}}`;
   }
   return String(value);
+}
+
+/** Whether `value` is a JSON number. */
+function isNumber(value: unknown): value is number {
+  return typeof value === "number";
 }
 
 /** A JSON value as the Python port's `str` writes it into a message. */
@@ -927,6 +947,7 @@ const KEEPS_COUNT = [
   "rotation",
   "mapAxis",
   "bijection",
+  "displacements",
 ];
 
 /** Whether a step of a sequence has as many output axes as input axes. */
@@ -1196,8 +1217,11 @@ function* dimensionFindings(
     }
   } else if (kind === "byDimension") {
     const items = records(transform.transformations);
+    // An index that is not a number is reported as NZ-CT-001 below.
     const outputs = items.flatMap((item) =>
-      Array.isArray(item.outputAxes) ? (item.outputAxes as number[]) : [],
+      Array.isArray(item.outputAxes)
+        ? (item.outputAxes as unknown[]).filter(isNumber)
+        : [],
     );
     const sorted = [...outputs].sort((a, b) => a - b);
     if (
@@ -1216,9 +1240,9 @@ function* dimensionFindings(
       items.some(
         (item) =>
           Array.isArray(item.inputAxes) &&
-          (item.inputAxes as number[]).some(
-            (axis) => !(axis >= 0 && axis < inputCount),
-          ),
+          (item.inputAxes as unknown[])
+            .filter(isNumber)
+            .some((axis) => !(axis >= 0 && axis < inputCount)),
       )
     ) {
       yield [
@@ -1231,11 +1255,11 @@ function* dimensionFindings(
         const values = item[field];
         if (
           Array.isArray(values) &&
-          !values.every((value) => Number.isInteger(value))
+          !values.every((value) => Number.isInteger(value) && value >= 0)
         ) {
           yield [
             "NZ-CT-001",
-            `${where}.transformations[${index}]: ${field} [${values.join(", ")}] holds an index that is not an integer`,
+            `${where}.transformations[${index}]: ${field} ${quote(values)} holds an index that is not a zero-based integer`,
           ];
         }
       }

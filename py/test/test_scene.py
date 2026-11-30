@@ -413,46 +413,52 @@ def test_scene_with_a_displacement_field_between_two_images(tmp_path):
     ]
 
 
-def test_a_validated_read_checks_the_field_a_scene_names(tmp_path):
+def _warped_tiles(field_path: str = "dfield") -> NgffScene:
+    """The two tiles, the second reached from the first through a field."""
+    _, scene = _tiles_scene()
+    scene.coordinateTransformations.append(
+        Displacements(
+            path=field_path,
+            input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
+            output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
+        )
+    )
+    return scene
+
+
+def _field_of(shape, dims):
+    from ngff_zarr import to_ngff_image
+
+    field = to_ngff_image(np.zeros(shape, np.float32), dims=list(dims))
+    field.axes_types = {"c": "displacement"}
+    return to_multiscales(field, scale_factors=[])
+
+
+@pytest.mark.parametrize(
+    ("shape", "dims", "code"),
+    [
+        # Three displacements for 2D tiles.
+        ((3, 16, 16), "cyx", "NGFF-CT-035"),
+        # A 3D field holds itself together, but the scene joins 2D tiles.
+        ((3, 4, 16, 16), "czyx", "NGFF-CT-033"),
+    ],
+)
+def test_a_scene_field_is_checked_against_the_tiles_it_joins(
+    tmp_path, shape, dims, code
+):
     from ngff_zarr import from_ome_zarr
 
-    _, scene = _tiles_scene()
-    scene.coordinateTransformations.append(
-        Displacements(
-            path="dfield",
-            input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
-            output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
-        )
-    )
     store = tmp_path / "registered.ome.zarr"
-    to_ome_zarr(store / "dfield", _displacement_field(components=3), version="0.6")
-    to_ome_zarr(store, scene, overwrite=False)
+    to_ome_zarr(store / "dfield", _field_of(shape, dims), version="0.6")
+    with pytest.raises(ValidationError, match=code):
+        to_ome_zarr(store, _warped_tiles(), overwrite=False)
 
-    with pytest.raises(ValidationError, match="NGFF-CT-035"):
-        from_ome_zarr(store, kind="scene", validate=True)
-
-
-def test_a_scene_field_is_checked_against_the_images_it_joins(tmp_path):
-    # A 3D field holds itself together, but the scene maps between 2D images.
-    from ngff_zarr import from_ome_zarr, to_ngff_image
-
-    _, scene = _tiles_scene()
-    scene.coordinateTransformations.append(
-        Displacements(
-            path="dfield",
-            input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
-            output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
-        )
-    )
-    field = to_ngff_image(np.zeros((3, 4, 16, 16), np.float32), dims=list("czyx"))
-    field.axes_types = {"c": "displacement"}
-    store = tmp_path / "registered.ome.zarr"
-    to_ome_zarr(
-        store / "dfield", to_multiscales(field, scale_factors=[]), version="0.6"
-    )
-    to_ome_zarr(store, scene, overwrite=False)
-
-    with pytest.raises(ValidationError, match="NGFF-CT-033"):
+    # A field replaced after the scene was written is caught on a validated read.
+    to_ome_zarr(store / "dfield", _field_of((2, 16, 16), "cyx"), version="0.6")
+    to_ome_zarr(store, _warped_tiles(), overwrite=False)
+    assert from_ome_zarr(store, kind="scene", validate=True) is not None
+    to_ome_zarr(store / "dfield", _field_of(shape, dims), version="0.6")
+    with pytest.raises(ValidationError, match=code):
         from_ome_zarr(store, kind="scene", validate=True)
 
 
@@ -627,3 +633,31 @@ def test_scene_axes_may_omit_type_or_carry_long_name():
         "0.6",
     )
     assert [axis.name for axis in systems[0].axes] == ["y", "x"]
+
+
+def test_a_scene_with_a_transformation_from_a_system_to_itself_reads_back(tmp_path):
+    _, scene = _tiles_scene()
+    scene.coordinateTransformations.append(
+        Translation(
+            translation=[1.0, 1.0],
+            input=CoordinateSystemIdentifier(name="world"),
+            output=CoordinateSystemIdentifier(name="world"),
+        )
+    )
+    store = tmp_path / "tiles.ome.zarr"
+    to_ome_zarr(store, scene)
+    assert from_ome_zarr(store, kind="scene", validate=True) is not None
+
+
+def test_an_image_that_breaks_a_rule_stops_the_scene_before_any_write(tmp_path):
+    from ngff_zarr import Omero, OmeroChannel, OmeroWindow
+
+    _, scene = _tiles_scene()
+    window = OmeroWindow(min=0, max=255, start=0, end=255)
+    scene.images["tile_1"].metadata.omero = Omero(
+        channels=[OmeroChannel(color="xyz", window=window)]
+    )
+    store = tmp_path / "tiles.ome.zarr"
+    with pytest.raises(ValidationError, match="NGFF-OM-001"):
+        to_ome_zarr(store, scene)
+    assert not store.exists()

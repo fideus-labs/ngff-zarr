@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assert, assertEquals } from "./_assert.ts";
 import { NGFF_RULES } from "../src/schemas/ngff_rules.ts";
+import { ruleProblems } from "../src/utils/rules.ts";
 import {
   documentVersion,
   groupProblems,
@@ -136,5 +137,20 @@ test("a kind its version does not define is a problem", async () => {
   assert(
     (await schemaProblems(attributes, "0.5", "", "scene")).length > 0,
     "a 0.5 scene must be refused",
+  );
+});
+
+test("a message quotes a name the way Python's repr does", () => {
+  const axes = [
+    { name: "a\nb", type: "space" },
+    { name: "a\nb", type: "space" },
+  ];
+  const [finding] = ruleProblems(
+    { ome: { version: "0.5", multiscales: [{ axes, datasets: [] }] } },
+    "0.5",
+  );
+  assertEquals(
+    finding[1],
+    "multiscales[0].axes: the axis name 'a\\nb' is repeated",
   );
 });

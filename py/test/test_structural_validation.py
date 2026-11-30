@@ -237,3 +237,43 @@ def test_validate_structural_accepts_valid(valid_metadata):
     # Default options (STRICT) and an explicit STRICT both accept the baseline.
     validate_structural(valid_metadata)
     validate_structural(valid_metadata, ValidateOptions(level=ValidationLevel.STRICT))
+
+
+def test_the_deprecated_validators_check_the_rule_table():
+    import warnings
+
+    from ngff_zarr.structural_validation import (
+        ValidateOptions,
+        ValidationLevel,
+        validate_plate,
+        validate_well,
+    )
+    from ngff_zarr.v04.zarr_metadata import (
+        Plate,
+        PlateAcquisition,
+        PlateColumn,
+        PlateRow,
+        PlateWell,
+        Well,
+        WellImage,
+    )
+    from ngff_zarr.validate import ValidationError as ProblemsError
+
+    plate = Plate(
+        columns=[PlateColumn(name="1")],
+        rows=[PlateRow(name="A")],
+        wells=[PlateWell(path="A/1", rowIndex=1, columnIndex=0)],
+        acquisitions=[PlateAcquisition(id=0), PlateAcquisition(id=1)],
+    )
+    well = Well(images=[WellImage(path="0")])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.raises(ProblemsError, match="NGFF-PL-004"):
+            validate_plate(plate)
+        with pytest.raises(ProblemsError, match="NGFF-WL-008"):
+            validate_well(plate, well)
+        schema_only = ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
+        validate_plate(plate, schema_only)
+        validate_well(plate, well, schema_only)
+    with pytest.warns(DeprecationWarning, match="validate_plate is deprecated"):
+        validate_plate(plate, schema_only)

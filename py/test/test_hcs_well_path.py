@@ -160,3 +160,26 @@ def test_a_well_path_stays_inside_the_plate(tmp_path):
             "../outside",
             PlateWell(path="A/1", rowIndex=0, columnIndex=0),
         )
+
+
+def test_an_integral_acquisition_number_is_kept(tmp_path):
+    # JSON Schema counts 1.0 as an integer, so a validated well may hold one.
+    import json
+
+    from ngff_zarr.hcs import HCSWell
+    from ngff_zarr.v04.zarr_metadata import PlateWell
+
+    root = tmp_path / "plate.ome.zarr"
+    well = root / "A" / "1"
+    well.mkdir(parents=True)
+    (root / ".zgroup").write_text(json.dumps({"zarr_format": 2}))
+    (root / "A" / ".zgroup").write_text(json.dumps({"zarr_format": 2}))
+    (well / ".zgroup").write_text(json.dumps({"zarr_format": 2}))
+    images = [{"path": "0", "acquisition": 1.0}]
+    (well / ".zattrs").write_text(json.dumps({"well": {"images": images}}))
+
+    loaded = HCSWell.from_store(
+        str(root), "A/1", PlateWell(path="A/1", rowIndex=0, columnIndex=0)
+    )
+    assert loaded.images[0].acquisition == 1
+    assert isinstance(loaded.images[0].acquisition, int)

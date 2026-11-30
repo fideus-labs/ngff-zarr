@@ -32,6 +32,11 @@ _MATRIX_TYPES = frozenset({"rotation", "affine"})
 _NODE_NAME_CHARACTERS = re.compile(r"[A-Za-z0-9._-]+")
 
 
+#: The rule a missing matrix array breaks, and the one a misshapen one breaks.
+_MISSING_CODES = {"affine": "NGFF-CT-023", "rotation": "NGFF-CT-028"}
+_SHAPE_CODES = {"affine": "NGFF-CT-024", "rotation": "NGFF-CT-029"}
+
+
 def iter_transforms(transforms: Iterable | None) -> Iterator[dict]:
     """Every transformation in ``transforms``, depth first in document order,
     the wrappers before what they hold: ``sequence`` and ``byDimension`` items,
@@ -327,6 +332,7 @@ def resolve_matrix_transforms(
         ZarristaError = OSError
 
     from ._zarrista_utils import open_lazy_array
+    from .validate import Problem, ValidationError
 
     resolved = copy.deepcopy(transforms)
     for transform in _iter_matrix_transforms(resolved):
@@ -342,9 +348,14 @@ def resolve_matrix_transforms(
         try:
             values = open_lazy_array(store, location).compute()
         except (OSError, KeyError, ValueError, ZarristaError) as error:
-            raise ValueError(
+            message = (
                 f"{_describe(transform)} stores its matrix in the array at "
                 f"'{path}', which could not be read: {error}"
-            ) from error
-        transform[kind] = _matrix(values, transform).tolist()
+            )
+            raise ValidationError([Problem(_MISSING_CODES[kind], message)]) from error
+        try:
+            transform[kind] = _matrix(values, transform).tolist()
+        except ValueError as error:
+            problem = Problem(_SHAPE_CODES[kind], str(error))
+            raise ValidationError([problem]) from error
     return resolved

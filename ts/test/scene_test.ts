@@ -354,64 +354,93 @@ test("write refuses transforms the reader rejects", async () => {
   });
 });
 
-test("a validated read checks the field a scene names", async () => {
+/** The two tiles, the second reached from the first through a field. */
+async function warpedTiles(): Promise<NgffScene> {
+  const { scene } = await tilesScene();
+  scene.coordinateTransformations.push({
+    type: "displacements",
+    path: "dfield",
+    input: { path: "tile_0", name: "intrinsic" },
+    output: { path: "tile_1", name: "intrinsic" },
+  } as Displacements);
+  return scene;
+}
+
+async function writeField(
+  store: string,
+  shape: number[],
+  dims: string[],
+): Promise<void> {
+  // A field of another shape replaces the old one whole.
+  await remove(`${store}/dfield`, { recursive: true }).catch(() => undefined);
+  const field = await toNgffImage(
+    new Float32Array(shape.reduce((a, b) => a * b, 1)),
+    { dims, shape, axesTypes: { c: "displacement" } },
+  );
+  await toOmeZarr(
+    `${store}/dfield`,
+    await toMultiscales(field, { scaleFactors: [] }),
+    { version: "0.6" },
+  );
+}
+
+for (const [shape, dims, code] of [
+  // Three displacements for 2D tiles.
+  [[3, 16, 16], ["c", "y", "x"], "NGFF-CT-035"],
+  // A 3D field holds itself together, but the scene joins 2D tiles.
+  [[3, 4, 16, 16], ["c", "z", "y", "x"], "NGFF-CT-033"],
+] as [number[], string[], string][]) {
+  test(`a scene field is checked against the tiles it joins: ${code}`, async () => {
+    await withTempDir(async (dir) => {
+      const store = `${dir}/registered.ome.zarr`;
+      await writeField(store, shape, dims);
+      await assertRejects(
+        async () => toOmeZarr(store, await warpedTiles(), { overwrite: false }),
+        Error,
+        code,
+      );
+
+      // A field replaced after the scene was written is caught on a
+      // validated read.
+      await writeField(store, [2, 16, 16], ["c", "y", "x"]);
+      await toOmeZarr(store, await warpedTiles(), { overwrite: false });
+      await fromOmeZarr(store, { kind: "scene", validate: true });
+      await writeField(store, shape, dims);
+      await assertRejects(
+        () => fromOmeZarr(store, { kind: "scene", validate: true }),
+        Error,
+        code,
+      );
+    });
+  });
+}
+
+test("a scene with a transformation from a system to itself reads back", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
     scene.coordinateTransformations.push({
-      type: "displacements",
-      path: "dfield",
-      input: { path: "tile_0", name: "intrinsic" },
-      output: { path: "tile_1", name: "intrinsic" },
-    } as Displacements);
-    const store = `${dir}/registered.ome.zarr`;
-    const field = await toNgffImage(new Float32Array(3 * 16 * 16), {
-      dims: ["c", "y", "x"],
-      shape: [3, 16, 16],
-      axesTypes: { c: "displacement" },
+      type: "translation",
+      translation: [1, 1],
+      input: { name: "world" },
+      output: { name: "world" },
     });
-    await toOmeZarr(
-      `${store}/dfield`,
-      await toMultiscales(field, { scaleFactors: [] }),
-      { version: "0.6" },
-    );
-    await toOmeZarr(store, scene, { overwrite: false });
-
-    await assertRejects(
-      () => fromOmeZarr(store, { kind: "scene", validate: true }),
-      Error,
-      "NGFF-CT-035",
-    );
+    const store = `${dir}/tiles.ome.zarr`;
+    await toOmeZarr(store, scene);
+    await fromOmeZarr(store, { kind: "scene", validate: true });
   });
 });
 
-test("a scene field is checked against the images it joins", async () => {
-  // A 3D field holds itself together, but the scene maps between 2D images.
+test("an image that breaks a rule stops the scene before any write", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
-    scene.coordinateTransformations.push({
-      type: "displacements",
-      path: "dfield",
-      input: { path: "tile_0", name: "intrinsic" },
-      output: { path: "tile_1", name: "intrinsic" },
-    } as Displacements);
-    const store = `${dir}/registered.ome.zarr`;
-    const field = await toNgffImage(new Float32Array(3 * 4 * 16 * 16), {
-      dims: ["c", "z", "y", "x"],
-      shape: [3, 4, 16, 16],
-      axesTypes: { c: "displacement" },
-    });
-    await toOmeZarr(
-      `${store}/dfield`,
-      await toMultiscales(field, { scaleFactors: [] }),
-      { version: "0.6" },
-    );
-    await toOmeZarr(store, scene, { overwrite: false });
-
-    await assertRejects(
-      () => fromOmeZarr(store, { kind: "scene", validate: true }),
-      Error,
-      "NGFF-CT-033",
-    );
+    scene.images.tile_1.metadata.omero = {
+      channels: [
+        { color: "xyz", window: { min: 0, max: 255, start: 0, end: 255 } },
+      ],
+    };
+    const store = `${dir}/tiles.ome.zarr`;
+    await assertRejects(() => toOmeZarr(store, scene), Error, "NGFF-OM-001");
+    await assertRejects(() => stat(store), Error, "ENOENT");
   });
 });
 

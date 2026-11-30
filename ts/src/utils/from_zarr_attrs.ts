@@ -540,7 +540,26 @@ export async function fromZarrAttrsV06(
     );
   }
 
-  const coordinateSystems: CoordinateSystem[] = coordinateSystemsRaw.map(
+  // The intrinsic coordinate system is the one the datasets map to. It goes
+  // first, where the in-memory model and the writer keep it.
+  const storedDatasets = Array.isArray(entry.datasets) ? entry.datasets : [];
+  const firstTransform = (
+    storedDatasets[0] as { coordinateTransformations?: unknown[] } | undefined
+  )?.coordinateTransformations?.[0] as
+    | { output?: { name?: unknown } }
+    | undefined;
+  const intrinsicIndex = Math.max(
+    0,
+    coordinateSystemsRaw.findIndex(
+      (cs) => cs.name === firstTransform?.output?.name,
+    ),
+  );
+  const orderedRaw = [
+    coordinateSystemsRaw[intrinsicIndex],
+    ...coordinateSystemsRaw.filter((_, index) => index !== intrinsicIndex),
+  ];
+
+  const coordinateSystems: CoordinateSystem[] = orderedRaw.map(
     (cs, csIndex) => {
       // Guard the untrusted-input boundary: a missing/non-array `axes` would
       // otherwise surface as a generic `.map` TypeError rather than a clear
@@ -576,10 +595,10 @@ export async function fromZarrAttrsV06(
   );
   const coordinateSystemNames = coordinateSystems.map((cs) => cs.name);
 
-  // The intrinsic coordinate system (the first one) backs the multiscale image
-  // dimensions, units, and anatomical orientations.
+  // The intrinsic coordinate system backs the multiscale image dimensions,
+  // units, and anatomical orientations.
   const intrinsic = coordinateSystems[0];
-  const intrinsicRawAxes = coordinateSystemsRaw[0].axes as Array<
+  const intrinsicRawAxes = orderedRaw[0].axes as Array<
     Record<string, unknown> | string
   >;
   const dims = intrinsic.axes.map((axis) => String(axis.name));

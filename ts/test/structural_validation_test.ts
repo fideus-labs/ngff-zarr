@@ -23,8 +23,10 @@ import { assertEquals, assertInstanceOf, assertThrows } from "./_assert.ts";
 import {
   SpecRule,
   validateAxisCount,
+  validatePlate,
   validateSpatialAxisOrder,
   validateStructural,
+  validateWell,
   ValidationError,
   ValidationLevel,
 } from "../src/utils/structural_validation.ts";
@@ -251,4 +253,20 @@ test("a v0.6 array coordinate system needs no space axis", () => {
     SpecRule.AxisOrder,
     "multiscales[0].axes",
   );
+});
+
+test("the deprecated validators check the rule table", () => {
+  const plate = {
+    columns: [{ name: "1" }],
+    rows: [{ name: "A" }],
+    wells: [{ path: "A/1", rowIndex: 1, columnIndex: 0 }],
+    acquisitions: [{ id: 0 }, { id: 1 }],
+    version: "0.4",
+  };
+  const well = { images: [{ path: "0" }], version: "0.4" };
+  assertThrows(() => validatePlate(plate), Error, "NGFF-PL-004");
+  assertThrows(() => validateWell(plate, well), Error, "NGFF-WL-008");
+  const schemaOnly = { level: ValidationLevel.SchemaOnly };
+  validatePlate(plate, schemaOnly);
+  validateWell(plate, well, schemaOnly);
 });

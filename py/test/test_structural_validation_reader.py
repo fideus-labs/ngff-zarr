@@ -303,3 +303,50 @@ def test_an_intermediate_label_group_with_metadata_is_refused(tmp_path):
     organs.attrs["ome"] = {"version": "0.5"}
     with pytest.raises(MetadataValidationError, match="NZ-LB-001"):
         from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_labels_group_whose_ome_is_not_an_object_is_refused(tmp_path):
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    zarr.open_group(f"{store}/labels", mode="a").attrs["ome"] = []
+    with pytest.raises(MetadataValidationError, match="'ome' is not a JSON object"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_nested_label_naming_the_image_by_another_path_is_counted(tmp_path):
+    # labels/organs/liver reaches the image with three steps up.
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    label = _add_label(store, "organs/liver", "0.5")
+    zarr.open_group(f"{store}/labels/organs", mode="a")
+    _edit_ome(label, lambda ome: ome["multiscales"][0]["datasets"].pop())
+    _edit_ome(
+        label,
+        lambda ome: ome.update({"image-label": {"source": {"image": "../../../"}}}),
+    )
+    with pytest.raises(MetadataValidationError, match="NGFF-IL-002"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_missing_matrix_array_is_a_coded_problem(tmp_path):
+    store = str(tmp_path / "v06.zarr")
+    to_ngff_zarr(store, to_multiscales(np.zeros((16, 16), "uint8"), [2]), version="0.6")
+
+    def rotate(ome):
+        entry = ome["multiscales"][0]
+        entry["coordinateSystems"].append(
+            {"name": "turned", "axes": entry["coordinateSystems"][0]["axes"]}
+        )
+        entry["coordinateTransformations"] = [
+            {
+                "type": "rotation",
+                "path": "coordinateTransformations/missing",
+                "input": {"name": "intrinsic"},
+                "output": {"name": "turned"},
+            }
+        ]
+
+    _edit_ome(store, rotate)
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-028"):
+        from_ngff_zarr(store, validate=True)

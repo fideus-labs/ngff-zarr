@@ -51,6 +51,7 @@ import {
   checkMatrixDestinations,
   externalizeMatrixTransforms,
   type MatrixArrays,
+  iterTransforms,
   namedMatrixPaths,
   resolveMatrixTransforms,
   writeMatrixArrays,
@@ -65,6 +66,7 @@ import type { ChunkCache } from "../utils/worker_pool.ts";
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import {
   checkRules,
+  fieldHeader,
   fieldHeaders,
   ruleProblems,
   schemaProblems,
@@ -72,6 +74,7 @@ import {
 } from "../utils/validate.ts";
 import {
   type ArrayWriterFactory,
+  buildRootDocument,
   countMultiscalesWrites,
   DEFAULT_OZX_CHUNKS_PER_SHARD,
   gateAxisViews,
@@ -345,7 +348,7 @@ export function checkScene(
     // its ends apart when both refer to systems that share a name.
     const where = `coordinateTransformations[${index}]`;
     let names = [transform.input!.name!, transform.output!.name!];
-    if (names[0] === names[1] && systems[0] !== systems[1]) {
+    if (names[0] === names[1]) {
       names = ["input", "output"];
     }
     const probe = {
@@ -604,6 +607,32 @@ export function readVersion(
   return requested ?? detected;
 }
 
+/**
+ * The header of each field image the scene's transformations name that
+ * `store` already holds, by path.
+ */
+async function storedFieldHeaders(
+  store: zarr.Mutable,
+  document: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const headers: Record<string, unknown> = Object.create(null);
+  for (const transform of iterTransforms(document.coordinateTransformations)) {
+    const path = transform.path;
+    if (
+      (transform.type !== "coordinates" &&
+        transform.type !== "displacements") ||
+      !isPathBelowRoot(path) ||
+      (await store.get(`/${path}/zarr.json`)) === undefined
+    ) {
+      continue;
+    }
+    headers[path] = await fieldHeader(
+      await zarr.open(zarr.root(store).resolve(path), { kind: "group" }),
+    );
+  }
+  return headers;
+}
+
 /** Whether `rootAttrs` is the root document of a scene group. */
 export function hasSceneMetadata(rootAttrs: Record<string, unknown>): boolean {
   return isRecord(rootAttrs.ome) && "scene" in rootAttrs.ome;
@@ -640,11 +669,17 @@ export async function writeSceneToStore(
     );
   }
   const document = sceneToOmeValue(scene);
-  checkRules({ ome: { scene: document } }, version);
-  checkScene(scene, version);
+  // Nothing is written until the scene, the fields it names and each image
+  // pass the checks a validated read runs.
+  const fields = await storedFieldHeaders(store, document);
+  checkRules({ ome: { scene: document, fields } }, version);
+  checkScene(scene, version, fields);
+  for (const multiscales of Object.values(scene.images)) {
+    buildRootDocument(multiscales.metadata, version as OzxVersion);
+  }
   // The matrices go to arrays below the scene group, as an image's do; the
   // images and the fields claim their paths first.
-  const { matrixArrays, fields } = externalizeMatrices(
+  const { matrixArrays, fields: fieldNodes } = externalizeMatrices(
     scene.coordinateTransformations,
     document.coordinateTransformations,
     Object.keys(scene.images),
@@ -652,18 +687,18 @@ export async function writeSceneToStore(
   // A field transformation points at a node of the store, which the scene
   // writer does not produce: it has to be there already, so it is written
   // first and the scene keeps it.
-  for (const path of [...fields, ...matrixArrays.keys()]) {
+  for (const path of [...fieldNodes, ...matrixArrays.keys()]) {
     checkImagePath(path);
   }
-  if (fields.length > 0 && (options.overwrite ?? true)) {
+  if (fieldNodes.length > 0 && (options.overwrite ?? true)) {
     throw new Error(
       `The scene's transformations reference the nodes ${JSON.stringify(
-        fields,
+        fieldNodes,
       )}; write those first with toOmeZarr() below the scene's store, then ` +
         "the scene with overwrite: false so they are kept.",
     );
   }
-  for (const path of fields) {
+  for (const path of fieldNodes) {
     if ((await store.get(`/${path}/zarr.json`)) === undefined) {
       throw new Error(
         `The scene's transformations reference '${path}', which the store ` +
@@ -706,7 +741,7 @@ export async function writeSceneToStore(
   await zarr.create(root, { attributes });
 
   const nodePaths = new Set<string>([
-    ...(await storedNodePaths(store, root, fields)),
+    ...(await storedNodePaths(store, root, fieldNodes)),
     ...datasetNodePaths([...matrixArrays.keys()]),
   ]);
   const ensureAncestors = async (path: string): Promise<void> => {

@@ -644,3 +644,114 @@ test("a reference to a system the label does not declare is refused", async () =
     "NGFF-CT-013",
   );
 });
+
+test("a labels group whose ome is not an object is refused", async () => {
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  await zarr.create(zarr.root(store).resolve("labels"), {
+    attributes: { ome: [] },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "'ome' is not a JSON object",
+  );
+});
+
+test("a nested label naming the image by another path is counted", async () => {
+  // labels/organs/liver reaches the image with three steps up.
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  await zarr.create(zarr.root(store).resolve("labels/organs"));
+  await addLabel(store, "organs/liver");
+  const label = buildValidImageMetadataV05();
+  (label.datasets as unknown[]).splice(1);
+  await zarr.create(zarr.root(store).resolve("labels/organs/liver"), {
+    attributes: {
+      ome: {
+        version: "0.5",
+        multiscales: [label],
+        "image-label": { source: { image: "../../../" } },
+      },
+    },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-IL-002",
+  );
+});
+
+/** A 0.6 store of one 16 x 16 dataset whose entry `edit` changes. */
+async function createImageStoreV06(
+  edit: (entry: Record<string, unknown>) => void,
+): Promise<MemoryStore> {
+  const axes = [
+    { name: "y", type: "space" },
+    { name: "x", type: "space" },
+  ];
+  const entry: Record<string, unknown> = {
+    coordinateSystems: [{ name: "intrinsic", axes }],
+    datasets: [
+      {
+        path: "0",
+        coordinateTransformations: [
+          {
+            type: "scale",
+            scale: [1, 1],
+            input: { path: "0" },
+            output: { name: "intrinsic" },
+          },
+        ],
+      },
+    ],
+  };
+  edit(entry);
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.6", multiscales: [entry] } },
+  });
+  await zarr.create(root.resolve("0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+    dimensionNames: ["y", "x"],
+  });
+  return store;
+}
+
+test("a missing matrix array is a coded problem", async () => {
+  const store = await createImageStoreV06((entry) => {
+    const systems = entry.coordinateSystems as Record<string, unknown>[];
+    systems.push({ name: "turned", axes: systems[0].axes });
+    entry.coordinateTransformations = [
+      {
+        type: "rotation",
+        path: "coordinateTransformations/missing",
+        input: { name: "intrinsic" },
+        output: { name: "turned" },
+      },
+    ];
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-028",
+  );
+});
+
+test("the intrinsic system is the one the datasets map to", async () => {
+  const store = await createImageStoreV06((entry) => {
+    const systems = entry.coordinateSystems as Record<string, unknown>[];
+    systems.unshift({
+      name: "moving",
+      axes: [
+        { name: "a", type: "space" },
+        { name: "b", type: "space" },
+      ],
+    });
+  });
+  const read = await fromOmeZarr(store);
+  assertEquals(read.metadata.coordinateSystems?.[0].name, "intrinsic");
+  assertEquals(read.images[0].dims, ["y", "x"]);
+});

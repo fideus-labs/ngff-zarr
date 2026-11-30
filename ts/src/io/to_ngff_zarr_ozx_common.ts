@@ -197,7 +197,13 @@ export function buildRootDocument(
     const v09Entry = buildV06MultiscalesEntry(metadata, processedAxes);
     // The rules read the matrices inline, before they move to arrays.
     checkRules(
-      { ome: { version: NgffVersion.V09dev1, multiscales: [v09Entry] } },
+      {
+        ome: {
+          version: NgffVersion.V09dev1,
+          multiscales: [v09Entry],
+          ...(metadata.omero && { omero: metadata.omero }),
+        },
+      },
       version,
     );
     const matrixArrays = externalizeMatrixTransforms(
@@ -220,7 +226,13 @@ export function buildRootDocument(
     const v06Entry = buildV06MultiscalesEntry(metadata, processedAxes);
     // The rules read the matrices inline, before they move to arrays.
     checkRules(
-      { ome: { version: V06_ONDISK_VERSION, multiscales: [v06Entry] } },
+      {
+        ome: {
+          version: V06_ONDISK_VERSION,
+          multiscales: [v06Entry],
+          ...(metadata.omero && { omero: metadata.omero }),
+        },
+      },
       version,
     );
     const matrixArrays = externalizeMatrixTransforms(

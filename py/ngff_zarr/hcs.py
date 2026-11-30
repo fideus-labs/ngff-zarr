@@ -282,8 +282,12 @@ class HCSWell:
                     if isinstance(path, str):
                         image = WellImage(
                             path=path,
-                            acquisition=acquisition
-                            if isinstance(acquisition, int)
+                            # JSON Schema counts a number such as 1.0 as an
+                            # integer, so a validated well may hold one.
+                            acquisition=int(acquisition)
+                            if isinstance(acquisition, (int, float))
+                            and not isinstance(acquisition, bool)
+                            and float(acquisition).is_integer()
                             else None,
                         )
                         images.append(image)

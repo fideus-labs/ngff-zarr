@@ -25,6 +25,7 @@ from ._matrix_transform_arrays import (
     check_matrix_destinations,
     externalize_matrix_transforms,
     is_path_below_root,
+    iter_transforms,
     resolve_matrix_transforms,
     stored_matrix_paths,
     write_matrix_arrays,
@@ -231,7 +232,7 @@ def _check_scene(
         # names its ends apart when both refer to systems that share a name.
         where = f"coordinateTransformations[{index}]"
         names = [transform.input.name, transform.output.name]
-        if names[0] == names[1] and systems[0] is not systems[1]:
+        if names[0] == names[1]:
             names = ["input", "output"]
         probe = copy.copy(transform)
         probe.input = CoordinateSystemIdentifier(name=names[0])
@@ -271,6 +272,25 @@ def _check_scene(
     if unlinked := sorted(set(scene.images) - referenced):
         message = f"scene: no transformation links the images {unlinked}"
         raise ValidationError([Problem("NGFF-CT-042", message)])
+
+
+def _stored_field_headers(store_path, document: dict[str, Any]) -> dict:
+    """The header of each field image the scene's transformations name that
+    the store at ``store_path`` already holds, by path."""
+    from .from_ngff_zarr import _open_root_node
+    from .validate import _field_header
+
+    headers = {}
+    for transform in iter_transforms(document.get("coordinateTransformations")):
+        path = transform.get("path")
+        if transform.get("type") not in ("coordinates", "displacements"):
+            continue
+        if not is_path_below_root(path):
+            continue
+        location = store_path.joinpath(*path.split("/"))
+        if (location / "zarr.json").exists():
+            headers[path] = _field_header(_open_root_node(str(location), None))
+    return headers
 
 
 def _scene_to_dict(scene: NgffScene) -> dict[str, Any]:
@@ -380,11 +400,23 @@ def _write_scene(
             f"Scene metadata is defined from OME-Zarr 0.6; got version {version!r}."
         )
     document = _scene_to_dict(scene)
+    from .to_ngff_zarr import (
+        _gate_top_level_transforms,
+        _multiscales_entry,
+        _prepare_metadata,
+    )
     from .validate import check_rules
 
-    check_rules({"ome": {"scene": document}}, version)
-    _check_scene(scene, version)
     store_path = normalize_store(store)
+    # Nothing is written until the scene, the fields it names and each image
+    # pass the checks a validated read runs.
+    fields = _stored_field_headers(store_path, document)
+    check_rules({"ome": {"scene": document, "fields": fields}}, version)
+    _check_scene(scene, version, fields)
+    for multiscales in scene.images.values():
+        metadata, _, _ = _prepare_metadata(multiscales, version)
+        _gate_top_level_transforms(multiscales.metadata, metadata, version)
+        _multiscales_entry(metadata, version)
     # The matrices go to arrays below the scene group, as an image's do; the
     # images and the fields claim their paths first.
     matrix_arrays, fields = _externalize_matrices(

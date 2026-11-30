@@ -400,16 +400,19 @@ async function imageProblems(
 ): Promise<Problem[]> {
   const attributes = node.attrs as Record<string, unknown>;
   const problems = await schemaProblems(attributes, version, path, "image");
-  return problems.length > 0
-    ? problems
-    : ruleProblems(
-        await withReferences(
-          await withArrays(await withMatrices(attributes, node), node),
-          node,
-        ),
-        version,
-        path,
-      );
+  if (problems.length > 0) return problems;
+  let resolved;
+  try {
+    resolved = await withMatrices(attributes, node);
+  } catch (error) {
+    if (!(error instanceof ValidationError)) throw error;
+    return error.problems.map((problem) => ({ ...problem, path }));
+  }
+  return ruleProblems(
+    await withReferences(await withArrays(resolved, node), node),
+    version,
+    path,
+  );
 }
 
 /**
@@ -521,18 +524,26 @@ export async function fieldHeaders(
  * coordinate system its first dataset maps to and the shape of that dataset's
  * array, or null when `node` holds no multiscale image.
  */
-async function fieldHeader(
+export async function fieldHeader(
   node: zarr.Group<zarr.Readable>,
 ): Promise<Record<string, unknown> | null> {
-  const attributes = await withArrays(
-    node.attrs as Record<string, unknown>,
-    node,
-  );
+  const attributes = node.attrs as Record<string, unknown>;
   const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
   const entry = Array.isArray(ome.multiscales) ? ome.multiscales[0] : undefined;
   if (!isRecord(entry)) return null;
-  const dataset = Array.isArray(entry.datasets) ? entry.datasets[0] : undefined;
-  if (!isRecord(dataset)) return null;
+  const stored = Array.isArray(entry.datasets) ? entry.datasets[0] : undefined;
+  if (!isRecord(stored)) return null;
+  // Only the first dataset's array is read.
+  const firstOnly = await withArrays(
+    { multiscales: [{ ...entry, datasets: [stored] }] },
+    node,
+  );
+  const dataset = (
+    (firstOnly.multiscales as Record<string, unknown>[])[0].datasets as Record<
+      string,
+      unknown
+    >[]
+  )[0];
   const transforms = dataset.coordinateTransformations;
   const first = Array.isArray(transforms) ? transforms[0] : undefined;
   const output = isRecord(first) ? first.output : undefined;
@@ -582,6 +593,12 @@ export async function storeProblems(
     return problems;
   }
   const attributes = labels.attrs as Record<string, unknown>;
+  if ("ome" in attributes && !isRecord(attributes.ome)) {
+    return [
+      ...problems,
+      { code: "schema", message: "'ome' is not a JSON object", path: "labels" },
+    ];
+  }
   const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
   const names = ome.labels;
   // No prototype, so a name such as `__proto__` is a key like any other.
@@ -601,7 +618,7 @@ export async function storeProblems(
     }
     const label = await group(labels, name);
     groups[name] =
-      label === undefined ? null : { datasets: labelDatasets(label) };
+      label === undefined ? null : { datasets: labelDatasets(label, name) };
     if (label !== undefined) {
       problems.push(...(await imageProblems(label, version, `labels/${name}`)));
     }
@@ -616,20 +633,37 @@ export async function storeProblems(
 }
 
 /**
- * The number of datasets of the label image group `label`, when its original
- * image is the image the `labels` group belongs to: the default of
- * `image-label.source.image`.
+ * The number of datasets of the label image group `label`, at
+ * `labels/<name>`, when its original image is the image the `labels` group
+ * belongs to, as the default of `image-label.source.image` names it.
  */
-function labelDatasets(label: zarr.Group<zarr.Readable>): number | null {
+function labelDatasets(
+  label: zarr.Group<zarr.Readable>,
+  name: string,
+): number | null {
   const attributes = label.attrs as Record<string, unknown>;
   const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
   const imageLabel = ome["image-label"];
   const source = isRecord(imageLabel) ? imageLabel.source : undefined;
   const image = isRecord(source) ? source.image : undefined;
-  if (image !== undefined && String(image).replace(/\/+$/, "") !== "../..") {
+  if (
+    image !== undefined &&
+    normalize(`labels/${name}/${String(image)}`) !== "."
+  ) {
     return null;
   }
   return datasetCount(label);
+}
+
+/** A relative path with its "." and ".." parts resolved, as `posixpath.normpath`. */
+function normalize(path: string): string {
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === ".." && parts.length > 0 && parts.at(-1) !== "..") parts.pop();
+    else parts.push(part);
+  }
+  return parts.join("/") || ".";
 }
 
 /** The number of datasets of the first multiscales entry of `node`. */

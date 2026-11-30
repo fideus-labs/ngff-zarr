@@ -1,248 +1,181 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 /**
- * End-to-end demo of OME-Zarr v0.4 structural validation.
+ * End-to-end demo of OME-Zarr metadata validation.
  *
- * Proves {@link validateStructural} works on hand-built {@link Metadata}
- * objects with no network access and no test fixtures.
+ * Proves {@link validate} works on hand-built OME-Zarr 0.5 group attributes
+ * with no network access and no test fixtures.
  *
- * It first builds a fully valid `[c, y, x]` two-level multiscales metadata and
- * confirms it passes. It then builds a deliberately broken copy for each
- * image-metadata rule `validateStructural` enforces over plain multiscales
- * metadata -- axis count, axis type, axis order, scale-vector length,
- * per-level coordinate-transform ordering, dataset ordering, and OMERO channel
- * color -- each mutating a single field, and confirms `validateStructural`
- * raises the expected {@link SpecRule}, printing the caught rule identifier,
- * location, and message for each.
- *
- * Out of this demo's scope: the two RFC 4 anatomical-orientation rules and the
- * two HCS plate/well rules (in the rule table, checked by a validated HCS
- * read).
+ * It first builds a valid `[c, y, x]` two-level multiscales document and
+ * confirms it passes. It then builds a broken copy for several rules, each
+ * changing a single field, and confirms `validate` raises a
+ * {@link ValidationError} that lists the expected problem code: `schema` for
+ * the official JSON Schema, `NGFF-...` for the rule table.
  *
  * Run from the `ts/` directory:
  *
  *     node examples/validate_structural_demo.ts
  *
- * The process exits non-zero if the valid metadata is rejected, if any broken
- * copy fails to raise, or if a raised rule does not match the expected one, so
- * the script doubles as a self-checking smoke test.
+ * The process exits non-zero if the valid document is rejected, if a broken
+ * copy is accepted, or if the expected code is missing, so the script doubles
+ * as a self-checking smoke test.
  */
 
-import {
-  SpecRule,
-  validateStructural,
-  ValidationError,
-} from "../src/utils/structural_validation.ts";
-import {
-  createScale,
-  createTranslation,
-  type Metadata,
-} from "../src/types/zarr_metadata.ts";
+import { validate, ValidationError } from "../src/utils/validate.ts";
 
-/**
- * Return a fully valid v0.4 `[c, y, x]` two-level multiscales metadata.
- *
- * Three axes (one channel, two space); two datasets, each with a single
- * length-3 `scale`; the second level is coarser (larger spatial scale) than
- * the first, as the spec requires. A fresh object is returned on each call so
- * callers may mutate one field to construct an invalid case in isolation.
- */
-function buildValidMetadata(): Metadata {
+type Entry = {
+  axes: { name: string; type: string }[];
+  datasets: { path: string; coordinateTransformations: unknown[] }[];
+};
+type Document = { ome: { multiscales: Entry[]; [key: string]: unknown } };
+
+/** A valid OME-Zarr 0.5 `[c, y, x]` two-level multiscales document. */
+function buildValidDocument(): Document {
   return {
-    axes: [
-      { name: "c", type: "channel", unit: undefined },
-      { name: "y", type: "space", unit: undefined },
-      { name: "x", type: "space", unit: undefined },
-    ],
-    datasets: [
-      {
-        path: "0",
-        coordinateTransformations: [createScale([1.0, 1.0, 1.0])],
-      },
-      {
-        path: "1",
-        coordinateTransformations: [createScale([1.0, 2.0, 2.0])],
-      },
-    ],
-    coordinateTransformations: undefined,
-    omero: undefined,
-    name: "image",
-    version: "0.4",
+    ome: {
+      version: "0.5",
+      multiscales: [
+        {
+          axes: [
+            { name: "c", type: "channel" },
+            { name: "y", type: "space" },
+            { name: "x", type: "space" },
+          ],
+          datasets: [
+            {
+              path: "0",
+              coordinateTransformations: [
+                { type: "scale", scale: [1.0, 1.0, 1.0] },
+              ],
+            },
+            {
+              path: "1",
+              coordinateTransformations: [
+                { type: "scale", scale: [1.0, 2.0, 2.0] },
+              ],
+            },
+          ],
+        },
+      ],
+    },
   };
 }
 
-/** One deliberately broken metadata copy and the rule it should violate. */
+/** One broken copy of the document and the code it should raise. */
 interface InvalidCase {
-  /** Human-readable description of the mutation. */
   label: string;
-  /** The {@link SpecRule} the orchestrator is expected to raise first. */
-  expectedRule: SpecRule;
-  /** The broken metadata to validate. */
-  metadata: Metadata;
+  expectedCode: string;
+  document: Document;
 }
 
-/**
- * Build one broken copy for each image-metadata rule the demo covers.
- *
- * Each case mutates exactly one field of the valid baseline so that the named
- * rule is the first (and only) one violated, given the orchestrator's
- * fail-fast spec-MUST ordering. The RFC 4 orientation rules and the HCS
- * plate/well rules are out of scope; see the module-level comment.
- */
 function buildInvalidCases(): InvalidCase[] {
   const cases: InvalidCase[] = [];
-
-  // Six axes: the count is outside the permitted 2..=5 range.
-  let metadata = buildValidMetadata();
-  metadata.axes = [
-    { name: "t", type: "time", unit: undefined },
-    { name: "c", type: "channel", unit: undefined },
-    { name: "z", type: "space", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-  ];
-  cases.push({
-    label: "six axes (count out of 2..=5)",
-    expectedRule: SpecRule.AxisCount,
-    metadata,
-  });
-
-  // Two channel axes: at most one is permitted.
-  metadata = buildValidMetadata();
-  metadata.axes = [
-    { name: "c", type: "channel", unit: undefined },
-    { name: "c", type: "channel", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-  ];
-  cases.push({
-    label: "two channel axes",
-    expectedRule: SpecRule.AxisType,
-    metadata,
-  });
-
-  // Spatial axes in (x, y) order: names must be a suffix of (z, y, x).
-  metadata = buildValidMetadata();
-  metadata.axes = [
-    { name: "c", type: "channel", unit: undefined },
-    { name: "x", type: "space", unit: undefined },
-    { name: "y", type: "space", unit: undefined },
-  ];
-  cases.push({
-    label: "spatial axes in x, y order",
-    expectedRule: SpecRule.AxisOrder,
-    metadata,
-  });
-
-  // A dataset scale vector of length 2 against 3 axes.
-  metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [createScale([1.0, 1.0])];
-  cases.push({
-    label: "length-2 scale vector",
-    expectedRule: SpecRule.ScaleLengthMismatch,
-    metadata,
-  });
-
-  // A translation that precedes its scale within a dataset.
-  metadata = buildValidMetadata();
-  metadata.datasets[1].coordinateTransformations = [
-    createTranslation([0.0, 0.0, 0.0]),
-    createScale([1.0, 2.0, 2.0]),
-  ];
-  cases.push({
-    label: "translation before scale",
-    expectedRule: SpecRule.GlobalCoordTransformAfterPerLevel,
-    metadata,
-  });
-
-  // A coarser level whose spatial scale is finer than the level above it.
-  metadata = buildValidMetadata();
-  metadata.datasets[0].coordinateTransformations = [
-    createScale([1.0, 2.0, 2.0]),
-  ];
-  metadata.datasets[1].coordinateTransformations = [
-    createScale([1.0, 1.0, 1.0]),
-  ];
-  cases.push({
-    label: "coarser level with finer scale",
-    expectedRule: SpecRule.DatasetOrderHighestToLowest,
-    metadata,
-  });
-
-  // An OMERO channel color that is not exactly six hex digits.
-  metadata = buildValidMetadata();
-  metadata.omero = {
-    channels: [
-      {
-        color: "xyz",
-        window: { min: 0.0, max: 255.0, start: 0.0, end: 255.0 },
-      },
-    ],
+  const axis = (name: string, type: string) => ({ name, type });
+  const broken = (
+    label: string,
+    expectedCode: string,
+    edit: (document: Document, entry: Entry) => void,
+  ) => {
+    const document = buildValidDocument();
+    edit(document, document.ome.multiscales[0]);
+    cases.push({ label, expectedCode, document });
   };
-  cases.push({
-    label: "omero channel color 'xyz'",
-    expectedRule: SpecRule.OmeroChannelColorFormat,
-    metadata,
-  });
 
+  broken("six axes", "schema", (_, entry) => {
+    entry.axes = [
+      axis("t", "time"),
+      axis("c", "channel"),
+      axis("z", "space"),
+      axis("y", "space"),
+      axis("x", "space"),
+      axis("w", "space"),
+    ];
+  });
+  broken("two channel axes", "NGFF-AX-004", (_, entry) => {
+    entry.axes = [
+      axis("c", "channel"),
+      axis("d", "channel"),
+      axis("y", "space"),
+      axis("x", "space"),
+    ];
+  });
+  broken("length-2 scale vector", "NGFF-CT-004", (_, entry) => {
+    entry.datasets[0].coordinateTransformations = [
+      { type: "scale", scale: [1.0, 1.0] },
+    ];
+  });
+  broken("translation before scale", "NGFF-CT-003", (_, entry) => {
+    entry.datasets[1].coordinateTransformations = [
+      { type: "translation", translation: [0.0, 0.0, 0.0] },
+      { type: "scale", scale: [1.0, 2.0, 2.0] },
+    ];
+  });
+  broken("coarser level with finer scale", "NGFF-DS-001", (_, entry) => {
+    entry.datasets[0].coordinateTransformations = [
+      { type: "scale", scale: [1.0, 2.0, 2.0] },
+    ];
+    entry.datasets[1].coordinateTransformations = [
+      { type: "scale", scale: [1.0, 1.0, 1.0] },
+    ];
+  });
+  broken("omero channel color 'xyz'", "NGFF-OM-001", (document) => {
+    document.ome.omero = {
+      channels: [
+        {
+          color: "xyz",
+          window: { min: 0.0, max: 255.0, start: 0.0, end: 255.0 },
+        },
+      ],
+    };
+  });
   return cases;
 }
 
 /** Run the demo; return a process exit code (0 on full success). */
-function main(): number {
-  console.log("OME-Zarr v0.4 structural validation demo");
+async function main(): Promise<number> {
+  console.log("OME-Zarr metadata validation demo");
   console.log("=".repeat(64));
 
-  const valid = buildValidMetadata();
   try {
-    validateStructural(valid);
+    await validate(buildValidDocument());
   } catch (error) {
-    if (!(error instanceof ValidationError)) {
-      throw error;
-    }
-    console.log(`UNEXPECTED: valid metadata was rejected: ${error.message}`);
+    if (!(error instanceof ValidationError)) throw error;
+    console.log(
+      `UNEXPECTED: the valid document was rejected: ${error.message}`,
+    );
     return 1;
   }
-  console.log("valid [c, y, x] two-level metadata: passed validateStructural");
+  console.log("valid [c, y, x] two-level document: passed validate");
   console.log("-".repeat(64));
 
   const cases = buildInvalidCases();
   let caught = 0;
-  for (const { label, expectedRule, metadata } of cases) {
-    let threw = false;
+  for (const { label, expectedCode, document } of cases) {
     try {
-      validateStructural(metadata);
+      await validate(document);
+      console.log(`UNEXPECTED: ${JSON.stringify(label)} passed validate`);
+      return 1;
     } catch (error) {
-      threw = true;
-      if (!(error instanceof ValidationError)) {
-        throw error;
-      }
-      if (error.rule !== expectedRule) {
+      if (!(error instanceof ValidationError)) throw error;
+      const problem = error.problems.find((p) => p.code === expectedCode);
+      if (problem === undefined) {
+        const codes = error.problems.map((p) => p.code).join(", ");
         console.log(
-          `UNEXPECTED rule for ${JSON.stringify(label)}: ` +
-            `got [${error.rule}], expected [${expectedRule}]`,
+          `UNEXPECTED codes for ${JSON.stringify(label)}: got ${codes}, ` +
+            `expected ${expectedCode}`,
         );
         return 1;
       }
       caught += 1;
-      console.log(`caught [${error.rule}] at ${error.location}`);
-      console.log(`    ${label}: ${error.message}`);
-    }
-    if (!threw) {
-      console.log(
-        `UNEXPECTED: ${JSON.stringify(label)} did not raise ValidationError`,
-      );
-      return 1;
+      console.log(`caught [${problem.code}] ${label}: ${problem.message}`);
     }
   }
 
   console.log("-".repeat(64));
-  const total = cases.length;
-  console.log(`caught ${caught}/${total} expected violations`);
-  return caught === total ? 0 : 1;
+  console.log(`caught ${caught}/${cases.length} expected problems`);
+  return caught === cases.length ? 0 : 1;
 }
 
 if (import.meta.main) {
-  process.exit(main());
+  process.exit(await main());
 }

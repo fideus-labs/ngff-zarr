@@ -5,10 +5,10 @@ writers check because they do not run the JSON Schema.
 
 Every rule is checked on the document by :func:`ngff_zarr.validate`: the
 official JSON Schema, then the rule table (:mod:`ngff_zarr.rules`).
-:func:`validate_structural`, :func:`validate_plate`, :func:`validate_well`,
+:func:`validate_structural`, :func:`validate_plate` and :func:`validate_well`
+are deprecated: they check the rule table on a model object.
 :class:`SpecRule`, :class:`ValidationLevel` and :class:`ValidateOptions` stay,
-unchanged in signature and running no rule, until the structural API is
-removed.
+unchanged in signature, until the structural API is removed.
 """
 
 # Canonical rule table (maintainers: keep in sync with SpecRule and the
@@ -63,7 +63,8 @@ removed.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import warnings
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -102,13 +103,11 @@ class SpecRule(StrEnum):
 
 
 class ValidationLevel(StrEnum):
-    """How much validation :func:`validate_structural` performs.
-
-    ``STRICT`` is the default and runs every structural image/multiscales rule
-    in this module. ``SCHEMA_ONLY`` skips them (schema validation is handled
-    separately by :mod:`ngff_zarr.validate` on the raw attribute dict). Deep,
-    store-reading checks (e.g. confirming each dataset array exists with the
-    expected shape) are intentionally out of scope for both levels.
+    """How much the deprecated :func:`validate_structural`,
+    :func:`validate_plate` and :func:`validate_well` check. ``STRICT``, the
+    default, checks the rule table; ``SCHEMA_ONLY`` checks nothing. New code
+    validates group attributes with :func:`ngff_zarr.validate`, the JSON
+    Schema then the rule table.
     """
 
     SCHEMA_ONLY = "schema_only"
@@ -250,26 +249,83 @@ def validate_spatial_axis_order(
         )
 
 
+def _deprecated(name: str, replacement: str) -> None:
+    warnings.warn(
+        f"{name} is deprecated; {replacement}", DeprecationWarning, stacklevel=3
+    )
+
+
+def _checks_nothing(options: ValidateOptions | None) -> bool:
+    return options is not None and options.level == ValidationLevel.SCHEMA_ONLY
+
+
 def validate_structural(
     metadata: Metadata,
     options: ValidateOptions | None = None,
     version: object | None = None,
 ) -> None:
-    """Run no rule: every image/multiscales rule is now checked on the
-    document by :func:`ngff_zarr.validate`, the JSON Schema then the rule
-    table (:mod:`ngff_zarr.rules`). Kept, with its signature, until the
-    structural API is removed."""
+    """Check ``metadata`` against the rule table (:mod:`ngff_zarr.rules`), as a
+    writer does before writing it; ``SCHEMA_ONLY`` checks nothing.
+
+    Deprecated: validate the group's attributes with :func:`ngff_zarr.validate`.
+
+    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    """
+    _deprecated("validate_structural", "validate the attributes with validate()")
+    if _checks_nothing(options):
+        return
+    from .to_ngff_zarr import _multiscales_entry
+
+    tag = getattr(version, "value", version) or getattr(metadata, "version", None)
+    _multiscales_entry(metadata, str(tag or NgffVersion.V04.value))
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
-    """Run no rule: the plate rules are checked on the plate document by
-    :func:`ngff_zarr.validate`, in the rule table (:mod:`ngff_zarr.rules`).
-    Kept, with its signature, until the structural API is removed."""
+    """Check ``plate`` against the plate rules of the rule table;
+    ``SCHEMA_ONLY`` checks nothing.
+
+    Deprecated: validate the plate group's attributes with
+    :func:`ngff_zarr.validate`.
+
+    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    """
+    _deprecated("validate_plate", "validate the attributes with validate()")
+    if _checks_nothing(options):
+        return
+    from .to_ngff_zarr import _remove_none_values
+    from .validate import check_rules
+
+    version = plate.version or NgffVersion.V04.value
+    check_rules({"plate": _remove_none_values(asdict(plate))}, version)
 
 
 def validate_well(
     plate: Plate, well: Well, options: ValidateOptions | None = None
 ) -> None:
-    """Run no rule: a validated read checks a well against the acquisitions
-    of its plate in the rule table (:mod:`ngff_zarr.rules`). Kept, with its
-    signature, until the structural API is removed."""
+    """Check ``well`` against the acquisitions of ``plate`` in the rule table;
+    the plate's own rules are left to :func:`validate_plate`. ``SCHEMA_ONLY``
+    checks nothing.
+
+    Deprecated: a validated read checks each well against its plate.
+
+    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    """
+    _deprecated("validate_well", "a validated read checks each well")
+    if _checks_nothing(options):
+        return
+    from .to_ngff_zarr import _remove_none_values
+    from .validate import rule_problems
+
+    acquisitions = [asdict(a) for a in plate.acquisitions or []]
+    document = {
+        "plate": {"acquisitions": acquisitions},
+        "well": _remove_none_values(asdict(well)),
+    }
+    version = plate.version or NgffVersion.V04.value
+    problems = [
+        problem
+        for problem in rule_problems(document, version)
+        if not problem.code.startswith("NGFF-PL-")
+    ]
+    if problems:
+        raise _ProblemsError(problems)

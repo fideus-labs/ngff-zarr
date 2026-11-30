@@ -69,14 +69,20 @@ def _length(value: object) -> int | None:
     return len(value) if isinstance(value, list) else None
 
 
+def _number(value: object) -> bool:
+    """Whether ``value`` is a JSON number."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _integral(value: object) -> bool:
     """Whether ``value`` is a JSON integer, which includes a number such as
     0.0."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and float(value).is_integer()
-    )
+    return _number(value) and float(value).is_integer()
+
+
+def _axis_index(value: object) -> bool:
+    """Whether ``value`` is a zero-based axis index."""
+    return _integral(value) and value >= 0
 
 
 def _systems(document: dict) -> dict[str, dict]:
@@ -675,7 +681,15 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
 
 
 #: The transformation types with as many output axes as input axes.
-_KEEPS_COUNT = ("identity", "scale", "translation", "rotation", "mapAxis", "bijection")
+_KEEPS_COUNT = (
+    "identity",
+    "scale",
+    "translation",
+    "rotation",
+    "mapAxis",
+    "bijection",
+    "displacements",
+)
 
 
 def _keeps_count(step: dict) -> bool:
@@ -834,11 +848,13 @@ def _dimension_findings(
             yield "NGFF-CT-015", message
     elif kind == "byDimension":
         items = _records(transform.get("transformations"))
+        # An index that is not a number is reported as NZ-CT-001 below.
         outputs = [
             axis
             for item in items
             if isinstance(item.get("outputAxes"), list)
             for axis in item["outputAxes"]
+            if _number(axis)
         ]
         if len(set(outputs)) < len(outputs) or (
             n_out is not None and sorted(outputs) != list(range(n_out))
@@ -850,14 +866,15 @@ def _dimension_findings(
             for item in items
             if isinstance(item.get("inputAxes"), list)
             for axis in item["inputAxes"]
+            if _number(axis)
         ):
             message = f"{where}: an item's inputAxes index beyond the {n_in} input axes"
             yield "NGFF-CT-015", message
         for index, item in enumerate(items):
             for field in ("inputAxes", "outputAxes"):
                 values = item.get(field)
-                if isinstance(values, list) and not all(map(_integral, values)):
-                    message = f"{where}.transformations[{index}]: {field} {values} holds an index that is not an integer"
+                if isinstance(values, list) and not all(map(_axis_index, values)):
+                    message = f"{where}.transformations[{index}]: {field} {values} holds an index that is not a zero-based integer"
                     yield "NZ-CT-001", message
         # Each item's transformation maps as many axes as the item lists.
         for index, item in enumerate(items):

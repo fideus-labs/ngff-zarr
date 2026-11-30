@@ -53,23 +53,24 @@ the `SpecRule` enum declares them and the orchestrators evaluate them.
 | 14| `plate-row-index-consistency` | HCS plate | Moved to the rule table as `NGFF-PL-032` (a well path is a row name, `/`, a column name), `NGFF-PL-004` and `NGFF-PL-005` (the indices are indices of the plate) and `NGFF-PL-006` (the path and the indices name the same well), at every version. | v0.4: well `rowIndex`/`columnIndex` match the named row/column positions in `plate.rows`/`plate.columns`. | `plate.wells[3]` |
 | 15| `well-acquisition-missing` | HCS well | Moved to the rule table as `NGFF-WL-008` (with several acquisitions on the plate, each field names one) and `NGFF-WL-009` (it names one the plate declares), at every version; a validated read checks each well with its plate beside it. | v0.4: with multiple acquisitions, each well image references an acquisition. | `well.images[0].acquisition` |
 
-## Evaluation order and orchestrators
+## Evaluation and the deprecated orchestrators
 
-The rules are evaluated fail-fast: the first violation raises a
-`ValidationError` and later rules do not run. Three orchestrators dispatch the
-rules:
+`validate` checks a group's attributes against the JSON Schema first, then,
+when the schema accepts them, against every rule of the table, and raises one
+`ValidationError` that lists every problem it found. A validated read and the
+writers use the same rules.
 
-- **`validate_structural` / `validateStructural`** runs no rule: rules 1–9 and
-  11 are in the rule table and the JSON Schema, and rules 10, 12 and 13 are
-  removed. It stays, with its signature, until the structural API is removed.
-- **`validate_plate` / `validatePlate`** runs no rule: rule 14 is in the rule
-  table. It stays until the structural API is removed.
-- **`validate_well` / `validateWell`** runs no rule: rule 15 is in the rule
-  table. It stays until the structural API is removed.
+Three functions of the structural API remain, deprecated:
 
-The two HCS rules (14 and 15) are deliberately absent from the image
-orchestrator's order; they operate on separate metadata objects. The exact
-fail-fast sequence is locked by the parity tests described in [[parity]].
+- **`validate_structural` / `validateStructural`** checks a model object
+  against the rule table, as a writer does before writing it.
+- **`validate_plate` / `validatePlate`** checks a plate against the plate
+  rules of the table.
+- **`validate_well` / `validateWell`** checks a well against the acquisitions
+  of its plate.
+
+Each raises the same `ValidationError` as `validate`, and checks nothing at
+`ValidationLevel.SCHEMA_ONLY`.
 
 A fourth dispatcher sits on the write path: `_gate_axis_model` /
 `gateAxisModel` refuses to serialize an axis model the target version cannot

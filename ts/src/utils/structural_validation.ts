@@ -6,15 +6,21 @@
  *
  * Every rule is checked on the document by {@link validate}
  * (`utils/validate.ts`): the official JSON Schema, then the rule table
- * (`rules.ts`). {@link validateStructural}, {@link validatePlate},
- * {@link validateWell}, {@link SpecRule}, {@link ValidationLevel} and
- * `ValidateOptions` stay, unchanged in signature and running no rule, until
- * the structural API is removed. Mirrors `py/ngff_zarr/structural_validation.py`.
+ * (`rules.ts`). {@link validateStructural}, {@link validatePlate} and
+ * {@link validateWell} are deprecated: they check the rule table on a model
+ * object. {@link SpecRule}, {@link ValidationLevel} and `ValidateOptions`
+ * stay, unchanged in signature, until the structural API is removed. Mirrors
+ * `py/ngff_zarr/structural_validation.py`.
  */
 
 import { type Axis, type Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
-import { ValidationError as ProblemsError } from "./validate.ts";
+import { buildRootDocument } from "../io/to_ngff_zarr_ozx_common.ts";
+import {
+  checkRules,
+  ValidationError as ProblemsError,
+  ruleProblems,
+} from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
   isV06Version,
@@ -65,16 +71,16 @@ export const SpecRule = {
 export type SpecRule = (typeof SpecRule)[keyof typeof SpecRule];
 
 /**
- * How much validation {@link validateStructural} performs.
- *
- * `"strict"` is the default and runs every structural image/multiscales rule.
- * `"schema_only"` skips them -- schema validation is the separate concern of
- * {@link validateMetadata}, which checks the raw attributes via Zod.
+ * How much the deprecated {@link validateStructural}, {@link validatePlate}
+ * and {@link validateWell} check. `"strict"`, the default, checks the rule
+ * table; `"schema_only"` checks nothing. New code validates group attributes
+ * with {@link validate} (`utils/validate.ts`), the JSON Schema then the rule
+ * table.
  */
 export const ValidationLevel = {
-  /** Skip structural rules; rely on Zod schema validation only. */
+  /** Check nothing. */
   SchemaOnly: "schema_only",
-  /** Run every structural image/multiscales rule (the default). */
+  /** Check the rule table (the default). */
   Strict: "strict",
 } as const;
 
@@ -225,34 +231,64 @@ export function validateSpatialAxisOrder(
 }
 
 /**
- * Run no rule: every image/multiscales rule is now checked on the document by
- * {@link validate} (`utils/validate.ts`), the JSON Schema then the rule table
- * (`rules.ts`). Kept, with its signature, until the structural API is
- * removed.
+ * Check `metadata` against the rule table, as a writer does before writing
+ * it; {@link ValidationLevel.SchemaOnly} checks nothing.
+ *
+ * @deprecated Validate the group's attributes with {@link validate}
+ * (`utils/validate.ts`).
+ * @throws {ProblemsError} Listing the rules `metadata` breaks.
  */
 export function validateStructural(
-  _metadata: Metadata,
-  _options?: ValidateOptions,
-  _version?: string,
-): void {}
+  metadata: Metadata,
+  options?: ValidateOptions,
+  version?: string,
+): void {
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  buildRootDocument(
+    metadata,
+    (version ?? metadata.version ?? "0.4") as
+      | "0.4"
+      | "0.5"
+      | "0.6"
+      | "0.9.dev1",
+  );
+}
 
 /**
- * Run no rule: the plate rules are checked on the plate document by
- * {@link validate} (`utils/validate.ts`), in the rule table (`rules.ts`). Kept,
- * with its signature, until the structural API is removed.
+ * Check `plate` against the plate rules of the rule table;
+ * {@link ValidationLevel.SchemaOnly} checks nothing.
+ *
+ * @deprecated Validate the plate group's attributes with {@link validate}
+ * (`utils/validate.ts`).
+ * @throws {ProblemsError} Listing the rules `plate` breaks.
  */
 export function validatePlate(
-  _plate: PlateMetadata,
-  _options?: ValidateOptions,
-): void {}
+  plate: PlateMetadata,
+  options?: ValidateOptions,
+): void {
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  checkRules({ plate: JSON.parse(JSON.stringify(plate)) }, plate.version);
+}
 
 /**
- * Run no rule: a validated read checks a well against the acquisitions of its
- * plate in the rule table (`rules.ts`). Kept, with its signature, until the
- * structural API is removed.
+ * Check `well` against the acquisitions of `plate` in the rule table; the
+ * plate's own rules are left to {@link validatePlate}.
+ * {@link ValidationLevel.SchemaOnly} checks nothing.
+ *
+ * @deprecated A validated read checks each well against its plate.
+ * @throws {ProblemsError} Listing the rules `well` breaks.
  */
 export function validateWell(
-  _plate: PlateMetadata,
-  _well: WellMetadata,
-  _options?: ValidateOptions,
-): void {}
+  plate: PlateMetadata,
+  well: WellMetadata,
+  options?: ValidateOptions,
+): void {
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  const problems = ruleProblems(
+    JSON.parse(
+      JSON.stringify({ plate: { acquisitions: plate.acquisitions }, well }),
+    ),
+    plate.version,
+  ).filter((problem) => !problem.code.startsWith("NGFF-PL-"));
+  if (problems.length > 0) throw new ProblemsError(problems);
+}
