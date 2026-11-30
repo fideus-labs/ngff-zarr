@@ -64,6 +64,10 @@ const OPEN: [string, unknown][] = [
     "coordinateTransformations",
     [{ type: "identity", input: { name: [] }, output: { path: ["a"] } }],
   ],
+  [
+    "coordinateTransformations",
+    [{ type: [0], input: { name: "a" }, output: { name: "b" } }],
+  ],
   ["datasets", null],
   ["datasets", [null]],
 ];
@@ -116,6 +120,15 @@ test("a group read as a scene is checked against the scene schema", async () => 
     (await schemaProblems(attributes, "0.6", "", "scene")).length > 0,
     "a scene root with no scene must be refused",
   );
+});
+
+test("a 0.4 group read as a kind holds its metadata", async () => {
+  for (const model of ["image", "label", "plate", "well"]) {
+    assert(
+      (await schemaProblems({}, "0.4", "", model)).length > 0,
+      `an empty group read as ${model} must be refused`,
+    );
+  }
 });
 
 test("a kind its version does not define is a problem", async () => {

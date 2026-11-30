@@ -189,6 +189,15 @@ export async function schemaProblems(
       });
     }
     const result = check?.validate(instance);
+    if (model === expected && !(key in ome) && result?.valid === true) {
+      // A group read as a kind holds its metadata, which the 0.4 label,
+      // plate and well schemas do not require.
+      problems.push({
+        code: "schema",
+        message: `${model}.schema, #: '${key}' is a required property`,
+        path,
+      });
+    }
     if (result !== undefined && !result.valid) {
       // The errors run from the document down to the value at fault; the
       // last one names it.
@@ -515,7 +524,10 @@ export async function fieldHeaders(
 async function fieldHeader(
   node: zarr.Group<zarr.Readable>,
 ): Promise<Record<string, unknown> | null> {
-  const attributes = node.attrs as Record<string, unknown>;
+  const attributes = await withArrays(
+    node.attrs as Record<string, unknown>,
+    node,
+  );
   const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
   const entry = Array.isArray(ome.multiscales) ? ome.multiscales[0] : undefined;
   if (!isRecord(entry)) return null;
@@ -531,18 +543,10 @@ async function fieldHeader(
     : []) {
     if (isRecord(system) && system.name === name) axes = system.axes;
   }
-  let shape: number[] | null = null;
-  const path = dataset.path;
-  if (typeof path === "string" && isPathBelowRoot(path)) {
-    try {
-      const array = await zarr.open(node.resolve(path), { kind: "array" });
-      shape = [...array.shape];
-    } catch (error) {
-      // No array there; any other failure is a read error to report.
-      if (!zarr.isZarritaError(error, "NotFoundError")) throw error;
-    }
-  }
-  return { axes, shape };
+  // The first dataset names no array: no multiscale image is there.
+  if (dataset.array === null) return null;
+  const header = dataset.array;
+  return { axes, shape: isRecord(header) ? header.shape : null };
 }
 
 /** The group `name` below `node`, or undefined. */

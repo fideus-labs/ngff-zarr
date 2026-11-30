@@ -265,7 +265,11 @@ export async function resolveMatrices(
  * for the two systems it joins. The rules that read the scene document alone,
  * such as its connected graph, run on it through `checkRules`.
  */
-export function checkScene(scene: NgffScene, version: string = "0.6"): void {
+export function checkScene(
+  scene: NgffScene,
+  version: string = "0.6",
+  fields: Record<string, unknown> = {},
+): void {
   for (const path of Object.keys(scene.images)) {
     checkImagePath(path);
   }
@@ -357,6 +361,7 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
           { name: names[1], axes: systems[1].axes },
         ],
         version,
+        fields,
       );
     } catch (invalid) {
       if (!(invalid instanceof ValidationError)) throw invalid;
@@ -525,13 +530,15 @@ export async function readScene(
     }
   }
   const resolvedDocument = await resolveMatrices(document, resolved);
+  // The field rules read the header of each field image the scene names.
+  const fields = validate
+    ? await fieldHeaders(
+        resolvedDocument.coordinateTransformations,
+        await zarr.open(zarr.root(resolved), { kind: "group" }),
+      )
+    : {};
   if (validate) {
     const ome = rootAttrs.ome as Record<string, unknown>;
-    // The field rules read the header of each field image the scene names.
-    const fields = await fieldHeaders(
-      resolvedDocument.coordinateTransformations,
-      await zarr.open(zarr.root(resolved), { kind: "group" }),
-    );
     const problems = ruleProblems(
       { ...rootAttrs, ome: { ...ome, scene: resolvedDocument, fields } },
       version,
@@ -568,7 +575,7 @@ export async function readScene(
     ...(coordinateSystems !== undefined && { coordinateSystems }),
   });
   if (validate) {
-    checkScene(scene, version);
+    checkScene(scene, version, fields);
   }
   return scene;
 }

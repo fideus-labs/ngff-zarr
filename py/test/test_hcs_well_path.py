@@ -148,3 +148,15 @@ def test_well_image_path_stays_inside_the_plate(hcs_data_path, tmp_path):
     well = from_hcs_zarr(str(plate)).get_well("A", "1")
     with pytest.raises(ValueError, match="relative path below the well group"):
         well.get_image(0)
+
+
+def test_a_well_path_stays_inside_the_plate(tmp_path):
+    from ngff_zarr.hcs import HCSWell
+    from ngff_zarr.v04.zarr_metadata import PlateWell
+
+    with pytest.raises(ValueError, match="relative path below the plate group"):
+        HCSWell.from_store(
+            str(tmp_path),
+            "../outside",
+            PlateWell(path="A/1", rowIndex=0, columnIndex=0),
+        )

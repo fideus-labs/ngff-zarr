@@ -154,15 +154,18 @@ def _externalize_matrices(
     return arrays, sorted(_field_paths(transforms) - set(arrays))
 
 
-def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
+def _check_scene(
+    scene: NgffScene, version: str = "0.6", fields: dict | None = None
+) -> None:
     """Raise ``ValueError`` unless the scene is one OME-Zarr ``version`` can express.
 
     Every image path stays below the scene group; the scene's coordinate
     systems carry unique names and an axis model the version allows; every
     transformation names its ends, they resolve, to a system the scene
     declares or to one of the image at its path, and the transformation holds
-    for the two systems it joins. The rules that read the scene document
-    alone, such as its connected graph, run on it through ``check_rules``.
+    for the two systems it joins, with the header of each field image
+    ``fields`` holds by path. The rules that read the scene document alone,
+    such as its connected graph, run on it through ``check_rules``.
     """
     from .to_ngff_zarr import _AxisView, _gate_axis_views
     from .v06.zarr_metadata import validate_transform
@@ -241,6 +244,7 @@ def _check_scene(scene: NgffScene, version: str = "0.6") -> None:
                     CoordinateSystem(name=names[1], axes=systems[1].axes),
                 ],
                 version,
+                fields,
             )
         except ValidationError as invalid:
             raise ValidationError(
@@ -450,8 +454,8 @@ def _read_scene(
     validate: bool,
     version: str | None,
     storage_options: dict | None,
-    array_store: Any = None,
-    node: Any = None,
+    array_store: Any,
+    node: Any,
 ) -> NgffScene:
     """Read the scene ``root_attrs`` declares, with the images it references.
 
@@ -459,11 +463,11 @@ def _read_scene(
     path, a remote URL or an ``.ozx`` path, below which each referenced image is
     read with :func:`~ngff_zarr.from_ome_zarr`. ``array_store`` is the opened
     form of it that ``root_attrs`` was read from, from which the matrices
-    stored in arrays are read; ``store`` itself when omitted. ``node`` is the
-    scene group opened from it, below which the field rules read the field
-    images the scene names. ``validate``
-    checks the root against the bundled ``scene`` schema, validates each
-    image, and runs the spec checks of :func:`_check_scene` on the result.
+    stored in arrays are read. ``node`` is the scene group opened from it,
+    below which the field rules read the field images the scene names.
+    ``validate`` checks the root against the bundled ``scene`` schema,
+    validates each image, and runs the spec checks of :func:`_check_scene` on
+    the result.
     """
     from .from_ngff_zarr import _NoValidZarrGroupError, from_ome_zarr
     from .parse_metadata import _detect_version
@@ -480,18 +484,12 @@ def _read_scene(
         # The schema reads the document as stored, before any matrix is loaded.
         if problems := schema_problems(root_attrs, version, model="scene"):
             raise ValidationError(problems)
-    document = _resolve_matrices(
-        document, store if array_store is None else array_store
-    )
+    document = _resolve_matrices(document, array_store)
     if validate:
         from .validate import field_headers
 
         # The field rules read the header of each field image the scene names.
-        fields = (
-            {}
-            if node is None
-            else field_headers(document.get("coordinateTransformations"), node)
-        )
+        fields = field_headers(document.get("coordinateTransformations"), node)
         resolved = {"ome": {**root_attrs["ome"], "scene": document, "fields": fields}}
         if problems := rule_problems(resolved, version):
             raise ValidationError(problems)
@@ -528,5 +526,5 @@ def _read_scene(
         coordinateSystems=systems,
     )
     if validate:
-        _check_scene(scene, version)
+        _check_scene(scene, version, fields)
     return scene

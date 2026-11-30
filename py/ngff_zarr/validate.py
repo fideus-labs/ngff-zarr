@@ -241,11 +241,22 @@ def schema_problems(
             else name
             for name in names
         ]
-    return [
+    problems = [
         Problem("schema", f"{name}.schema, {error.json_path}: {error.message}", path)
         for name in names
         for error in _validator(version, name).iter_errors(attributes)
     ]
+    # A group read as a kind holds its metadata, which the 0.4 label, plate
+    # and well schemas do not require.
+    key = next((k for k, name in _SCHEMA_OF_KEY.items() if name == model), None)
+    if (
+        key is not None
+        and key not in ome
+        and not any(p.message.startswith(f"{model}.schema") for p in problems)
+    ):
+        message = f"{model}.schema, $: {key!r} is a required property"
+        problems.append(Problem("schema", message, path))
+    return problems
 
 
 def rule_problems(document: dict, version: str, path: str = "") -> list[Problem]:
@@ -466,8 +477,8 @@ def _system_names(node) -> list:
     return [
         system.get("name")
         for entry in (entries if isinstance(entries, list) else [])
-        if isinstance(entry, dict)
-        for system in entry.get("coordinateSystems") or []
+        if isinstance(entry, dict) and isinstance(entry.get("coordinateSystems"), list)
+        for system in entry["coordinateSystems"]
         if isinstance(system, dict)
     ]
 
@@ -476,7 +487,7 @@ def _field_header(node) -> dict | None:
     """What the field rules read of the field image group ``node``: the axes of
     the coordinate system its first dataset maps to and the shape of that
     dataset's array, or None when ``node`` holds no multiscale image."""
-    attributes = node.attrs.asdict()
+    attributes = _with_arrays(node.attrs.asdict(), node)
     ome = attributes.get("ome", attributes)
     entries = ome.get("multiscales") if isinstance(ome, dict) else None
     if not (isinstance(entries, list) and entries and isinstance(entries[0], dict)):
@@ -491,19 +502,15 @@ def _field_header(node) -> dict | None:
     output = first.get("output") if isinstance(first, dict) else None
     name = output.get("name") if isinstance(output, dict) else None
     axes = entry.get("axes")
-    for system in entry.get("coordinateSystems") or []:
+    systems = entry.get("coordinateSystems")
+    for system in systems if isinstance(systems, list) else []:
         if isinstance(system, dict) and system.get("name") == name:
             axes = system.get("axes")
-    shape = None
-    path = dataset.get("path")
-    if isinstance(path, str) and is_path_below_root(path):
-        try:
-            array = node[path]
-        except (KeyError, ValueError):
-            array = None
-        if hasattr(array, "shape"):
-            shape = list(array.shape)
-    return {"axes": axes, "shape": shape}
+    if "array" in dataset and dataset["array"] is None:
+        # The first dataset names no array: no multiscale image is there.
+        return None
+    header = dataset.get("array")
+    return {"axes": axes, "shape": header["shape"] if header else None}
 
 
 def _group(node, name: str):

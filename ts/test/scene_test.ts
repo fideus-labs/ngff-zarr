@@ -384,6 +384,37 @@ test("a validated read checks the field a scene names", async () => {
   });
 });
 
+test("a scene field is checked against the images it joins", async () => {
+  // A 3D field holds itself together, but the scene maps between 2D images.
+  await withTempDir(async (dir) => {
+    const { scene } = await tilesScene();
+    scene.coordinateTransformations.push({
+      type: "displacements",
+      path: "dfield",
+      input: { path: "tile_0", name: "intrinsic" },
+      output: { path: "tile_1", name: "intrinsic" },
+    } as Displacements);
+    const store = `${dir}/registered.ome.zarr`;
+    const field = await toNgffImage(new Float32Array(3 * 4 * 16 * 16), {
+      dims: ["c", "z", "y", "x"],
+      shape: [3, 4, 16, 16],
+      axesTypes: { c: "displacement" },
+    });
+    await toOmeZarr(
+      `${store}/dfield`,
+      await toMultiscales(field, { scaleFactors: [] }),
+      { version: "0.6" },
+    );
+    await toOmeZarr(store, scene, { overwrite: false });
+
+    await assertRejects(
+      () => fromOmeZarr(store, { kind: "scene", validate: true }),
+      Error,
+      "NGFF-CT-033",
+    );
+  });
+});
+
 test("scene with a displacement field between two images", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();

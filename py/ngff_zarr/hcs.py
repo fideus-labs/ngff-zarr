@@ -243,6 +243,7 @@ class HCSWell:
         # Dispatches on store type: local paths read through the compat
         # layer, bytes mappings (including ZipReadStore for .ozx) through
         # the store reader, other store objects through zarr-python.
+        _check_image_path(well_path, parent="plate group")
         root = _open_root_node(store, None)
         well_group = root[well_path]
         well_attrs = well_group.attrs.asdict()

@@ -432,6 +432,30 @@ def test_a_validated_read_checks_the_field_a_scene_names(tmp_path):
         from_ome_zarr(store, kind="scene", validate=True)
 
 
+def test_a_scene_field_is_checked_against_the_images_it_joins(tmp_path):
+    # A 3D field holds itself together, but the scene maps between 2D images.
+    from ngff_zarr import from_ome_zarr, to_ngff_image
+
+    _, scene = _tiles_scene()
+    scene.coordinateTransformations.append(
+        Displacements(
+            path="dfield",
+            input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
+            output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
+        )
+    )
+    field = to_ngff_image(np.zeros((3, 4, 16, 16), np.float32), dims=list("czyx"))
+    field.axes_types = {"c": "displacement"}
+    store = tmp_path / "registered.ome.zarr"
+    to_ome_zarr(
+        store / "dfield", to_multiscales(field, scale_factors=[]), version="0.6"
+    )
+    to_ome_zarr(store, scene, overwrite=False)
+
+    with pytest.raises(ValidationError, match="NGFF-CT-033"):
+        from_ome_zarr(store, kind="scene", validate=True)
+
+
 def test_write_refuses_paths_outside_the_scene(tmp_path):
     _, scene = _tiles_scene(("../tile_0", "tile_1"))
     with pytest.raises(ValueError, match="relative path below the scene group"):

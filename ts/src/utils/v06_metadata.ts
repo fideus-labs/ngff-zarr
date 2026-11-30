@@ -487,13 +487,15 @@ function checkIntrinsic(transform: V06Transform): void {
 /**
  * Check a transform against the rules of `rules.ts`: its parameters, and
  * their counts against the axes of the `input` and `output` coordinate
- * systems when those resolve in `coordinateSystems`. Mirrors the Python
+ * systems when those resolve in `coordinateSystems`, and against the header
+ * of each field image `fields` holds by path. Mirrors the Python
  * `validate_transform`; throws {@link ValidationError}.
  */
 export function validateV06Transform(
   transform: V06Transform,
   coordinateSystems: CoordinateSystem[],
   version = "0.6",
+  fields: Record<string, unknown> = {},
 ): void {
   const names = [transform.input?.name, transform.output?.name];
   checkRules(
@@ -502,6 +504,7 @@ export function validateV06Transform(
         names.includes(system.name),
       ),
       coordinateTransformations: [serializeV06Transform(transform)],
+      fields,
     },
     version,
   );

@@ -123,6 +123,20 @@ def test_a_field_missing_a_component_is_refused_when_validating(tmp_path):
         from_ome_zarr(store, validate=True)
 
 
+def test_a_field_without_its_array_is_refused_when_validating(tmp_path):
+    import shutil
+
+    from ngff_zarr.validate import ValidationError
+
+    store = tmp_path / "warped.ome.zarr"
+    field = _field_multiscales()
+    _write(store, field)
+    shutil.rmtree(store / "field" / field.metadata.datasets[0].path)
+
+    with pytest.raises(ValidationError, match="NGFF-CT-031"):
+        from_ome_zarr(store, validate=True)
+
+
 def test_declaring_appends_to_existing_transformations():
     again = _declare(_declare(_image_multiscales()), interpolation="nearest")
     entries = again.metadata.coordinateTransformations

@@ -115,7 +115,7 @@ function* axisFindings(ome: Json): Generator<Finding> {
     if (repeated !== undefined) {
       yield [
         "NGFF-AX-001",
-        `${where}: the axis name '${String(repeated)}' is repeated`,
+        `${where}: the axis name ${quote(repeated)} is repeated`,
       ];
     }
     // An orientation value reads "a-to-b"; its inverse is "b-to-a".
@@ -177,7 +177,7 @@ function systemOf(
   reference: unknown,
   systems: Map<string, Json>,
 ): Json | undefined {
-  if (!isRecord(reference) || reference.path) return undefined;
+  if (!isRecord(reference) || hasPath(reference)) return undefined;
   const name = reference.name;
   return typeof name === "string" ? systems.get(name) : undefined;
 }
@@ -348,7 +348,7 @@ function* datasetTransformFindings(ome: Json): Generator<Finding> {
         ) {
           yield [
             "NGFF-CT-005",
-            `${where}: a dataset takes a scale, an identity or a scale then a translation, not this ${String(kind)}`,
+            `${where}: a dataset takes a scale, an identity or a scale then a translation, not this ${plain(kind)}`,
           ];
         }
         const [source, target] = [transform.input, transform.output];
@@ -467,7 +467,7 @@ function* omeroFindings(ome: Json): Generator<Finding> {
     } else if (typeof color !== "string" || !/^[0-9A-Fa-f]{6}$/.test(color)) {
       yield [
         "NGFF-OM-001",
-        `${where}: the color '${String(color)}' is not 6 hexadecimal digits`,
+        `${where}: the color ${quote(color)} is not 6 hexadecimal digits`,
       ];
     }
     if (!("window" in channel)) {
@@ -522,7 +522,7 @@ function* plateFindings(ome: Json): Generator<Finding> {
         indexed = false;
         yield [
           code,
-          `${where}: ${field} ${String(index)} is not an index of the plate`,
+          `${where}: ${field} ${quote(index)} is not an index of the plate`,
         ];
       }
     }
@@ -535,7 +535,7 @@ function* plateFindings(ome: Json): Generator<Finding> {
     ) {
       yield [
         "NGFF-PL-032",
-        `${where}: the path '${String(path)}' is not a row name, '/', a column name`,
+        `${where}: the path ${quote(path)} is not a row name, '/', a column name`,
       ];
     } else if (
       indexed &&
@@ -543,15 +543,42 @@ function* plateFindings(ome: Json): Generator<Finding> {
     ) {
       yield [
         "NGFF-PL-006",
-        `${where}: the path '${String(path)}' and its indices name different wells`,
+        `${where}: the path ${quote(path)} and its indices name different wells`,
       ];
     }
   }
 }
 
-/** A value as the Python port's `repr` writes a name: quoted when a string. */
+/** A JSON value as the Python port's `repr` writes it. */
 function quote(value: unknown): string {
-  return typeof value === "string" ? `'${value}'` : String(value);
+  if (typeof value === "string") {
+    // Python quotes a string that holds a single quote with double quotes.
+    return value.includes("'") && !value.includes('"')
+      ? `"${value}"`
+      : `'${value}'`;
+  }
+  if (value === null || value === undefined) return "None";
+  if (typeof value === "boolean") return value ? "True" : "False";
+  if (Array.isArray(value)) return `[${value.map(quote).join(", ")}]`;
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return `{${entries.map(([k, v]) => `'${k}': ${quote(v)}`).join(", ")}}`;
+  }
+  return String(value);
+}
+
+/** A JSON value as the Python port's `str` writes it into a message. */
+function plain(value: unknown): string {
+  return typeof value === "string" ? value : quote(value);
+}
+
+/** Whether a coordinate system reference names a path: one that is not omitted, null or empty. */
+function hasPath(reference: Json): boolean {
+  return (
+    reference.path !== undefined &&
+    reference.path !== null &&
+    reference.path !== ""
+  );
 }
 
 /** A list of names as the Python port's `repr` writes it. */
@@ -638,7 +665,7 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
       const ends = [transform.input, transform.output].map((end) =>
         isRecord(end) ? end : {},
       );
-      const own = ends.map((end) => !end.path && end.name === intrinsic);
+      const own = ends.map((end) => !hasPath(end) && end.name === intrinsic);
       if (!own.some(Boolean)) {
         yield [
           "NGFF-CT-012",
@@ -647,7 +674,7 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
         continue;
       }
       const other = own[0] ? ends[1] : ends[0];
-      if (other.path) {
+      if (hasPath(other)) {
         // The labels group may hold intermediate groups above an image.
         const parts = String(other.path).split("/");
         if (
@@ -663,7 +690,7 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
           if (!labelTransform(transform)) {
             yield [
               "NGFF-CT-014",
-              `${where}: a ${String(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
+              `${where}: a ${plain(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
             ];
           }
           yield* labelSystemFindings(where, other, ome);
@@ -806,7 +833,7 @@ function* wellFindings(ome: Json): Generator<Finding> {
     } else if (!ids.includes(image.acquisition)) {
       yield [
         "NGFF-WL-009",
-        `${where}: the acquisition ${JSON.stringify(image.acquisition)} is not one the plate declares`,
+        `${where}: the acquisition ${quote(image.acquisition)} is not one the plate declares`,
       ];
     }
   }
@@ -847,14 +874,14 @@ function* transformationFindings(ome: Json): Generator<Finding> {
       for (const side of ["input", "output"]) {
         const reference = transform[side];
         if (!isRecord(reference)) continue;
-        if (reference.path) {
+        if (hasPath(reference)) {
           ends.push(`path:${String(reference.path)}`);
         } else if (systemOf(reference, systems) !== undefined) {
           ends.push(`system:${String(reference.name)}`);
         } else if (prefix === "scene.") {
           yield [
             "NGFF-SC-006",
-            `${where}.${side}: the scene declares no coordinate system '${String(reference.name)}'`,
+            `${where}.${side}: the scene declares no coordinate system ${quote(reference.name)}`,
           ];
         }
       }
@@ -1098,7 +1125,10 @@ function* dimensionFindings(
       count = outputCount;
     }
     for (const [index, step] of steps.entries()) {
-      const after = axesAfter(step, count);
+      // The last step ends where the sequence does.
+      const after =
+        axesAfter(step, count) ??
+        (index === steps.length - 1 ? outputCount : undefined);
       yield* dimensionFindings(
         `${where}.transformations[${index}]`,
         step,
@@ -1311,7 +1341,7 @@ function* fieldFindings(
     ];
   }
   const size = shape[component[0]];
-  const length = size === undefined ? "None" : String(size);
+  const length = plain(size);
   if (
     kind === "coordinates" &&
     outputCount !== undefined &&

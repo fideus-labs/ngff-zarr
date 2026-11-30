@@ -167,6 +167,32 @@ async function writeStore(store: string, components: number): Promise<void> {
   });
 }
 
+test("a field without its array is refused when validating", async () => {
+  const dir = await makeTempDir();
+  try {
+    const store = `${dir}/warped.ome.zarr`;
+    await writeStore(store, 3);
+    await remove(`${store}/field/scale0`, { recursive: true });
+    await assertRejects(
+      () => fromOmeZarr(store, { validate: true }),
+      Error,
+      "NGFF-CT-031",
+    );
+  } finally {
+    await remove(dir, { recursive: true });
+  }
+});
+
+test("a declaration on an image with no coordinate systems uses its axes", async () => {
+  const multiscales = await imageMultiscales();
+  delete multiscales.metadata.coordinateSystems;
+  assertThrows(
+    () => declare(multiscales),
+    Error,
+    "names no declared coordinate system (declared: intrinsic)",
+  );
+});
+
 test("a validated read checks the field a declaration names", async () => {
   const dir = await makeTempDir();
   try {

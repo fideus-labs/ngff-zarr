@@ -50,6 +50,10 @@ def test_a_rule_keeps_quiet_on_its_valid_examples(code, example):
             "coordinateTransformations",
             [{"type": "identity", "input": {"name": []}, "output": {"path": ["a"]}}],
         ),
+        (
+            "coordinateTransformations",
+            [{"type": [0], "input": {"name": "a"}, "output": {"name": "b"}}],
+        ),
         ("datasets", None),
         ("datasets", [None]),
     ],
@@ -95,6 +99,11 @@ def test_a_group_read_as_a_kind_is_checked_against_its_schema(model):
     attributes = {"ome": {"version": "0.6"}}
     assert schema_problems(attributes, "0.6") == []
     assert schema_problems(attributes, "0.6", model=model)
+
+
+@pytest.mark.parametrize("model", ["image", "label", "plate", "well"])
+def test_a_0_4_group_read_as_a_kind_holds_its_metadata(model):
+    assert schema_problems({}, "0.4", model=model)
 
 
 def test_a_kind_its_version_does_not_define_is_a_problem():

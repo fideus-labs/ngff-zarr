@@ -72,9 +72,13 @@ export function declareFieldTransform(
   }
   const metadata = multiscales.metadata;
   const systems = metadata.coordinateSystems ?? [];
+  // The writer maps the datasets to the first system, which it writes from
+  // `metadata.axes`, or to an "intrinsic" one it synthesizes from them.
+  const intrinsic = systems[0]?.name ?? INTRINSIC_COORDINATE_SYSTEM_NAME;
   const declared = new Map(
     systems.map((system) => [system.name, system.axes.length]),
   );
+  declared.set(intrinsic, metadata.axes.length);
   for (const name of [inputSystem, outputSystem]) {
     if (!declared.has(name)) {
       throw new Error(
@@ -86,8 +90,6 @@ export function declareFieldTransform(
       );
     }
   }
-  // The writer maps the datasets to the first system.
-  const intrinsic = systems[0]?.name ?? INTRINSIC_COORDINATE_SYSTEM_NAME;
   if (inputSystem !== intrinsic && outputSystem !== intrinsic) {
     throw new Error(
       `one of inputSystem and outputSystem must be the intrinsic coordinate ` +

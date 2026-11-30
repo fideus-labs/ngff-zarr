@@ -90,10 +90,16 @@ def _systems(document: dict) -> dict[str, dict]:
 def _system(reference, systems: dict[str, dict]) -> dict | None:
     """The coordinate system a reference names in the same document, or None
     when it points elsewhere or names none."""
-    if not isinstance(reference, dict) or reference.get("path"):
+    if not isinstance(reference, dict) or _has_path(reference):
         return None
     name = reference.get("name")
     return systems.get(name) if isinstance(name, str) else None
+
+
+def _has_path(reference: dict) -> bool:
+    """Whether a coordinate system reference names a path: one that is not
+    omitted, null or empty."""
+    return reference.get("path") not in (None, "")
 
 
 def _axis_count(reference, systems: dict[str, dict]) -> int | None:
@@ -489,13 +495,13 @@ def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
             where = f"multiscales[{m}].coordinateTransformations[{i}]"
             ends = [transform.get(side) for side in ("input", "output")]
             ends = [end if isinstance(end, dict) else {} for end in ends]
-            own = [not end.get("path") and end.get("name") == intrinsic for end in ends]
+            own = [not _has_path(end) and end.get("name") == intrinsic for end in ends]
             if not any(own):
                 message = f"{where}: neither end is the intrinsic coordinate system {intrinsic!r}"
                 yield "NGFF-CT-012", message
                 continue
             other = ends[1] if own[0] else ends[0]
-            if other.get("path"):
+            if _has_path(other):
                 # The labels group may hold intermediate groups above an image.
                 parts = str(other["path"]).split("/")
                 if (
@@ -526,7 +532,7 @@ def _label_system_findings(where: str, reference: dict, ome: dict) -> Iterator[F
     names = label_systems[path]
     if names is None:
         yield "NGFF-CT-013", f"{where}: the path {path!r} names no label image"
-    elif reference.get("name") not in names:
+    elif isinstance(names, list) and reference.get("name") not in names:
         message = f"{where}: the label image at {path!r} declares no coordinate system {reference.get('name')!r}"
         yield "NGFF-CT-013", message
 
@@ -640,7 +646,7 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
                 reference = transform.get(side)
                 if not isinstance(reference, dict):
                     continue
-                if reference.get("path"):
+                if _has_path(reference):
                     ends.append(("path", str(reference["path"])))
                 elif _system(reference, systems) is not None:
                     ends.append(("system", reference["name"]))
@@ -790,6 +796,9 @@ def _dimension_findings(
             count = n_out
         for index, step in enumerate(steps):
             after = _axes_after(step, count)
+            if after is None and index == len(steps) - 1:
+                # The last step ends where the sequence does.
+                after = n_out
             yield from _dimension_findings(
                 f"{where}.transformations[{index}]", step, count, after, fields
             )
@@ -860,7 +869,7 @@ def _dimension_findings(
                     _length(item.get("outputAxes")),
                     fields,
                 )
-    elif kind in _FIELD_AXIS and isinstance(fields, dict):
+    elif isinstance(kind, str) and kind in _FIELD_AXIS and isinstance(fields, dict):
         path = transform.get("path")
         if isinstance(path, str) and path in fields:
             yield from _field_findings(where, transform, fields[path], n_in, n_out)

@@ -9,7 +9,7 @@ import {
 } from "./_assert.ts";
 import * as zarr from "zarrita";
 import { fromHcsZarr, toHcsZarr } from "../src/io/hcs.ts";
-import { HCSPlate as HCSPlateClass } from "../src/types/hcs.ts";
+import { HCSPlate as HCSPlateClass, HCSWell } from "../src/types/hcs.ts";
 import type {
   PlateAcquisition,
   PlateColumn,
@@ -319,6 +319,19 @@ test("a well is read from its group in the store", async () => {
     () => plate(true).getWell("A", "1"),
     Error,
     "NGFF-WL-002",
+  );
+});
+
+test("a well path stays inside the plate", async () => {
+  await assertRejects(
+    () =>
+      HCSWell.fromStore(new Map(), "../outside", {
+        path: "A/1",
+        rowIndex: 0,
+        columnIndex: 0,
+      }),
+    Error,
+    "relative path below the plate group",
   );
 });
 

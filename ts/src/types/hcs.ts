@@ -9,6 +9,7 @@ import type {
   WellImage,
 } from "../schemas/index.ts";
 import * as zarr from "zarrita";
+import { isPathBelowRoot } from "../utils/store_below.ts";
 import { ValidationError, wellProblems } from "../utils/validate.ts";
 
 export interface LRUCacheOptions {
@@ -133,6 +134,7 @@ export class HCSWell {
     }
 
     const imageMeta = this.metadata.images[fieldIndex];
+    checkBelow(imageMeta.path, "well group");
     const imagePath = `${this.path}/${imageMeta.path}`;
 
     // Check cache first
@@ -195,6 +197,7 @@ export class HCSWell {
     imageCacheSize?: number | undefined,
     plateAttributes?: Record<string, unknown> | undefined,
   ): Promise<HCSWell> {
+    checkBelow(wellPath, "plate group");
     const group = await zarr.open(
       zarr.root(await readableStore(store)).resolve(wellPath),
       { kind: "group" },
@@ -248,6 +251,15 @@ export class HCSWell {
       wellGroupMetadata: { images, version },
       imageCacheSize,
     });
+  }
+}
+
+/** Reject a path from the store's metadata that leaves its `parent` group. */
+function checkBelow(path: string, parent: string): void {
+  if (!isPathBelowRoot(path)) {
+    throw new Error(
+      `Image path '${path}' must be a relative path below the ${parent}.`,
+    );
   }
 }
 

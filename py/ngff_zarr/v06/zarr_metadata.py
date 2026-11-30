@@ -421,10 +421,12 @@ def validate_transform(
     transformation: Transform,
     coordinateSystems: list[CoordinateSystem] | None = None,
     version: object | None = None,
+    fields: dict | None = None,
 ) -> None:
     """Check a transform against the rules of ``ngff_zarr.rules``: its
     parameters, and their counts against the axes of the ``input`` and
-    ``output`` coordinate systems when those resolve in ``coordinateSystems``.
+    ``output`` coordinate systems when those resolve in ``coordinateSystems``,
+    and against the header of each field image ``fields`` holds by path.
 
     The transform is read back first, so one changed after it was built meets
     its own constraints again (a ``mapAxis`` that is a permutation).
@@ -443,6 +445,7 @@ def validate_transform(
     document = {
         "coordinateSystems": [_remove_none_values(asdict(s)) for s in systems],
         "coordinateTransformations": [serialized],
+        "fields": fields or {},
     }
     check_rules(document, str(getattr(version, "value", version) or "0.6"))
 
