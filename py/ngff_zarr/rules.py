@@ -587,16 +587,19 @@ def _labels_findings(ome: dict) -> Iterator[Finding]:
 def _well_findings(ome: dict) -> Iterator[Finding]:
     """Check that each field of a well names one of the acquisitions of its
     plate, in a document that holds the well beside the plate it belongs to.
-    The text asks it once the plate declares several acquisitions."""
+    A field must name an acquisition once the plate declares several, and
+    the one it names must be declared once the plate declares any."""
     plate, well = ome.get("plate"), ome.get("well")
     if not (isinstance(plate, dict) and isinstance(well, dict)):
         return
     ids = [acquisition.get("id") for acquisition in _records(plate.get("acquisitions"))]
-    if len(ids) < 2:
+    if not ids:
         return
     for i, image in enumerate(_records(well.get("images"))):
         where = f"well.images[{i}]"
         if "acquisition" not in image:
+            if len(ids) < 2:
+                continue
             message = f"{where}: the plate declares {len(ids)} acquisitions and the field names none"
             yield "NGFF-WL-008", message
         elif image["acquisition"] not in ids:
@@ -841,6 +844,12 @@ def _dimension_findings(
         ):
             message = f"{where}: an item's inputAxes index beyond the {n_in} input axes"
             yield "NGFF-CT-015", message
+        for index, item in enumerate(items):
+            for field in ("inputAxes", "outputAxes"):
+                values = item.get(field)
+                if isinstance(values, list) and not all(map(_integral, values)):
+                    message = f"{where}.transformations[{index}]: {field} {values} holds an index that is not an integer"
+                    yield "NZ-CT-001", message
         # Each item's transformation maps as many axes as the item lists.
         for index, item in enumerate(items):
             if isinstance(item.get("transformation"), dict):

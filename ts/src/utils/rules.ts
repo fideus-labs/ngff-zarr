@@ -786,17 +786,19 @@ function* labelsFindings(ome: Json): Generator<Finding> {
 
 /**
  * Check that each field of a well names one of the acquisitions of its plate,
- * in a document that holds the well beside the plate it belongs to. The text
- * asks it once the plate declares several acquisitions.
+ * in a document that holds the well beside the plate it belongs to. A field
+ * must name an acquisition once the plate declares several, and the one it
+ * names must be declared once the plate declares any.
  */
 function* wellFindings(ome: Json): Generator<Finding> {
   const { plate, well } = ome;
   if (!isRecord(plate) || !isRecord(well)) return;
   const ids = records(plate.acquisitions).map((acquisition) => acquisition.id);
-  if (ids.length < 2) return;
+  if (ids.length === 0) return;
   for (const [i, image] of records(well.images).entries()) {
     const where = `well.images[${i}]`;
     if (!("acquisition" in image)) {
+      if (ids.length < 2) continue;
       yield [
         "NGFF-WL-008",
         `${where}: the plate declares ${ids.length} acquisitions and the field names none`,
@@ -1193,6 +1195,20 @@ function* dimensionFindings(
         "NGFF-CT-015",
         `${where}: an item's inputAxes index beyond the ${inputCount} input axes`,
       ];
+    }
+    for (const [index, item] of items.entries()) {
+      for (const field of ["inputAxes", "outputAxes"]) {
+        const values = item[field];
+        if (
+          Array.isArray(values) &&
+          !values.every((value) => Number.isInteger(value))
+        ) {
+          yield [
+            "NZ-CT-001",
+            `${where}.transformations[${index}]: ${field} [${values.join(", ")}] holds an index that is not an integer`,
+          ];
+        }
+      }
     }
     // Each item's transformation maps as many axes as the item lists.
     for (const [index, item] of items.entries()) {

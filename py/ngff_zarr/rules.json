@@ -665,14 +665,12 @@
   },
   {
     "code": "NGFF-OM-001",
-    "versions": ["0.4", "0.5", "0.6"],
+    "versions": ["0.5", "0.6"],
     "spec": [
-      "https://github.com/ome/ngff/blob/cabc190f6a2ae8768375e35f2895e351d8295e9b/0.4/index.bs?plain=1#L440",
       "https://github.com/ome/ngff/blob/5cdf83b6806b5e500477c7af69dae9ed2adcf77d/0.5/index.bs?plain=1#L385",
       "https://github.com/ome/ngff-spec/blob/89da1da5b0491f83b7cdde7d123aef763a457029/index.md?plain=1#L1456-L1457"
     ],
     "examples": [
-      {"multiscales": [{"version": "0.4", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1]}]}]}], "omero": {"channels": [{"window": {"min": 0, "max": 255, "start": 0, "end": 255}, "color": "xyz"}]}},
       {"ome": {"version": "0.5", "multiscales": [{"axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1]}]}]}], "omero": {"channels": [{"window": {"min": 0, "max": 255, "start": 0, "end": 255}, "color": "red"}]}}},
       {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}], "omero": {"channels": [{"window": {"min": 0, "max": 255, "start": 0, "end": 255}, "color": "#00FF00"}]}}}
     ],
@@ -885,7 +883,8 @@
     "examples": [
       {"plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}, {"id": 1}], "version": "0.4"}, "well": {"version": "0.4", "images": [{"path": "0", "acquisition": 0}, {"path": "1", "acquisition": 2}]}},
       {"ome": {"version": "0.5", "plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}, {"id": 1}]}, "well": {"images": [{"path": "0", "acquisition": 0}, {"path": "1", "acquisition": 2}]}}},
-      {"ome": {"version": "0.6", "plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}, {"id": 1}]}, "well": {"images": [{"path": "0", "acquisition": 0}, {"path": "1", "acquisition": 2}]}}}
+      {"ome": {"version": "0.6", "plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}, {"id": 1}]}, "well": {"images": [{"path": "0", "acquisition": 0}, {"path": "1", "acquisition": 2}]}}},
+      {"ome": {"version": "0.5", "plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}]}, "well": {"images": [{"path": "0", "acquisition": 7}]}}}
     ],
     "valid": [
       {"ome": {"version": "0.5", "plate": {"columns": [{"name": "1"}], "rows": [{"name": "A"}], "wells": [{"path": "A/1", "rowIndex": 0, "columnIndex": 0}], "acquisitions": [{"id": 0}, {"id": 1}]}, "well": {"images": [{"path": "0", "acquisition": 0}, {"path": "1", "acquisition": 1}]}}}
@@ -904,6 +903,22 @@
     "valid": [
       {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "t", "type": "time", "orientation": {"type": "anatomical", "value": "inferior-to-superior"}}, {"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "dorsal-to-palmar"}}, {"name": "x", "type": "space", "orientation": {"type": "anatomical", "value": "dorsal-to-plantar"}}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}},
       {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "intrinsic", "axes": [{"name": "y", "type": "space", "orientation": {"type": "anatomical", "value": "anterior-to-posterior"}}, {"name": "x", "type": "space", "orientation": {"type": "anatomical", "value": "posterior-to-anterior"}}]}], "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "0"}, "output": {"name": "intrinsic"}}]}]}]}}
+    ]
+  },
+  {
+    "code": "NZ-CT-001",
+    "versions": ["0.6", "0.9.dev1"],
+    "spec": [
+      "https://github.com/ome/ngff-spec/blob/89da1da5b0491f83b7cdde7d123aef763a457029/index.md?plain=1#L1175",
+      "https://github.com/ome/ngff-spec/blob/465dd6fb54f599717d121cf4bddb3621309b4a89/index.md?plain=1#L1229"
+    ],
+    "examples": [
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "physical", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "out", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "s0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "s0"}, "output": {"name": "physical"}}]}], "coordinateTransformations": [{"type": "byDimension", "input": {"name": "physical"}, "output": {"name": "out"}, "transformations": [{"transformation": {"type": "identity"}, "inputAxes": [0.5], "outputAxes": [0]}, {"transformation": {"type": "identity"}, "inputAxes": [1], "outputAxes": [1]}]}]}]}},
+      {"ome": {"version": "0.9.dev1", "multiscales": [{"coordinateSystems": [{"name": "physical", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "out", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "s0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "s0"}, "output": {"name": "physical"}}]}], "coordinateTransformations": [{"type": "byDimension", "input": {"name": "physical"}, "output": {"name": "out"}, "transformations": [{"transformation": {"type": "identity"}, "inputAxes": [0.25], "outputAxes": [0]}, {"transformation": {"type": "identity"}, "inputAxes": [1], "outputAxes": [1]}]}]}]}}
+    ],
+    "valid": [
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "physical", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "out", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "s0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "s0"}, "output": {"name": "physical"}}]}], "coordinateTransformations": [{"type": "byDimension", "input": {"name": "physical"}, "output": {"name": "out"}, "transformations": [{"transformation": {"type": "identity"}, "inputAxes": [0], "outputAxes": [0]}, {"transformation": {"type": "identity"}, "inputAxes": [1], "outputAxes": [1]}]}]}]}},
+      {"ome": {"version": "0.6", "multiscales": [{"coordinateSystems": [{"name": "physical", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}, {"name": "out", "axes": [{"name": "y", "type": "space"}, {"name": "x", "type": "space"}]}], "datasets": [{"path": "s0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1], "input": {"path": "s0"}, "output": {"name": "physical"}}]}], "coordinateTransformations": [{"type": "byDimension", "input": {"name": "physical"}, "output": {"name": "out"}, "transformations": [{"transformation": {"type": "identity"}, "inputAxes": [0.0], "outputAxes": [0]}, {"transformation": {"type": "identity"}, "inputAxes": [1], "outputAxes": [1]}]}]}]}}
     ]
   },
   {
