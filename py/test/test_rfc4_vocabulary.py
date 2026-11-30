@@ -78,5 +78,7 @@ def test_every_value_reads_a_to_b_and_its_inverse_is_a_value():
     values = {member.value for member in AnatomicalOrientationValues}
     for value in values:
         start, end = value.split("-to-")
-        assert start and end and start != end, value
+        assert start, value
+        assert end, value
+        assert start != end, value
         assert f"{end}-to-{start}" in values, value
