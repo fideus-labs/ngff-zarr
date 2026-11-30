@@ -336,10 +336,14 @@ async function withArrays(
   }
   const header = async (dataset: Record<string, unknown>) => {
     const path = dataset.path;
-    if (typeof path !== "string" || !isPathBelowRoot(path)) return null;
+    if (typeof path !== "string") return null;
     try {
       const array = await zarr.open(node.resolve(path), { kind: "array" });
-      return { shape: [...array.shape], data_type: String(array.dtype) };
+      return {
+        shape: [...array.shape],
+        data_type: String(array.dtype),
+        dimension_names: array.dimensionNames ?? null,
+      };
     } catch (error) {
       // No array there; any other failure is a read error to report.
       if (zarr.isZarritaError(error, "NotFoundError")) return null;
@@ -353,7 +357,13 @@ async function withArrays(
             ...entry,
             datasets: await Promise.all(
               entry.datasets.map(async (dataset: unknown) =>
-                isRecord(dataset)
+                // The spec allows a name that is not below the group, but it
+                // is not opened, so the array rules skip the dataset.
+                isRecord(dataset) &&
+                !(
+                  typeof dataset.path === "string" &&
+                  !isPathBelowRoot(dataset.path)
+                )
                   ? { ...dataset, array: await header(dataset) }
                   : dataset,
               ),

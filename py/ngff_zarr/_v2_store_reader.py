@@ -472,6 +472,7 @@ class V3Array(_LazyChunkedArray):
         self.path = path
         self.shape = tuple(int(s) for s in doc["shape"])
         self.ndim = len(self.shape)
+        self.dimension_names = doc.get("dimension_names")
         grid = doc.get("chunk_grid") or {}
         if grid.get("name") != "regular":
             raise ValueError(

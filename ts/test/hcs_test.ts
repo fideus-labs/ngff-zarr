@@ -273,6 +273,17 @@ test("a validated well names an acquisition of its plate", () => {
   assertThrows(() => plate.getWell("A", "1"), Error, "NGFF-WL-009");
 });
 
+test("a well check leaves the plate's own rules to the plate", () => {
+  // Both acquisitions share id 0, a plate rule (NGFF-PL-001) the well check
+  // does not report again.
+  const plate = new HCSPlateClass({
+    store: HCS_DATA_PATH,
+    metadata: { ...PLATE_METADATA, acquisitions: [{ id: 0 }, { id: 0 }] },
+    validate: true,
+  });
+  assertNotEquals(plate.getWell("A", "1"), null);
+});
+
 test("fromHcsZarr and toHcsZarr refuse instead of faking a plate", () => {
   assertThrows(() => fromHcsZarr(HCS_DATA_PATH), Error, "not supported");
   assertThrows(

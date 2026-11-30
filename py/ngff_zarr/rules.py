@@ -39,7 +39,9 @@ def rule_problems(attributes: dict, version: str) -> list[Finding]:
         for findings in (
             _axis_findings(ome),
             _dataset_findings(ome),
+            _dataset_transform_findings(ome),
             _omero_findings(ome),
+            _image_label_findings(ome),
             _plate_findings(ome),
             _well_findings(ome),
             _unique_field_findings(ome),
@@ -67,6 +69,16 @@ def _length(value: object) -> int | None:
     return len(value) if isinstance(value, list) else None
 
 
+def _integral(value: object) -> bool:
+    """Whether ``value`` is a JSON integer, which includes a number such as
+    0.0."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and float(value).is_integer()
+    )
+
+
 def _systems(document: dict) -> dict[str, dict]:
     return {
         system["name"]: system
@@ -75,14 +87,20 @@ def _systems(document: dict) -> dict[str, dict]:
     }
 
 
+def _system(reference, systems: dict[str, dict]) -> dict | None:
+    """The coordinate system a reference names in the same document, or None
+    when it points elsewhere or names none."""
+    if not isinstance(reference, dict) or reference.get("path"):
+        return None
+    name = reference.get("name")
+    return systems.get(name) if isinstance(name, str) else None
+
+
 def _axis_count(reference, systems: dict[str, dict]) -> int | None:
     """The axis count of the coordinate system a reference names in the same
     document, or None when it points elsewhere."""
-    if isinstance(reference, dict) and not reference.get("path"):
-        system = systems.get(reference.get("name"))
-        if system is not None:
-            return _length(system.get("axes"))
-    return None
+    system = _system(reference, systems)
+    return None if system is None else _length(system.get("axes"))
 
 
 #: The order axes take by type; any other type takes the channel's place.
@@ -147,18 +165,29 @@ def _axis_findings(ome: dict) -> Iterator[Finding]:
             yield "NGFF-AX-005", message
 
 
-def _entry_axes(entry: dict) -> list[dict]:
+def _entry_axes(entry: dict) -> list[dict] | None:
     """The axes of a multiscales entry: its own up to 0.5, and from 0.6 those
-    of the coordinate system its datasets map to."""
+    of the coordinate system its datasets map to. None when that system is
+    not declared."""
     if "axes" in entry:
         return _records(entry["axes"])
     for dataset in _records(entry.get("datasets")):
         for transform in _records(dataset.get("coordinateTransformations")):
-            output = transform.get("output")
-            if isinstance(output, dict):
-                system = _systems(entry).get(output.get("name"))
-                return _records(system.get("axes")) if system else []
-    return []
+            system = _system(transform.get("output"), _systems(entry))
+            return None if system is None else _records(system.get("axes"))
+    return None
+
+
+def _entry_axis_counts(entry: dict) -> list[tuple[str, int]]:
+    """Each list of axes the arrays of a multiscales entry match in length,
+    and what it is: the entry's own axes up to 0.5, and from 0.6 every
+    coordinate system of the entry."""
+    if "axes" in entry:
+        return [("axes", len(_records(entry["axes"])))]
+    return [
+        (f"axes of {system.get('name')!r}", len(_records(system.get("axes"))))
+        for system in _records(entry.get("coordinateSystems"))
+    ]
 
 
 def _first_scale(transforms: list[dict]) -> list | None:
@@ -173,6 +202,49 @@ def _first_scale(transforms: list[dict]) -> list | None:
         if isinstance(scale, list):
             return scale
     return None
+
+
+def _magnitudes(vector: list | None) -> list | None:
+    """The absolute value of each number of ``vector``."""
+    if vector is None:
+        return None
+    return [abs(v) if isinstance(v, (int, float)) else v for v in vector]
+
+
+def _steps(transform: dict) -> list:
+    """The types of the steps of a sequence."""
+    return [step.get("type") for step in _records(transform.get("transformations"))]
+
+
+def _dataset_transform_findings(ome: dict) -> Iterator[Finding]:
+    """Check the transformation of each dataset of each multiscales entry, as
+    the text from 0.6 restricts it: its type, the array it takes and the
+    coordinate system it gives."""
+    for m, entry in enumerate(_records(ome.get("multiscales"))):
+        systems = _systems(entry)
+        for d, dataset in enumerate(_records(entry.get("datasets"))):
+            transforms = _records(dataset.get("coordinateTransformations"))
+            for i, transform in enumerate(transforms):
+                where = f"multiscales[{m}].datasets[{d}].coordinateTransformations[{i}]"
+                kind = transform.get("type")
+                if not (
+                    kind in ("scale", "identity")
+                    or (
+                        kind == "sequence"
+                        and _steps(transform) == ["scale", "translation"]
+                    )
+                ):
+                    message = f"{where}: a dataset takes a scale, an identity or a scale then a translation, not this {kind}"
+                    yield "NGFF-CT-005", message
+                source, target = transform.get("input"), transform.get("output")
+                if isinstance(source, dict) and source.get("path") != dataset.get(
+                    "path"
+                ):
+                    message = f"{where}: the input path {source.get('path')!r} is not the dataset path {dataset.get('path')!r}"
+                    yield "NGFF-CT-006", message
+                if isinstance(target, dict) and _system(target, systems) is None:
+                    message = f"{where}: the output names no coordinate system of the entry: {target.get('name')!r}"
+                    yield "NGFF-CT-007", message
 
 
 def _dataset_findings(ome: dict) -> Iterator[Finding]:
@@ -192,7 +264,11 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
                 vector = (
                     transform.get(kind) if kind in ("scale", "translation") else None
                 )
-                if isinstance(vector, list) and len(vector) != len(axes):
+                if (
+                    axes is not None
+                    and isinstance(vector, list)
+                    and len(vector) != len(axes)
+                ):
                     message = f"{where}: {kind} gives {len(vector)} values for {len(axes)} axes"
                     yield "NGFF-CT-004", message
             kinds = [transform.get("type") for transform in transforms]
@@ -205,15 +281,15 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
                     f"{where}: a translation is listed before the scale",
                 )
         # The text orders the arrays by size. A reader adds their headers; the
-        # writers' documents have none, and their scales stand in, the inverse
-        # order.
-        space = [i for i, axis in enumerate(axes) if axis.get("type") == "space"]
+        # writers' documents have none, and the magnitudes of their scales
+        # stand in, the inverse order: a scale may be negative.
+        space = [i for i, axis in enumerate(axes or []) if axis.get("type") == "space"]
         headers = [_header(d) for d in datasets]
         if headers and all(headers):
             sizes = [[-n for n in h["shape"]] for h in headers]
         else:
             sizes = [
-                _first_scale(_records(d.get("coordinateTransformations")))
+                _magnitudes(_first_scale(_records(d.get("coordinateTransformations"))))
                 for d in datasets
             ]
         for d, (finer, coarser) in enumerate(pairwise(sizes), start=1):
@@ -232,10 +308,12 @@ def _dataset_findings(ome: dict) -> Iterator[Finding]:
 def _array_findings(ome: dict) -> Iterator[Finding]:
     """Check the array each dataset of each multiscales entry names, where the
     reader added its header under ``array``: that there is one, its dimensions
-    against the axes and the other datasets', and a label's data type."""
+    against the axes and the other datasets', its dimension names, and a
+    label's data type."""
     label = "image-label" in ome
     for m, entry in enumerate(_records(ome.get("multiscales"))):
-        axes = _entry_axes(entry)
+        counts = _entry_axis_counts(entry)
+        names = [axis.get("name") for axis in _records(entry.get("axes"))]
         first = None
         for d, dataset in enumerate(_records(entry.get("datasets"))):
             if "array" not in dataset:
@@ -248,11 +326,21 @@ def _array_findings(ome: dict) -> Iterator[Finding]:
             if header is None:
                 continue
             ndim, dtype = len(header["shape"]), header["data_type"]
-            if ndim != len(axes):
-                message = (
-                    f"{where}: the array has {ndim} dimensions for {len(axes)} axes"
-                )
-                yield "NGFF-DS-005", message
+            for axes, count in counts:
+                if ndim != count:
+                    message = f"{where}: the array has {ndim} dimensions for the {count} {axes}"
+                    yield "NGFF-DS-005", message
+            if "dimension_names" in header:
+                dimension_names = header["dimension_names"]
+                if dimension_names is None:
+                    message = f"{where}: the array declares no dimension_names"
+                    yield "NGFF-AX-007", message
+                elif not (
+                    isinstance(dimension_names, (list, tuple))
+                    and list(dimension_names) == names
+                ):
+                    message = f"{where}: the array's dimension_names {dimension_names!r} are not the axis names {names}"
+                    yield "NGFF-AX-008", message
             if label and not re.fullmatch(r"u?int\d+", dtype):
                 message = f"{where}: the label array holds {dtype}, not integers"
                 yield "NGFF-LB-003", message
@@ -282,7 +370,7 @@ def _header(dataset: dict) -> dict | None:
 
 
 def _omero_findings(ome: dict) -> Iterator[Finding]:
-    """Check the color of each OMERO channel."""
+    """Check the color and the window of each OMERO channel."""
     omero = ome.get("omero")
     channels = _records(omero.get("channels")) if isinstance(omero, dict) else []
     for c, channel in enumerate(channels):
@@ -295,6 +383,23 @@ def _omero_findings(ome: dict) -> Iterator[Finding]:
                 "NGFF-OM-001",
                 f"{where}: the color {color!r} is not 6 hexadecimal digits",
             )
+        if "window" not in channel:
+            yield "NGFF-OM-004", f"{where}: the channel has no window"
+
+
+def _image_label_findings(ome: dict) -> Iterator[Finding]:
+    """Check that a label image is a multiscale image, and the label value of
+    each of its colors."""
+    image_label = ome.get("image-label")
+    if "image-label" in ome and "multiscales" not in ome:
+        yield "NGFF-IL-001", "image-label: the label image has no multiscales"
+    colors = (
+        _records(image_label.get("colors")) if isinstance(image_label, dict) else []
+    )
+    for c, color in enumerate(colors):
+        if "label-value" in color and not _integral(color["label-value"]):
+            message = f"image-label.colors[{c}]: the label-value {color['label-value']!r} is not an integer"
+            yield "NGFF-IL-007", message
 
 
 def _plate_findings(ome: dict) -> Iterator[Finding]:
@@ -313,9 +418,7 @@ def _plate_findings(ome: dict) -> Iterator[Finding]:
             ("NGFF-PL-004", row, rows, "rowIndex"),
             ("NGFF-PL-005", column, columns, "columnIndex"),
         ):
-            # JSON Schema's integer includes a number such as 0.0.
-            integral = isinstance(index, (int, float)) and not isinstance(index, bool)
-            if not (integral and index == int(index) and 0 <= index < len(names)):
+            if not (_integral(index) and 0 <= index < len(names)):
                 indexed = False
                 yield code, f"{where}: {field} {index!r} is not an index of the plate"
         path = well.get("path")
@@ -361,10 +464,7 @@ def _label_transform(transform: dict) -> bool:
     multiscales text allows the three simple types, the labels text also a
     sequence of a scale and a translation."""
     if transform.get("type") == "sequence":
-        steps = [
-            step.get("type") for step in _records(transform.get("transformations"))
-        ]
-        return steps == ["scale", "translation"]
+        return _steps(transform) == ["scale", "translation"]
     return transform.get("type") in _LABEL_TRANSFORMS
 
 
@@ -397,18 +497,19 @@ def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
                 continue
             other = ends[1] if own[0] else ends[0]
             if other.get("path"):
+                # The labels group may hold intermediate groups above an image.
                 parts = str(other["path"]).split("/")
                 if (
-                    len(parts) != 2
+                    len(parts) < 2
                     or parts[0] != "labels"
-                    or parts[1] in ("", ".", "..")
+                    or any(part in ("", ".", "..") for part in parts[1:])
                 ):
                     message = f"{where}: the path {other['path']!r} names no labels group of the image"
                     yield "NGFF-CT-013", message
                 elif not _label_transform(transform):
                     message = f"{where}: a {transform.get('type')} maps to a labels group, which takes an identity, scale, translation or scale then translation"
                     yield "NGFF-CT-014", message
-            elif other.get("name") not in systems:
+            elif _system(other, systems) is None:
                 message = f"{where}: the entry declares no coordinate system {other.get('name')!r}"
                 yield "NGFF-CT-013", message
 
@@ -434,15 +535,19 @@ def _unique_field_findings(ome: dict) -> Iterator[Finding]:
 
 
 def _labels_findings(ome: dict) -> Iterator[Finding]:
-    """Check each label image a ``labels`` group lists, where the reader added
-    what the store holds under ``label_groups``: that it is there, with as
-    many datasets as the image (``image_datasets``)."""
+    """Check the document of a ``labels`` group, where the reader added what
+    the store holds under ``label_groups``: that it lists paths, and that each
+    names a label image with as many datasets as the image
+    (``image_datasets``)."""
     groups = ome.get("label_groups")
     if not isinstance(groups, dict):
         return
     count = ome.get("image_datasets")
     names = ome.get("labels")
-    for i, name in enumerate(names if isinstance(names, list) else []):
+    if not (isinstance(names, list) and all(isinstance(n, str) for n in names)):
+        yield "NGFF-LB-001", "labels: the key holds no list of paths"
+        return
+    for i, name in enumerate(names):
         where = f"labels[{i}]"
         if not isinstance(name, str) or name not in groups:
             continue
@@ -510,8 +615,8 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
                 if not isinstance(reference, dict):
                     continue
                 if reference.get("path"):
-                    ends.append(("path", reference["path"]))
-                elif reference.get("name") in systems:
+                    ends.append(("path", str(reference["path"])))
+                elif _system(reference, systems) is not None:
                     ends.append(("system", reference["name"]))
                 elif prefix == "scene.":
                     message = f"{where}.{side}: the scene declares no coordinate system {reference.get('name')!r}"
@@ -640,6 +745,9 @@ def _dimension_findings(
             not isinstance(row, list) or len(row) != n_in + 1 for row in matrix
         ):
             needs.append(f"rows of {n_in + 1} values for {n_in} input axes")
+        elif n_in is None and len({_length(row) for row in matrix}) > 1:
+            # Every row holds one value per input axis and the offset.
+            needs.append("rows of one length")
         if needs:
             yield (
                 "NGFF-CT-025",

@@ -378,12 +378,6 @@ function parseV06Transform(
   return transform;
 }
 
-/**
- * `projectAxis` may add or drop at most this many axes at once, which is the
- * `maxItems` its schema sets on `droppedInputs` and `createdOutputs`.
- */
-const PROJECT_AXIS_MAX_OPERATIONS = 3;
-
 /** Dimensionality a byDimension item's axis lists must have, if knowable. */
 function itemDimensions(transformation: V06Transform): number | undefined {
   switch (transformation.type) {
@@ -449,12 +443,6 @@ function checkIntrinsic(transform: V06Transform): void {
       }
       if (new Set(indices).size !== indices.length) {
         throw new Error(`${name} indices must be unique; got [${indices}]`);
-      }
-      if (indices.length > PROJECT_AXIS_MAX_OPERATIONS) {
-        throw new Error(
-          `${name} may name at most ${PROJECT_AXIS_MAX_OPERATIONS} axes; ` +
-            `got [${indices}]`,
-        );
       }
     }
   } else if (transform.type === "byDimension") {

@@ -312,9 +312,13 @@ def well_problems(
     plate = plate_attributes.get("ome", plate_attributes).get("plate")
     acquisitions = plate.get("acquisitions") if isinstance(plate, dict) else None
     ome = attributes.get("ome", attributes)
-    return schema_problems(attributes, version, path, "well") or rule_problems(
-        {"ome": {**ome, "plate": {"acquisitions": acquisitions}}}, version, path
-    )
+    return schema_problems(attributes, version, path, "well") or [
+        problem
+        for problem in rule_problems(
+            {"ome": {**ome, "plate": {"acquisitions": acquisitions}}}, version, path
+        )
+        if not problem.code.startswith("NGFF-PL-")
+    ]
 
 
 def _with_matrices(attributes: dict, store, location: str) -> dict:
@@ -349,8 +353,12 @@ def _with_arrays(attributes: dict, node) -> dict:
 
     def with_header(dataset: dict) -> dict:
         path = dataset.get("path")
-        if not isinstance(path, str) or not is_path_below_root(path):
+        if not isinstance(path, str):
             return {**dataset, "array": None}
+        if not is_path_below_root(path):
+            # The spec allows such a name, but it is not opened, so the array
+            # rules skip the dataset.
+            return dataset
         try:
             array = node[path]
         except KeyError:
@@ -362,7 +370,11 @@ def _with_arrays(attributes: dict, node) -> dict:
             return dataset
         if not hasattr(array, "shape"):
             return {**dataset, "array": None}
-        header = {"shape": list(array.shape), "data_type": str(array.dtype)}
+        header = {
+            "shape": list(array.shape),
+            "data_type": str(array.dtype),
+            "dimension_names": getattr(array, "dimension_names", None),
+        }
         return {**dataset, "array": header}
 
     multiscales = [

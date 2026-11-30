@@ -60,6 +60,10 @@ const OPEN: [string, unknown][] = [
   ["coordinateTransformations", null],
   ["coordinateTransformations", [null]],
   ["coordinateTransformations", [{ type: "sequence", transformations: null }]],
+  [
+    "coordinateTransformations",
+    [{ type: "identity", input: { name: [] }, output: { path: ["a"] } }],
+  ],
   ["datasets", null],
   ["datasets", [null]],
 ];

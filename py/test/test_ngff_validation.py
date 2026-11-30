@@ -674,6 +674,27 @@ def test_a_validated_read_checks_the_array_headers(tmp_path):
         from_ome_zarr(store, validate=True)
 
 
+def test_a_validated_0_5_read_checks_the_dimension_names(tmp_path):
+    """From 0.5 each array names its dimensions after the axes."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.5")
+    root = json.loads((store / "zarr.json").read_text())
+    path = root["attributes"]["ome"]["multiscales"][0]["datasets"][0]["path"]
+    array_json = store / path / "zarr.json"
+    array_doc = json.loads(array_json.read_text())
+    assert array_doc["dimension_names"] == ["y", "x"]
+    from_ome_zarr(store, validate=True)
+
+    for names, code in ((None, "NGFF-AX-007"), (["x", "y"], "NGFF-AX-008")):
+        array_json.write_text(json.dumps({**array_doc, "dimension_names": names}))
+        with pytest.raises(ValidationError, match=code):
+            from_ome_zarr(store, validate=True)
+
+
 def test_a_validated_read_checks_the_label_images_listed(tmp_path):
     """A label image the labels group lists is there, with as many datasets
     as the image."""

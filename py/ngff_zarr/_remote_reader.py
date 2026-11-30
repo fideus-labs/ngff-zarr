@@ -402,6 +402,7 @@ class RemoteZarrArray:
         self.shape = tuple(int(s) for s in arr.shape)
         self.ndim = arr.ndim
         self.attrs = AttrsDict(dict(arr.attrs))
+        self.dimension_names = arr.dimension_names
         self._adapter = None
 
     def _array(self):

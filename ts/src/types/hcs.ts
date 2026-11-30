@@ -8,7 +8,7 @@ import type {
   PlateWell,
   WellImage,
 } from "../schemas/index.ts";
-import { checkRules } from "../utils/validate.ts";
+import { ruleProblems, ValidationError } from "../utils/validate.ts";
 
 export interface LRUCacheOptions {
   maxSize: number;
@@ -295,13 +295,16 @@ export class HCSPlate {
       // is first loaded; the plate's own rules are left to the check of the
       // plate. A ValidationError propagates to the caller rather than being
       // swallowed as a load failure.
-      checkRules(
+      const problems = ruleProblems(
         {
           plate: { acquisitions: this.metadata.acquisitions },
           well: well.metadata,
         },
         this.metadata.version,
-      );
+      ).filter((problem) => !problem.code.startsWith("NGFF-PL-"));
+      if (problems.length > 0) {
+        throw new ValidationError(problems);
+      }
     }
 
     this._wells.set(wellPath, well);

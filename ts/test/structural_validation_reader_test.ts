@@ -105,6 +105,7 @@ async function createImageStoreV05(
       dtype: "uint8",
       chunkShape: [16, 16],
       fillValue: 0,
+      dimensionNames: ["y", "x"],
     });
   }
   return store;
@@ -474,6 +475,36 @@ test("a validated read checks the array headers", async () => {
     ValidationError,
     "NGFF-DS-004",
   );
+});
+
+test("a validated 0.5 read checks the dimension names of each array", async () => {
+  // From 0.5 each array names its dimensions after the axes.
+  const metadata = buildValidImageMetadataV05();
+  const cases: [string[] | undefined, string][] = [
+    [undefined, "NGFF-AX-007"],
+    [["x", "y"], "NGFF-AX-008"],
+  ];
+  for (const [dimensionNames, code] of cases) {
+    const store: MemoryStore = new Map();
+    const root = zarr.root(store);
+    await zarr.create(root, {
+      attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+    });
+    for (const dataset of metadata.datasets as Array<{ path: string }>) {
+      await zarr.create(root.resolve(dataset.path), {
+        shape: [16, 16],
+        dtype: "uint8",
+        chunkShape: [16, 16],
+        fillValue: 0,
+        ...(dimensionNames === undefined ? {} : { dimensionNames }),
+      });
+    }
+    await assertRejects(
+      () => fromOmeZarr(store, { validate: true }),
+      ValidationError,
+      code,
+    );
+  }
 });
 
 test("a validated read checks the label images listed", async () => {

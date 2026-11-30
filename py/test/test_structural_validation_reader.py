@@ -231,17 +231,14 @@ def test_a_v06_read_runs_the_axis_rules(tmp_path):
 
 
 @requires_zarr_v3
-def test_a_0_9_dev1_read_runs_the_omero_rules(tmp_path):
-    # The image schema types a channel color as any string; NGFF-OM-001 holds
-    # it to six hex digits.
+def test_a_0_9_dev1_channel_may_hold_any_color(tmp_path):
+    # 0.9.dev1 lists the channel color among the fields a channel MAY hold,
+    # with no MUST on its format, unlike 0.5 and 0.6 (NGFF-OM-001).
     store = _write_czyx_store(tmp_path / "v09.zarr", "0.9.dev1")
     channel = {"color": "ZZZZZZ", "window": _WINDOW}
     _edit_ome(store, lambda ome: ome.update(omero={"channels": [channel]}))
 
-    with pytest.raises(MetadataValidationError, match="NGFF-OM-001"):
-        from_ngff_zarr(store, validate=True)
-
-    assert from_ngff_zarr(store, validate=False) is not None
+    assert from_ngff_zarr(store, validate=True) is not None
 
 
 @requires_zarr_v3

@@ -4,7 +4,12 @@
 
 import pytest
 from ngff_zarr.rules import RULES
-from ngff_zarr.validate import document_version, group_problems, schema_problems
+from ngff_zarr.validate import (
+    document_version,
+    group_problems,
+    schema_problems,
+    well_problems,
+)
 
 EXAMPLES = [
     (code, example)
@@ -41,6 +46,10 @@ def test_a_rule_keeps_quiet_on_its_valid_examples(code, example):
         ("coordinateTransformations", None),
         ("coordinateTransformations", [None]),
         ("coordinateTransformations", [{"type": "sequence", "transformations": None}]),
+        (
+            "coordinateTransformations",
+            [{"type": "identity", "input": {"name": []}, "output": {"path": ["a"]}}],
+        ),
         ("datasets", None),
         ("datasets", [None]),
     ],
@@ -54,6 +63,14 @@ def test_what_the_schema_leaves_open_does_not_break_the_rules(key, value):
     assert [problem.code for problem in group_problems(attributes, "0.6")] == [
         "NGFF-CT-015"
     ]
+
+
+def test_a_well_check_leaves_the_plate_rules_to_the_plate():
+    # Both acquisitions share id 0, a plate rule (NGFF-PL-001) the well check
+    # does not report again.
+    plate = {"plate": {"acquisitions": [{"id": 0}, {"id": 0}]}}
+    well = {"well": {"version": "0.4", "images": [{"path": "0", "acquisition": 0}]}}
+    assert well_problems(well, plate, "0.4") == []
 
 
 def test_an_empty_matrix_is_the_one_its_path_names():

@@ -20,28 +20,23 @@ xfail validate_zarr/v0.6/core/valid/plate/non_alphanumeric_row
 xfail validate_zarr/v0.6/core/valid/well/minimal_no_acquisition
 xfail validate_zarr/v0.6/core/valid/well/minimal_path_special_char
 
-# A label image without multiscales: the label schema does not require them,
-# and the label-image rule runs only on a whole hierarchy.
-fail parse_attributes/v0.4/core/invalid/label/missing_multiscales
-fail parse_attributes/v0.5/core/invalid/label/missing_multiscales
-fail parse_attributes/v0.6/core/invalid/label/missing_multiscales
+# The case's dataset path "1" differs from its input path "s1"; the spec
+# example it copies, examples/multiscales_strict/multiscales_example.json,
+# has "s1" for both (NGFF-CT-006).
+fail parse_attributes/v0.6/strict/valid/image/multiscales_example
 
 # An 'ome' block with no metadata ngff-zarr recognises.
 fail parse_attributes/v0.6/core/invalid/scene/missing_scene
 
 # The strict profile: SHOULD rules, which ngff-zarr does not check.
-fail parse_attributes/v0.4/strict/invalid/label/no_colors
-fail parse_attributes/v0.4/strict/invalid/label/no_version
 fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_maximumfieldcount
 fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_name
 fail parse_attributes/v0.4/strict/invalid/plate/missing_name
 fail parse_attributes/v0.4/strict/invalid/plate/missing_version
 fail parse_attributes/v0.4/strict/invalid/well/missing_version
-fail parse_attributes/v0.5/strict/invalid/label/no_colors
 fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_maximumfieldcount
 fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_name
 fail parse_attributes/v0.5/strict/invalid/plate/missing_name
-fail parse_attributes/v0.6/strict/invalid/label/no_colors
 fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_maximumfieldcount
 fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_name
 fail parse_attributes/v0.6/strict/invalid/plate/missing_name

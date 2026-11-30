@@ -193,12 +193,6 @@ class MapAxis(BaseTransform):
             )
 
 
-#: The ``maxItems`` the schema sets on ``droppedInputs`` and ``createdOutputs``.
-#: Its companion ``maximum: 4`` is not mirrored: an index is bounded by the
-#: coordinate system it points into, which ``validate`` checks.
-_PROJECT_AXIS_MAX_OPERATIONS = 3
-
-
 @dataclass(kw_only=True)
 class ProjectAxis(BaseTransform):
     """A projection that drops input axes and inserts zero-valued output axes.
@@ -235,11 +229,6 @@ class ProjectAxis(BaseTransform):
                 )
             if len(set(indices)) != len(indices):
                 raise ValueError(f"{field_name} indices must be unique; got {indices}")
-            if len(indices) > _PROJECT_AXIS_MAX_OPERATIONS:
-                raise ValueError(
-                    f"{field_name} may name at most "
-                    f"{_PROJECT_AXIS_MAX_OPERATIONS} axes; got {indices}"
-                )
 
 
 Transform = Union[

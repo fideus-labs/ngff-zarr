@@ -40,6 +40,11 @@ function length(value: unknown): number | undefined {
   return Array.isArray(value) ? value.length : undefined;
 }
 
+/** The types of the steps of a sequence. */
+function steps(transform: Json): unknown[] {
+  return records(transform.transformations).map((step) => step.type);
+}
+
 /**
  * The rules that the OME-Zarr Metadata in `attributes` breaks at `version`.
  */
@@ -48,7 +53,9 @@ export function ruleProblems(attributes: Json, version: string): Finding[] {
   return [
     ...axisFindings(ome),
     ...datasetFindings(ome),
+    ...datasetTransformFindings(ome),
     ...omeroFindings(ome),
+    ...imageLabelFindings(ome),
     ...plateFindings(ome),
     ...wellFindings(ome),
     ...uniqueFieldFindings(ome),
@@ -163,6 +170,19 @@ function systemsOf(document: Json): Map<string, Json> {
 }
 
 /**
+ * The coordinate system a reference names in the same document, or undefined
+ * when it points elsewhere or names none.
+ */
+function systemOf(
+  reference: unknown,
+  systems: Map<string, Json>,
+): Json | undefined {
+  if (!isRecord(reference) || reference.path) return undefined;
+  const name = reference.name;
+  return typeof name === "string" ? systems.get(name) : undefined;
+}
+
+/**
  * The axis count of the coordinate system a reference names in the same
  * document, or undefined when it points elsewhere.
  */
@@ -170,28 +190,44 @@ function axisCount(
   reference: unknown,
   systems: Map<string, Json>,
 ): number | undefined {
-  if (typeof reference !== "object" || reference === null) return undefined;
-  const { path, name } = reference as Json;
-  if (path) return undefined;
-  const system = systems.get(name as string);
+  const system = systemOf(reference, systems);
   return system === undefined ? undefined : length(system.axes);
 }
 
 /**
  * The axes of a multiscales entry: its own up to 0.5, and from 0.6 those of
- * the coordinate system its datasets map to.
+ * the coordinate system its datasets map to. Undefined when that system is not
+ * declared.
  */
-function entryAxes(entry: Json): Json[] {
+function entryAxes(entry: Json): Json[] | undefined {
   if ("axes" in entry) return records(entry.axes);
   for (const dataset of records(entry.datasets)) {
     for (const transform of records(dataset.coordinateTransformations)) {
-      if (isRecord(transform.output)) {
-        const system = systemsOf(entry).get(transform.output.name as string);
-        return system === undefined ? [] : records(system.axes);
-      }
+      const system = systemOf(transform.output, systemsOf(entry));
+      return system === undefined ? undefined : records(system.axes);
     }
   }
-  return [];
+  return undefined;
+}
+
+/**
+ * Each list of axes the arrays of a multiscales entry match in length, and
+ * what it is: the entry's own axes up to 0.5, and from 0.6 every coordinate
+ * system of the entry.
+ */
+function entryAxisCounts(entry: Json): [string, number][] {
+  if ("axes" in entry) return [["axes", records(entry.axes).length]];
+  return records(entry.coordinateSystems).map((system) => [
+    `axes of ${quote(system.name)}`,
+    records(system.axes).length,
+  ]);
+}
+
+/** The absolute value of each number of `vector`. */
+function magnitudes(vector: unknown[] | undefined): unknown[] | undefined {
+  return vector?.map((value) =>
+    typeof value === "number" ? Math.abs(value) : value,
+  );
 }
 
 /** The vector of the first scale in `transforms`, sequences included. */
@@ -232,7 +268,11 @@ function* datasetFindings(ome: Json): Generator<Finding> {
           kind === "scale" || kind === "translation"
             ? transform[kind]
             : undefined;
-        if (Array.isArray(vector) && vector.length !== axes.length) {
+        if (
+          axes !== undefined &&
+          Array.isArray(vector) &&
+          vector.length !== axes.length
+        ) {
           yield [
             "NGFF-CT-004",
             `${where}: ${kind} gives ${vector.length} values for ${axes.length} axes`,
@@ -249,15 +289,17 @@ function* datasetFindings(ome: Json): Generator<Finding> {
       }
     }
     // The text orders the arrays by size. A reader adds their headers; the
-    // writers' documents have none, and their scales stand in, the inverse
-    // order.
-    const space = axes.flatMap((axis, i) => (axis.type === "space" ? [i] : []));
+    // writers' documents have none, and the magnitudes of their scales stand
+    // in, the inverse order: a scale may be negative.
+    const space = (axes ?? []).flatMap((axis, i) =>
+      axis.type === "space" ? [i] : [],
+    );
     const headers = datasets.map(header);
     const scales =
       headers.length > 0 && headers.every((h) => h !== undefined)
         ? headers.map((h) => (h!.shape as number[]).map((size) => -size))
         : datasets.map((dataset) =>
-            firstScale(records(dataset.coordinateTransformations)),
+            magnitudes(firstScale(records(dataset.coordinateTransformations))),
           );
     for (let d = 1; d < scales.length; d++) {
       const [finer, coarser] = [scales[d - 1], scales[d]];
@@ -279,6 +321,54 @@ function* datasetFindings(ome: Json): Generator<Finding> {
   }
 }
 
+/**
+ * Check the transformation of each dataset of each multiscales entry, as the
+ * text from 0.6 restricts it: its type, the array it takes and the coordinate
+ * system it gives.
+ */
+function* datasetTransformFindings(ome: Json): Generator<Finding> {
+  for (const [m, entry] of records(ome.multiscales).entries()) {
+    const systems = systemsOf(entry);
+    for (const [d, dataset] of records(entry.datasets).entries()) {
+      for (const [i, transform] of records(
+        dataset.coordinateTransformations,
+      ).entries()) {
+        const where = `multiscales[${m}].datasets[${d}].coordinateTransformations[${i}]`;
+        const kind = transform.type;
+        const sequence = steps(transform);
+        if (
+          !(
+            kind === "scale" ||
+            kind === "identity" ||
+            (kind === "sequence" &&
+              sequence.length === 2 &&
+              sequence[0] === "scale" &&
+              sequence[1] === "translation")
+          )
+        ) {
+          yield [
+            "NGFF-CT-005",
+            `${where}: a dataset takes a scale, an identity or a scale then a translation, not this ${String(kind)}`,
+          ];
+        }
+        const [source, target] = [transform.input, transform.output];
+        if (isRecord(source) && source.path !== dataset.path) {
+          yield [
+            "NGFF-CT-006",
+            `${where}: the input path ${quote(source.path)} is not the dataset path ${quote(dataset.path)}`,
+          ];
+        }
+        if (isRecord(target) && systemOf(target, systems) === undefined) {
+          yield [
+            "NGFF-CT-007",
+            `${where}: the output names no coordinate system of the entry: ${quote(target.name)}`,
+          ];
+        }
+      }
+    }
+  }
+}
+
 /** The array header a reader added to `dataset`, when it has one. */
 function header(dataset: Json): Json | undefined {
   const value = dataset.array;
@@ -292,12 +382,14 @@ function header(dataset: Json): Json | undefined {
 /**
  * Check the array each dataset of each multiscales entry names, where the
  * reader added its header under `array`: that there is one, its dimensions
- * against the axes and the other datasets', and a label's data type.
+ * against the axes and the other datasets', its dimension names, and a
+ * label's data type.
  */
 function* arrayFindings(ome: Json): Generator<Finding> {
   const label = "image-label" in ome;
   for (const [m, entry] of records(ome.multiscales).entries()) {
-    const axes = entryAxes(entry);
+    const counts = entryAxisCounts(entry);
+    const names = records(entry.axes).map((axis) => axis.name);
     let first: [number, string] | undefined;
     for (const [d, dataset] of records(entry.datasets).entries()) {
       if (!("array" in dataset)) continue;
@@ -312,11 +404,31 @@ function* arrayFindings(ome: Json): Generator<Finding> {
       if (found === undefined) continue;
       const ndim = (found.shape as unknown[]).length;
       const dtype = found.data_type as string;
-      if (ndim !== axes.length) {
-        yield [
-          "NGFF-DS-005",
-          `${where}: the array has ${ndim} dimensions for ${axes.length} axes`,
-        ];
+      for (const [axes, count] of counts) {
+        if (ndim !== count) {
+          yield [
+            "NGFF-DS-005",
+            `${where}: the array has ${ndim} dimensions for the ${count} ${axes}`,
+          ];
+        }
+      }
+      if ("dimension_names" in found) {
+        const dimensionNames = found.dimension_names;
+        if (dimensionNames === null || dimensionNames === undefined) {
+          yield [
+            "NGFF-AX-007",
+            `${where}: the array declares no dimension_names`,
+          ];
+        } else if (
+          !Array.isArray(dimensionNames) ||
+          dimensionNames.length !== names.length ||
+          dimensionNames.some((name, i) => name !== names[i])
+        ) {
+          yield [
+            "NGFF-AX-008",
+            `${where}: the array's dimension_names ${Array.isArray(dimensionNames) ? pyList(dimensionNames) : quote(dimensionNames)} are not the axis names ${pyList(names)}`,
+          ];
+        }
       }
       if (label && !/^u?int\d+$/.test(dtype)) {
         yield [
@@ -344,7 +456,7 @@ function* arrayFindings(ome: Json): Generator<Finding> {
   }
 }
 
-/** Check the color of each OMERO channel. */
+/** Check the color and the window of each OMERO channel. */
 function* omeroFindings(ome: Json): Generator<Finding> {
   const channels = isRecord(ome.omero) ? records(ome.omero.channels) : [];
   for (const [c, channel] of channels.entries()) {
@@ -356,6 +468,29 @@ function* omeroFindings(ome: Json): Generator<Finding> {
       yield [
         "NGFF-OM-001",
         `${where}: the color '${String(color)}' is not 6 hexadecimal digits`,
+      ];
+    }
+    if (!("window" in channel)) {
+      yield ["NGFF-OM-004", `${where}: the channel has no window`];
+    }
+  }
+}
+
+/**
+ * Check that a label image is a multiscale image, and the label value of each
+ * of its colors.
+ */
+function* imageLabelFindings(ome: Json): Generator<Finding> {
+  const imageLabel = ome["image-label"];
+  if ("image-label" in ome && !("multiscales" in ome)) {
+    yield ["NGFF-IL-001", "image-label: the label image has no multiscales"];
+  }
+  const colors = isRecord(imageLabel) ? records(imageLabel.colors) : [];
+  for (const [c, color] of colors.entries()) {
+    if ("label-value" in color && !Number.isInteger(color["label-value"])) {
+      yield [
+        "NGFF-IL-007",
+        `image-label.colors[${c}]: the label-value ${quote(color["label-value"])} is not an integer`,
       ];
     }
   }
@@ -420,7 +555,7 @@ function quote(value: unknown): string {
 }
 
 /** A list of names as the Python port's `repr` writes it. */
-function pyList(names: string[]): string {
+function pyList(names: unknown[]): string {
   return `[${names.map(quote).join(", ")}]`;
 }
 
@@ -459,9 +594,11 @@ const LABEL_TRANSFORMS = ["identity", "scale", "translation"];
  */
 function labelTransform(transform: Json): boolean {
   if (transform.type === "sequence") {
-    const steps = records(transform.transformations).map((step) => step.type);
+    const sequence = steps(transform);
     return (
-      steps.length === 2 && steps[0] === "scale" && steps[1] === "translation"
+      sequence.length === 2 &&
+      sequence[0] === "scale" &&
+      sequence[1] === "translation"
     );
   }
   return LABEL_TRANSFORMS.includes(transform.type as string);
@@ -508,11 +645,12 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
       if (!own.some(Boolean)) continue;
       const other = own[0] ? ends[1] : ends[0];
       if (other.path) {
+        // The labels group may hold intermediate groups above an image.
         const parts = String(other.path).split("/");
         if (
-          parts.length !== 2 ||
+          parts.length < 2 ||
           parts[0] !== "labels" ||
-          ["", ".", ".."].includes(parts[1])
+          parts.slice(1).some((part) => ["", ".", ".."].includes(part))
         ) {
           yield [
             "NGFF-CT-013",
@@ -524,7 +662,7 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
             `${where}: a ${String(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
           ];
         }
-      } else if (!systems.has(other.name as string)) {
+      } else if (systemOf(other, systems) === undefined) {
         yield [
           "NGFF-CT-013",
           `${where}: the entry declares no coordinate system ${quote(other.name)}`,
@@ -563,15 +701,22 @@ function* uniqueFieldFindings(ome: Json): Generator<Finding> {
 }
 
 /**
- * Check each label image a `labels` group lists, where the reader added what
- * the store holds under `label_groups`: that it is there, with as many
- * datasets as the image (`image_datasets`).
+ * Check the document of a `labels` group, where the reader added what the
+ * store holds under `label_groups`: that it lists paths, and that each names a
+ * label image with as many datasets as the image (`image_datasets`).
  */
 function* labelsFindings(ome: Json): Generator<Finding> {
   const groups = ome.label_groups;
   if (!isRecord(groups)) return;
   const count = ome.image_datasets;
-  const names = Array.isArray(ome.labels) ? ome.labels : [];
+  const names = ome.labels;
+  if (
+    !Array.isArray(names) ||
+    !names.every((name) => typeof name === "string")
+  ) {
+    yield ["NGFF-LB-001", "labels: the key holds no list of paths"];
+    return;
+  }
   for (const [i, name] of names.entries()) {
     const where = `labels[${i}]`;
     if (typeof name !== "string" || !Object.hasOwn(groups, name)) continue;
@@ -657,7 +802,7 @@ function* transformationFindings(ome: Json): Generator<Finding> {
         if (!isRecord(reference)) continue;
         if (reference.path) {
           ends.push(`path:${String(reference.path)}`);
-        } else if (systems.has(reference.name as string)) {
+        } else if (systemOf(reference, systems) !== undefined) {
           ends.push(`system:${String(reference.name)}`);
         } else if (prefix === "scene.") {
           yield [
@@ -883,6 +1028,12 @@ function* dimensionFindings(
         needs.push(
           `rows of ${inputCount + 1} values for ${inputCount} input axes`,
         );
+      } else if (
+        inputCount === undefined &&
+        new Set(matrix.map(length)).size > 1
+      ) {
+        // Every row holds one value per input axis and the offset.
+        needs.push("rows of one length");
       }
       if (needs.length > 0) {
         yield [
