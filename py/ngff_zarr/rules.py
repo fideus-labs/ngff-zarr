@@ -490,10 +490,9 @@ def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
             ends = [transform.get(side) for side in ("input", "output")]
             ends = [end if isinstance(end, dict) else {} for end in ends]
             own = [not end.get("path") and end.get("name") == intrinsic for end in ends]
-            # ponytail: NGFF-CT-012 asks one end to be the intrinsic system,
-            # which the standalone field images declare_field_transform writes
-            # do not do; the rule waits for that layout to change.
             if not any(own):
+                message = f"{where}: neither end is the intrinsic coordinate system {intrinsic!r}"
+                yield "NGFF-CT-012", message
                 continue
             other = ends[1] if own[0] else ends[0]
             if other.get("path"):
@@ -506,12 +505,30 @@ def _multiscale_transform_findings(ome: dict) -> Iterator[Finding]:
                 ):
                     message = f"{where}: the path {other['path']!r} names no labels group of the image"
                     yield "NGFF-CT-013", message
-                elif not _label_transform(transform):
-                    message = f"{where}: a {transform.get('type')} maps to a labels group, which takes an identity, scale, translation or scale then translation"
-                    yield "NGFF-CT-014", message
+                else:
+                    if not _label_transform(transform):
+                        message = f"{where}: a {transform.get('type')} maps to a labels group, which takes an identity, scale, translation or scale then translation"
+                        yield "NGFF-CT-014", message
+                    yield from _label_system_findings(where, other, ome)
             elif _system(other, systems) is None:
                 message = f"{where}: the entry declares no coordinate system {other.get('name')!r}"
                 yield "NGFF-CT-013", message
+
+
+def _label_system_findings(where: str, reference: dict, ome: dict) -> Iterator[Finding]:
+    """Check that a reference into a labels group names a coordinate system of
+    the label image there, where the reader added under ``label_systems`` the
+    names each label image declares (None where the path names no image)."""
+    label_systems = ome.get("label_systems")
+    path = str(reference["path"])
+    if not isinstance(label_systems, dict) or path not in label_systems:
+        return
+    names = label_systems[path]
+    if names is None:
+        yield "NGFF-CT-013", f"{where}: the path {path!r} names no label image"
+    elif reference.get("name") not in names:
+        message = f"{where}: the label image at {path!r} declares no coordinate system {reference.get('name')!r}"
+        yield "NGFF-CT-013", message
 
 
 def _unique_field_findings(ome: dict) -> Iterator[Finding]:
@@ -543,6 +560,11 @@ def _labels_findings(ome: dict) -> Iterator[Finding]:
     if not isinstance(groups, dict):
         return
     count = ome.get("image_datasets")
+    intermediate = ome.get("intermediate_groups")
+    for path, keys in intermediate.items() if isinstance(intermediate, dict) else ():
+        if isinstance(keys, list) and "ome" in keys:
+            message = f"labels/{path}: the group between labels and a label image holds OME-Zarr Metadata"
+            yield "NZ-LB-001", message
     names = ome.get("labels")
     if not (isinstance(names, list) and all(isinstance(n, str) for n in names)):
         yield "NGFF-LB-001", "labels: the key holds no list of paths"
@@ -608,6 +630,7 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
                 transform,
                 _axis_count(transform.get("input"), systems),
                 _axis_count(transform.get("output"), systems),
+                ome.get("fields"),
             )
             ends = []
             for side in ("input", "output"):
@@ -625,11 +648,8 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
                 joined = [g for g in groups if g & set(ends)]
                 groups = [g for g in groups if g not in joined]
                 groups.append(set(ends).union(*joined))
-        # ponytail: the text asks it of multiscales too; the field images
-        # declare_field_transform writes keep systems apart from the intrinsic.
-        if prefix == "scene." and len(groups) > 1:
-            where = "scene"
-            message = f"{where}: the coordinate systems fall into {len(groups)} groups no transformation links"
+        if prefix and len(groups) > 1:
+            message = f"{prefix.rstrip('.')}: the coordinate systems fall into {len(groups)} groups no transformation links"
             yield "NGFF-CT-042", message
         for d, dataset in enumerate(_records(document.get("datasets"))):
             transforms = _records(dataset.get("coordinateTransformations"))
@@ -707,10 +727,16 @@ def _orthonormal(matrix: list) -> bool:
 
 
 def _dimension_findings(
-    where: str, transform: dict, n_in: int | None, n_out: int | None
+    where: str,
+    transform: dict,
+    n_in: int | None,
+    n_out: int | None,
+    fields: dict | None = None,
 ) -> Iterator[Finding]:
     """Check a transformation's parameters against ``n_in`` input and ``n_out``
-    output axes, either of which may be unknown."""
+    output axes, either of which may be unknown, and a coordinate or
+    displacement field against the header of the image its path names, which
+    the reader added under ``fields``."""
     kind = transform.get("type")
     known = n_in is not None and n_out is not None
     if kind == "identity" and known and n_in != n_out:
@@ -762,7 +788,7 @@ def _dimension_findings(
         for index, step in enumerate(steps):
             after = _axes_after(step, count)
             yield from _dimension_findings(
-                f"{where}.transformations[{index}]", step, count, after
+                f"{where}.transformations[{index}]", step, count, after, fields
             )
             count = after
         if count is not None and n_out is not None and count != n_out:
@@ -823,7 +849,12 @@ def _dimension_findings(
                     item["transformation"],
                     _length(item.get("inputAxes")),
                     _length(item.get("outputAxes")),
+                    fields,
                 )
+    elif kind in _FIELD_AXIS and isinstance(fields, dict):
+        path = transform.get("path")
+        if isinstance(path, str) and path in fields:
+            yield from _field_findings(where, transform, fields[path], n_in, n_out)
     elif kind == "bijection":
         if known and n_in != n_out:
             yield "NGFF-CT-040", f"{where}: a bijection maps {n_in} axes to {n_out}"
@@ -833,5 +864,47 @@ def _dimension_findings(
         ):
             if isinstance(transform.get(direction), dict):
                 yield from _dimension_findings(
-                    f"{where}.{direction}", transform[direction], *counts
+                    f"{where}.{direction}", transform[direction], *counts, fields
                 )
+
+
+#: The axis type that holds the vector components of each field transformation.
+_FIELD_AXIS = {"coordinates": "coordinate", "displacements": "displacement"}
+
+
+def _field_findings(
+    where: str, transform: dict, field: dict | None, n_in: int | None, n_out: int | None
+) -> Iterator[Finding]:
+    """Check a coordinate or displacement field against the image its path
+    names: ``field`` holds the axes of that image's intrinsic coordinate
+    system and the shape of its first array, or is None where the path names
+    no multiscale image."""
+    kind, path = transform["type"], transform["path"]
+    if not isinstance(field, dict):
+        yield "NGFF-CT-031", f"{where}: the path {path!r} names no multiscale image"
+        return
+    axes = _records(field.get("axes"))
+    component = [
+        i for i, axis in enumerate(axes) if axis.get("type") == _FIELD_AXIS[kind]
+    ]
+    if len(component) != 1 or axes[component[0]].get("discrete") is not True:
+        message = f"{where}: the field at {path!r} has no single axis of type {_FIELD_AXIS[kind]!r} with discrete true"
+        yield "NGFF-CT-032", message
+        return
+    shape = field.get("shape")
+    if not isinstance(shape, list):
+        return
+    if n_in is not None and len(shape) != n_in + 1:
+        message = f"{where}: the field at {path!r} has {len(shape)} dimensions for {n_in} input axes"
+        yield "NGFF-CT-033", message
+    length = shape[component[0]] if component[0] < len(shape) else None
+    if kind == "coordinates" and n_out is not None and length != n_out:
+        message = f"{where}: the field at {path!r} holds {length} coordinates for {n_out} output axes"
+        yield "NGFF-CT-034", message
+    if kind == "displacements":
+        # With N + 1 dimensions and N displacements, the field alone tells N.
+        counts = {n_in, n_out} - {None} or {len(shape) - 1}
+        for count in sorted(counts):
+            if length != count:
+                message = f"{where}: the field at {path!r} holds {length} displacements for {count} axes"
+                yield "NGFF-CT-035", message

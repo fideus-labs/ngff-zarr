@@ -229,20 +229,30 @@ test("a dataset-level transform is checked too", () => {
 });
 
 test("a transform naming a coordinate system spans that system", () => {
-  const metadata = buildMetadata([space("y"), space("x")]);
-  metadata.coordinateSystems = [
-    { name: "intrinsic", axes: metadata.axes },
-    { name: "volume", axes: [space("z"), space("y"), space("x")] },
-  ];
-  metadata.coordinateTransformations = [
-    {
-      type: "scale",
-      scale: [1.0, 1.0, 1.0],
-      input: { name: "volume" },
-      output: { name: "volume" },
-    },
-  ];
-  buildRootDocument(metadata, "0.6");
+  // From 0.6 a transform maps from the intrinsic coordinate system to another
+  // one the entry declares, and its vector has one value per axis of each.
+  const withScale = (scale: number[]) => {
+    const metadata = buildMetadata([space("y"), space("x")]);
+    metadata.coordinateSystems = [
+      { name: "intrinsic", axes: metadata.axes },
+      { name: "moved", axes: [space("y"), space("x")] },
+    ];
+    metadata.coordinateTransformations = [
+      {
+        type: "scale",
+        scale,
+        input: { name: "intrinsic" },
+        output: { name: "moved" },
+      },
+    ];
+    return metadata;
+  };
+  buildRootDocument(withScale([1.0, 1.0]), "0.6");
+  assertThrows(
+    () => buildRootDocument(withScale([1.0, 1.0, 1.0]), "0.6"),
+    Error,
+    "NGFF-CT-015",
+  );
 });
 
 test("the first system spans the axes the writer serializes", () => {

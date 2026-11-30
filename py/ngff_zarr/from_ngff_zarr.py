@@ -359,6 +359,7 @@ def from_ome_zarr(
             version=version,
             storage_options=storage_options,
             array_store=store,
+            node=root,
         )
     if not subpath and _is_transformation_document(ome_initial):
         if kind != "transformation":

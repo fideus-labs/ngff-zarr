@@ -639,10 +639,13 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
         isRecord(end) ? end : {},
       );
       const own = ends.map((end) => !end.path && end.name === intrinsic);
-      // ponytail: NGFF-CT-012 asks one end to be the intrinsic system, which
-      // the standalone field images declareFieldTransform writes do not do;
-      // the rule waits for that layout to change.
-      if (!own.some(Boolean)) continue;
+      if (!own.some(Boolean)) {
+        yield [
+          "NGFF-CT-012",
+          `${where}: neither end is the intrinsic coordinate system ${quote(intrinsic)}`,
+        ];
+        continue;
+      }
       const other = own[0] ? ends[1] : ends[0];
       if (other.path) {
         // The labels group may hold intermediate groups above an image.
@@ -656,11 +659,14 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
             "NGFF-CT-013",
             `${where}: the path ${quote(other.path)} names no labels group of the image`,
           ];
-        } else if (!labelTransform(transform)) {
-          yield [
-            "NGFF-CT-014",
-            `${where}: a ${String(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
-          ];
+        } else {
+          if (!labelTransform(transform)) {
+            yield [
+              "NGFF-CT-014",
+              `${where}: a ${String(transform.type)} maps to a labels group, which takes an identity, scale, translation or scale then translation`,
+            ];
+          }
+          yield* labelSystemFindings(where, other, ome);
         }
       } else if (systemOf(other, systems) === undefined) {
         yield [
@@ -669,6 +675,33 @@ function* multiscaleTransformFindings(ome: Json): Generator<Finding> {
         ];
       }
     }
+  }
+}
+
+/**
+ * Check that a reference into a labels group names a coordinate system of the
+ * label image there, where the reader added under `label_systems` the names
+ * each label image declares (null where the path names no image).
+ */
+function* labelSystemFindings(
+  where: string,
+  reference: Json,
+  ome: Json,
+): Generator<Finding> {
+  const labelSystems = ome.label_systems;
+  const path = String(reference.path);
+  if (!isRecord(labelSystems) || !Object.hasOwn(labelSystems, path)) return;
+  const names = labelSystems[path];
+  if (names === null) {
+    yield [
+      "NGFF-CT-013",
+      `${where}: the path ${quote(path)} names no label image`,
+    ];
+  } else if (Array.isArray(names) && !names.includes(reference.name)) {
+    yield [
+      "NGFF-CT-013",
+      `${where}: the label image at ${quote(path)} declares no coordinate system ${quote(reference.name)}`,
+    ];
   }
 }
 
@@ -709,6 +742,17 @@ function* labelsFindings(ome: Json): Generator<Finding> {
   const groups = ome.label_groups;
   if (!isRecord(groups)) return;
   const count = ome.image_datasets;
+  const intermediate = ome.intermediate_groups;
+  for (const [path, keys] of Object.entries(
+    isRecord(intermediate) ? intermediate : {},
+  )) {
+    if (Array.isArray(keys) && keys.includes("ome")) {
+      yield [
+        "NZ-LB-001",
+        `labels/${path}: the group between labels and a label image holds OME-Zarr Metadata`,
+      ];
+    }
+  }
   const names = ome.labels;
   if (
     !Array.isArray(names) ||
@@ -795,6 +839,7 @@ function* transformationFindings(ome: Json): Generator<Finding> {
         transform,
         axisCount(transform.input, systems),
         axisCount(transform.output, systems),
+        ome.fields,
       );
       const ends: string[] = [];
       for (const side of ["input", "output"]) {
@@ -821,12 +866,10 @@ function* transformationFindings(ome: Json): Generator<Finding> {
         );
       }
     }
-    // ponytail: the text asks it of multiscales too; the field images
-    // declareFieldTransform writes keep systems apart from the intrinsic.
-    if (prefix === "scene." && groups.length > 1) {
+    if (prefix && groups.length > 1) {
       yield [
         "NGFF-CT-042",
-        `scene: the coordinate systems fall into ${groups.length} groups no transformation links`,
+        `${prefix.slice(0, -1)}: the coordinate systems fall into ${groups.length} groups no transformation links`,
       ];
     }
     for (const [d, dataset] of records(document.datasets).entries()) {
@@ -957,14 +1000,17 @@ function counted(...counts: (number | undefined)[]): number[] {
 }
 
 /**
- * Check a transformation's parameters against `inputCount` input and `outputCount` output
- * axes, either of which may be unknown.
+ * Check a transformation's parameters against `inputCount` input and
+ * `outputCount` output axes, either of which may be unknown, and a coordinate
+ * or displacement field against the header of the image its path names, which
+ * the reader added under `fields`.
  */
 function* dimensionFindings(
   where: string,
   transform: Json,
   inputCount: number | undefined,
   outputCount: number | undefined,
+  fields?: unknown,
 ): Generator<Finding> {
   const kind = transform.type;
   const known = inputCount !== undefined && outputCount !== undefined;
@@ -1056,6 +1102,7 @@ function* dimensionFindings(
         step,
         count,
         after,
+        fields,
       );
       count = after;
     }
@@ -1155,8 +1202,24 @@ function* dimensionFindings(
           item.transformation,
           length(item.inputAxes),
           length(item.outputAxes),
+          fields,
         );
       }
+    }
+  } else if (typeof kind === "string" && Object.hasOwn(FIELD_AXIS, kind)) {
+    const path = transform.path;
+    if (
+      isRecord(fields) &&
+      typeof path === "string" &&
+      Object.hasOwn(fields, path)
+    ) {
+      yield* fieldFindings(
+        where,
+        transform,
+        fields[path],
+        inputCount,
+        outputCount,
+      );
     }
   } else if (kind === "bijection") {
     if (known && inputCount !== outputCount) {
@@ -1177,7 +1240,81 @@ function* dimensionFindings(
           inner as Json,
           from,
           to,
+          fields,
         );
+      }
+    }
+  }
+}
+
+/** The axis type that holds the vector components of each field transformation. */
+const FIELD_AXIS: Record<string, string> = {
+  coordinates: "coordinate",
+  displacements: "displacement",
+};
+
+/**
+ * Check a coordinate or displacement field against the image its path names:
+ * `field` holds the axes of that image's intrinsic coordinate system and the
+ * shape of its first array, or is null where the path names no multiscale
+ * image.
+ */
+function* fieldFindings(
+  where: string,
+  transform: Json,
+  field: unknown,
+  inputCount: number | undefined,
+  outputCount: number | undefined,
+): Generator<Finding> {
+  const kind = String(transform.type);
+  const path = quote(transform.path);
+  if (!isRecord(field)) {
+    yield [
+      "NGFF-CT-031",
+      `${where}: the path ${path} names no multiscale image`,
+    ];
+    return;
+  }
+  const axes = records(field.axes);
+  const component = axes.flatMap((axis, i) =>
+    axis.type === FIELD_AXIS[kind] ? [i] : [],
+  );
+  if (component.length !== 1 || axes[component[0]].discrete !== true) {
+    yield [
+      "NGFF-CT-032",
+      `${where}: the field at ${path} has no single axis of type ${quote(FIELD_AXIS[kind])} with discrete true`,
+    ];
+    return;
+  }
+  const shape = field.shape;
+  if (!Array.isArray(shape)) return;
+  if (inputCount !== undefined && shape.length !== inputCount + 1) {
+    yield [
+      "NGFF-CT-033",
+      `${where}: the field at ${path} has ${shape.length} dimensions for ${inputCount} input axes`,
+    ];
+  }
+  const size = shape[component[0]];
+  const length = size === undefined ? "None" : String(size);
+  if (
+    kind === "coordinates" &&
+    outputCount !== undefined &&
+    size !== outputCount
+  ) {
+    yield [
+      "NGFF-CT-034",
+      `${where}: the field at ${path} holds ${length} coordinates for ${outputCount} output axes`,
+    ];
+  }
+  if (kind === "displacements") {
+    // With N + 1 dimensions and N displacements, the field alone tells N.
+    const known = counted(inputCount, outputCount);
+    for (const count of known.length > 0 ? known : [shape.length - 1]) {
+      if (size !== count) {
+        yield [
+          "NGFF-CT-035",
+          `${where}: the field at ${path} holds ${length} displacements for ${count} axes`,
+        ];
       }
     }
   }

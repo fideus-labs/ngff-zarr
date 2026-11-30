@@ -538,3 +538,109 @@ test("a validated read checks the label images listed", async () => {
     "NGFF-IL-002",
   );
 });
+
+/** Write a label image with the image's two datasets at `labels/<name>`. */
+async function addLabel(store: MemoryStore, name: string): Promise<void> {
+  const root = zarr.root(store);
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.5", labels: [name] } },
+  });
+  await zarr.create(root.resolve(`labels/${name}`), {
+    attributes: {
+      ome: {
+        version: "0.5",
+        multiscales: [buildValidImageMetadataV05()],
+        "image-label": {},
+      },
+    },
+  });
+  for (const path of ["0", "1"]) {
+    await zarr.create(root.resolve(`labels/${name}/${path}`), {
+      shape: [16, 16],
+      dtype: "uint8",
+      chunkShape: [16, 16],
+      fillValue: 0,
+      dimensionNames: ["y", "x"],
+    });
+  }
+}
+
+test("an intermediate label group with metadata is refused", async () => {
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  const organs = zarr.root(store).resolve("labels/organs");
+  await zarr.create(organs);
+  await addLabel(store, "organs/liver");
+  assertExists(await fromOmeZarr(store, { validate: true }));
+
+  await zarr.create(organs, { attributes: { ome: { version: "0.5" } } });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NZ-LB-001",
+  );
+});
+
+test("a reference to a system the label does not declare is refused", async () => {
+  const intrinsic = [
+    { name: "y", type: "space" },
+    { name: "x", type: "space" },
+  ];
+  const entry = (output: string) => ({
+    coordinateSystems: [{ name: "intrinsic", axes: intrinsic }],
+    datasets: [
+      {
+        path: "0",
+        coordinateTransformations: [
+          {
+            type: "scale",
+            scale: [1, 1],
+            input: { path: "0" },
+            output: { name: "intrinsic" },
+          },
+        ],
+      },
+    ],
+    coordinateTransformations: [
+      {
+        type: "identity",
+        input: { name: "intrinsic" },
+        output: { name: output, path: "labels/cells" },
+      },
+    ],
+  });
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  const write = async (output: string) => {
+    await zarr.create(root, {
+      attributes: { ome: { version: "0.6", multiscales: [entry(output)] } },
+    });
+  };
+  await write("intrinsic");
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.6", labels: ["cells"] } },
+  });
+  const label = { ...entry("intrinsic") } as Record<string, unknown>;
+  delete label.coordinateTransformations;
+  await zarr.create(root.resolve("labels/cells"), {
+    attributes: {
+      ome: { version: "0.6", multiscales: [label], "image-label": {} },
+    },
+  });
+  for (const path of ["0", "labels/cells/0"]) {
+    await zarr.create(root.resolve(path), {
+      shape: [16, 16],
+      dtype: "uint8",
+      chunkShape: [16, 16],
+      fillValue: 0,
+      dimensionNames: ["y", "x"],
+    });
+  }
+  assertExists(await fromOmeZarr(store, { validate: true }));
+
+  await write("elsewhere");
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-013",
+  );
+});

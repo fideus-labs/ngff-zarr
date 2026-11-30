@@ -65,6 +65,7 @@ import type { ChunkCache } from "../utils/worker_pool.ts";
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import {
   checkRules,
+  fieldHeaders,
   ruleProblems,
   schemaProblems,
   ValidationError,
@@ -526,8 +527,13 @@ export async function readScene(
   const resolvedDocument = await resolveMatrices(document, resolved);
   if (validate) {
     const ome = rootAttrs.ome as Record<string, unknown>;
+    // The field rules read the header of each field image the scene names.
+    const fields = await fieldHeaders(
+      resolvedDocument.coordinateTransformations,
+      await zarr.open(zarr.root(resolved), { kind: "group" }),
+    );
     const problems = ruleProblems(
-      { ...rootAttrs, ome: { ...ome, scene: resolvedDocument } },
+      { ...rootAttrs, ome: { ...ome, scene: resolvedDocument, fields } },
       version,
     );
     if (problems.length > 0) {

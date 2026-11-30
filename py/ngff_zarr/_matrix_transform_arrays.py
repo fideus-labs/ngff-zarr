@@ -32,30 +32,32 @@ _MATRIX_TYPES = frozenset({"rotation", "affine"})
 _NODE_NAME_CHARACTERS = re.compile(r"[A-Za-z0-9._-]+")
 
 
-def _iter_matrix_transforms(transforms: Iterable | None) -> Iterator[dict]:
-    """Every rotation and affine in ``transforms``, depth first in document order.
-
-    Descends into the wrapper transforms: ``sequence`` and ``byDimension``
-    items, and a ``bijection``'s ``forward`` then ``inverse``.
-    """
+def iter_transforms(transforms: Iterable | None) -> Iterator[dict]:
+    """Every transformation in ``transforms``, depth first in document order,
+    the wrappers before what they hold: ``sequence`` and ``byDimension`` items,
+    and a ``bijection``'s ``forward`` then ``inverse``."""
     for transform in transforms or ():
         if not isinstance(transform, dict):
             continue
+        yield transform
         kind = transform.get("type")
-        if kind in _MATRIX_TYPES:
-            yield transform
-        elif kind == "sequence":
-            yield from _iter_matrix_transforms(transform.get("transformations"))
+        if kind == "sequence":
+            yield from iter_transforms(transform.get("transformations"))
         elif kind == "byDimension":
-            yield from _iter_matrix_transforms(
+            yield from iter_transforms(
                 item.get("transformation")
                 for item in transform.get("transformations") or ()
                 if isinstance(item, dict)
             )
         elif kind == "bijection":
-            yield from _iter_matrix_transforms(
+            yield from iter_transforms(
                 (transform.get("forward"), transform.get("inverse"))
             )
+
+
+def _iter_matrix_transforms(transforms: Iterable | None) -> Iterator[dict]:
+    """Every rotation and affine in ``transforms``, depth first in document order."""
+    return (t for t in iter_transforms(transforms) if t.get("type") in _MATRIX_TYPES)
 
 
 def _describe(transform: dict) -> str:

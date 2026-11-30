@@ -401,8 +401,109 @@ def _image_problems(
     matrices it keeps in arrays and the headers of its arrays."""
     attributes = node.attrs.asdict()
     return schema_problems(attributes, version, path, "image") or rule_problems(
-        _with_arrays(_with_matrices(attributes, store, location), node), version, path
+        _with_references(
+            _with_arrays(_with_matrices(attributes, store, location), node), node
+        ),
+        version,
+        path,
     )
+
+
+def _with_references(attributes: dict, node) -> dict:
+    """``attributes``, of the group ``node``, with what the store holds at the
+    paths its multiscales transformations name: under ``label_systems`` the
+    coordinate systems of each label image an end names, and under ``fields``
+    the header of each coordinate or displacement field (see
+    :func:`_field_header`); None where the path names no image."""
+    from ._matrix_transform_arrays import iter_transforms
+
+    ome = attributes.get("ome")
+    if not isinstance(ome, dict) or not isinstance(ome.get("multiscales"), list):
+        return attributes
+    label_systems, fields = {}, {}
+    for entry in ome["multiscales"]:
+        if not isinstance(entry, dict):
+            continue
+        transforms = entry.get("coordinateTransformations")
+        for transform in iter_transforms(transforms):
+            for side in ("input", "output"):
+                reference = transform.get(side)
+                path = reference.get("path") if isinstance(reference, dict) else None
+                if isinstance(path, str) and path.startswith("labels/"):
+                    label = _group(node, path)
+                    label_systems[path] = (
+                        None if label is None else _system_names(label)
+                    )
+        fields.update(field_headers(transforms, node))
+    return {
+        **attributes,
+        "ome": {**ome, "label_systems": label_systems, "fields": fields},
+    }
+
+
+def field_headers(transforms, node) -> dict:
+    """The :func:`_field_header` of each field image a coordinate or
+    displacement transformation in ``transforms`` names below the group
+    ``node``, by path; None where the path names no group."""
+    from ._matrix_transform_arrays import iter_transforms
+
+    headers = {}
+    for transform in iter_transforms(transforms):
+        path = transform.get("path")
+        if transform.get("type") in ("coordinates", "displacements") and isinstance(
+            path, str
+        ):
+            field = _group(node, path)
+            headers[path] = None if field is None else _field_header(field)
+    return headers
+
+
+def _system_names(node) -> list:
+    """The names of the coordinate systems the multiscales of ``node`` declare."""
+    attributes = node.attrs.asdict()
+    ome = attributes.get("ome", attributes)
+    entries = ome.get("multiscales") if isinstance(ome, dict) else None
+    return [
+        system.get("name")
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        for system in entry.get("coordinateSystems") or []
+        if isinstance(system, dict)
+    ]
+
+
+def _field_header(node) -> dict | None:
+    """What the field rules read of the field image group ``node``: the axes of
+    the coordinate system its first dataset maps to and the shape of that
+    dataset's array, or None when ``node`` holds no multiscale image."""
+    attributes = node.attrs.asdict()
+    ome = attributes.get("ome", attributes)
+    entries = ome.get("multiscales") if isinstance(ome, dict) else None
+    if not (isinstance(entries, list) and entries and isinstance(entries[0], dict)):
+        return None
+    entry = entries[0]
+    datasets = entry.get("datasets")
+    dataset = datasets[0] if isinstance(datasets, list) and datasets else None
+    if not isinstance(dataset, dict):
+        return None
+    transforms = dataset.get("coordinateTransformations")
+    first = transforms[0] if isinstance(transforms, list) and transforms else {}
+    output = first.get("output") if isinstance(first, dict) else None
+    name = output.get("name") if isinstance(output, dict) else None
+    axes = entry.get("axes")
+    for system in entry.get("coordinateSystems") or []:
+        if isinstance(system, dict) and system.get("name") == name:
+            axes = system.get("axes")
+    shape = None
+    path = dataset.get("path")
+    if isinstance(path, str) and is_path_below_root(path):
+        try:
+            array = node[path]
+        except (KeyError, ValueError):
+            array = None
+        if hasattr(array, "shape"):
+            shape = list(array.shape)
+    return {"axes": axes, "shape": shape}
 
 
 def _group(node, name: str):
@@ -437,17 +538,28 @@ def store_problems(
     if not isinstance(ome, dict):
         return problems
     names = ome.get("labels")
-    groups = {}
+    groups, intermediate = {}, {}
     for name in names if isinstance(names, list) else []:
         if not isinstance(name, str):
             continue
+        parts = name.split("/")
+        for depth in range(1, len(parts)):
+            between = "/".join(parts[:depth])
+            group = None if between in intermediate else _group(labels, between)
+            if group is not None:
+                intermediate[between] = sorted(group.attrs.asdict())
         label = _group(labels, name)
         groups[name] = None if label is None else {"datasets": _label_datasets(label)}
         if label is not None:
             # A label image implements the multiscales specification.
             path = f"labels/{name}"
             problems += _image_problems(label, version, path, store, prefix + path)
-    document = {**ome, "label_groups": groups, "image_datasets": _dataset_count(root)}
+    document = {
+        **ome,
+        "label_groups": groups,
+        "intermediate_groups": intermediate,
+        "image_datasets": _dataset_count(root),
+    }
     return problems + rule_problems(document, version, "labels")
 
 

@@ -9,7 +9,10 @@
 import * as zarr from "zarrita";
 import type { Schema, Validator } from "@cfworker/json-schema";
 import { isV06Version, NgffVersion } from "../types/supported_versions.ts";
-import { resolveMatrixTransforms } from "./matrix_transform_arrays.ts";
+import {
+  iterTransforms,
+  resolveMatrixTransforms,
+} from "./matrix_transform_arrays.ts";
 import * as rules from "./rules.ts";
 import { isPathBelowRoot } from "./store_below.ts";
 
@@ -391,10 +394,155 @@ async function imageProblems(
   return problems.length > 0
     ? problems
     : ruleProblems(
-        await withArrays(await withMatrices(attributes, node), node),
+        await withReferences(
+          await withArrays(await withMatrices(attributes, node), node),
+          node,
+        ),
         version,
         path,
       );
+}
+
+/**
+ * Check a well group's attributes against the JSON Schema and, read with the
+ * acquisitions of the plate it belongs to beside them, against the rules: the
+ * fields of a well name the acquisitions of its plate. The plate's own rules
+ * are left to the check of the plate, once.
+ */
+export async function wellProblems(
+  attributes: Record<string, unknown>,
+  plateAttributes: Record<string, unknown>,
+  version: string,
+  path = "",
+): Promise<Problem[]> {
+  const plateOme = isRecord(plateAttributes.ome)
+    ? plateAttributes.ome
+    : plateAttributes;
+  const plate = plateOme.plate;
+  const acquisitions = isRecord(plate) ? plate.acquisitions : undefined;
+  const problems = await schemaProblems(attributes, version, path, "well");
+  if (problems.length > 0) return problems;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  return ruleProblems(
+    { ome: { ...ome, plate: { acquisitions } } },
+    version,
+    path,
+  ).filter((problem) => !problem.code.startsWith("NGFF-PL-"));
+}
+
+/**
+ * `attributes`, of the group `node`, with what the store holds at the paths
+ * its multiscales transformations name: under `label_systems` the coordinate
+ * systems of each label image an end names, and under `fields` the header of
+ * each coordinate or displacement field (see {@link fieldHeader}); null where
+ * the path names no image.
+ */
+async function withReferences(
+  attributes: Record<string, unknown>,
+  node: zarr.Group<zarr.Readable>,
+): Promise<Record<string, unknown>> {
+  const ome = attributes.ome;
+  if (!isRecord(ome) || !Array.isArray(ome.multiscales)) return attributes;
+  // No prototype, so a path such as `__proto__` is a key like any other.
+  const labelSystems: Record<string, unknown[] | null> = Object.create(null);
+  const fields: Record<string, unknown> = Object.create(null);
+  for (const entry of ome.multiscales) {
+    if (!isRecord(entry)) continue;
+    for (const transform of iterTransforms(entry.coordinateTransformations)) {
+      for (const side of ["input", "output"]) {
+        const reference = transform[side];
+        const path = isRecord(reference) ? reference.path : undefined;
+        if (typeof path === "string" && path.startsWith("labels/")) {
+          const label = await group(node, path);
+          labelSystems[path] = label === undefined ? null : systemNames(label);
+        }
+      }
+    }
+    Object.assign(
+      fields,
+      await fieldHeaders(entry.coordinateTransformations, node),
+    );
+  }
+  return {
+    ...attributes,
+    ome: { ...ome, label_systems: labelSystems, fields },
+  };
+}
+
+/** The names of the coordinate systems the multiscales of `node` declare. */
+function systemNames(node: zarr.Group<zarr.Readable>): unknown[] {
+  const attributes = node.attrs as Record<string, unknown>;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  const entries = Array.isArray(ome.multiscales) ? ome.multiscales : [];
+  return entries
+    .filter(isRecord)
+    .flatMap((entry) =>
+      (Array.isArray(entry.coordinateSystems) ? entry.coordinateSystems : [])
+        .filter(isRecord)
+        .map((system) => system.name),
+    );
+}
+
+/**
+ * The {@link fieldHeader} of each field image a coordinate or displacement
+ * transformation in `transforms` names below the group `node`, by path; null
+ * where the path names no group.
+ */
+export async function fieldHeaders(
+  transforms: unknown,
+  node: zarr.Group<zarr.Readable>,
+): Promise<Record<string, unknown>> {
+  const headers: Record<string, unknown> = Object.create(null);
+  for (const transform of iterTransforms(transforms)) {
+    const path = transform.path;
+    if (
+      (transform.type === "coordinates" ||
+        transform.type === "displacements") &&
+      typeof path === "string"
+    ) {
+      const field = await group(node, path);
+      headers[path] = field === undefined ? null : await fieldHeader(field);
+    }
+  }
+  return headers;
+}
+
+/**
+ * What the field rules read of the field image group `node`: the axes of the
+ * coordinate system its first dataset maps to and the shape of that dataset's
+ * array, or null when `node` holds no multiscale image.
+ */
+async function fieldHeader(
+  node: zarr.Group<zarr.Readable>,
+): Promise<Record<string, unknown> | null> {
+  const attributes = node.attrs as Record<string, unknown>;
+  const ome = isRecord(attributes.ome) ? attributes.ome : attributes;
+  const entry = Array.isArray(ome.multiscales) ? ome.multiscales[0] : undefined;
+  if (!isRecord(entry)) return null;
+  const dataset = Array.isArray(entry.datasets) ? entry.datasets[0] : undefined;
+  if (!isRecord(dataset)) return null;
+  const transforms = dataset.coordinateTransformations;
+  const first = Array.isArray(transforms) ? transforms[0] : undefined;
+  const output = isRecord(first) ? first.output : undefined;
+  const name = isRecord(output) ? output.name : undefined;
+  let axes = entry.axes;
+  for (const system of Array.isArray(entry.coordinateSystems)
+    ? entry.coordinateSystems
+    : []) {
+    if (isRecord(system) && system.name === name) axes = system.axes;
+  }
+  let shape: number[] | null = null;
+  const path = dataset.path;
+  if (typeof path === "string" && isPathBelowRoot(path)) {
+    try {
+      const array = await zarr.open(node.resolve(path), { kind: "array" });
+      shape = [...array.shape];
+    } catch (error) {
+      // No array there; any other failure is a read error to report.
+      if (!zarr.isZarritaError(error, "NotFoundError")) throw error;
+    }
+  }
+  return { axes, shape };
 }
 
 /** The group `name` below `node`, or undefined. */
@@ -435,8 +583,18 @@ export async function storeProblems(
   // No prototype, so a name such as `__proto__` is a key like any other.
   const groups: Record<string, { datasets: number | null } | null> =
     Object.create(null);
+  const intermediate: Record<string, string[]> = Object.create(null);
   for (const name of Array.isArray(names) ? names : []) {
     if (typeof name !== "string") continue;
+    const parts = name.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const between = parts.slice(0, depth).join("/");
+      if (Object.hasOwn(intermediate, between)) continue;
+      const node = await group(labels, between);
+      if (node !== undefined) {
+        intermediate[between] = Object.keys(node.attrs).sort();
+      }
+    }
     const label = await group(labels, name);
     groups[name] =
       label === undefined ? null : { datasets: labelDatasets(label) };
@@ -447,6 +605,7 @@ export async function storeProblems(
   const document = {
     ...ome,
     label_groups: groups,
+    intermediate_groups: intermediate,
     image_datasets: datasetCount(root),
   };
   return [...problems, ...ruleProblems(document, version, "labels")];

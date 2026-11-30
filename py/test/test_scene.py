@@ -351,12 +351,12 @@ def test_write_refuses_transforms_the_reader_rejects(tmp_path):
         to_ome_zarr(tmp_path / "tiles.ome.zarr", scene)
 
 
-def _displacement_field():
+def _displacement_field(components: int = 2):
     import dask.array as da
     from ngff_zarr import AxisType, NgffImage
 
     field = NgffImage(
-        data=da.zeros((2, 16, 16), dtype=np.float32),
+        data=da.zeros((components, 16, 16), dtype=np.float32),
         dims=("c", "y", "x"),
         scale={"c": 1.0, "y": 0.5, "x": 0.5},
         translation={"c": 0.0, "y": 0.0, "x": 0.0},
@@ -411,6 +411,25 @@ def test_scene_with_a_displacement_field_between_two_images(tmp_path):
         "space",
         "space",
     ]
+
+
+def test_a_validated_read_checks_the_field_a_scene_names(tmp_path):
+    from ngff_zarr import from_ome_zarr
+
+    _, scene = _tiles_scene()
+    scene.coordinateTransformations.append(
+        Displacements(
+            path="dfield",
+            input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
+            output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
+        )
+    )
+    store = tmp_path / "registered.ome.zarr"
+    to_ome_zarr(store / "dfield", _displacement_field(components=3), version="0.6")
+    to_ome_zarr(store, scene, overwrite=False)
+
+    with pytest.raises(ValidationError, match="NGFF-CT-035"):
+        from_ome_zarr(store, kind="scene", validate=True)
 
 
 def test_write_refuses_paths_outside_the_scene(tmp_path):

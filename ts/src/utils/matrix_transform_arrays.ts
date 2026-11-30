@@ -50,12 +50,11 @@ function isObject(value: unknown): value is JsonObject {
 }
 
 /**
- * Every rotation and affine in `transforms`, depth first in document order.
- *
- * Descends into the wrapper transforms: `sequence` and `byDimension` items,
- * and a `bijection`'s `forward` then `inverse`.
+ * Every transformation in `transforms`, depth first in document order, the
+ * wrappers before what they hold: `sequence` and `byDimension` items, and a
+ * `bijection`'s `forward` then `inverse`.
  */
-function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
+export function* iterTransforms(transforms: unknown): Generator<JsonObject> {
   if (!Array.isArray(transforms)) {
     return;
   }
@@ -63,21 +62,28 @@ function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
     if (!isObject(transform)) {
       continue;
     }
+    yield transform;
     const kind = transform.type;
-    if (typeof kind === "string" && MATRIX_TYPES.has(kind)) {
-      yield transform;
-    } else if (kind === "sequence") {
-      yield* iterMatrixTransforms(transform.transformations);
+    if (kind === "sequence") {
+      yield* iterTransforms(transform.transformations);
     } else if (kind === "byDimension") {
       const items = Array.isArray(transform.transformations)
         ? transform.transformations
         : [];
-      yield* iterMatrixTransforms(
+      yield* iterTransforms(
         items.filter(isObject).map((item) => item.transformation),
       );
     } else if (kind === "bijection") {
-      yield* iterMatrixTransforms([transform.forward, transform.inverse]);
+      yield* iterTransforms([transform.forward, transform.inverse]);
     }
+  }
+}
+
+/** Every rotation and affine in `transforms`, depth first in document order. */
+function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
+  for (const transform of iterTransforms(transforms)) {
+    const kind = transform.type;
+    if (typeof kind === "string" && MATRIX_TYPES.has(kind)) yield transform;
   }
 }
 

@@ -451,6 +451,7 @@ def _read_scene(
     version: str | None,
     storage_options: dict | None,
     array_store: Any = None,
+    node: Any = None,
 ) -> NgffScene:
     """Read the scene ``root_attrs`` declares, with the images it references.
 
@@ -458,7 +459,9 @@ def _read_scene(
     path, a remote URL or an ``.ozx`` path, below which each referenced image is
     read with :func:`~ngff_zarr.from_ome_zarr`. ``array_store`` is the opened
     form of it that ``root_attrs`` was read from, from which the matrices
-    stored in arrays are read; ``store`` itself when omitted. ``validate``
+    stored in arrays are read; ``store`` itself when omitted. ``node`` is the
+    scene group opened from it, below which the field rules read the field
+    images the scene names. ``validate``
     checks the root against the bundled ``scene`` schema, validates each
     image, and runs the spec checks of :func:`_check_scene` on the result.
     """
@@ -481,7 +484,15 @@ def _read_scene(
         document, store if array_store is None else array_store
     )
     if validate:
-        resolved = {"ome": {**root_attrs["ome"], "scene": document}}
+        from .validate import field_headers
+
+        # The field rules read the header of each field image the scene names.
+        fields = (
+            {}
+            if node is None
+            else field_headers(document.get("coordinateTransformations"), node)
+        )
+        resolved = {"ome": {**root_attrs["ome"], "scene": document, "fields": fields}}
         if problems := rule_problems(resolved, version):
             raise ValidationError(problems)
 

@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 import { test } from "vite-plus/test";
-import { assertEquals, assertNotEquals, assertThrows } from "./_assert.ts";
+import {
+  assertEquals,
+  assertNotEquals,
+  assertRejects,
+  assertThrows,
+} from "./_assert.ts";
+import * as zarr from "zarrita";
 import { fromHcsZarr, toHcsZarr } from "../src/io/hcs.ts";
 import { HCSPlate as HCSPlateClass } from "../src/types/hcs.ts";
 import type {
@@ -115,39 +121,39 @@ test("test_from_hcs_zarr_field_count", () => {
   assertEquals(plate.fieldCount, 2, "Should have field count of 2");
 });
 
-test("test_get_well_by_name", () => {
+test("test_get_well_by_name", async () => {
   const plate = fixturePlate();
 
-  const well = plate.getWell("A", "1");
+  const well = await plate.getWell("A", "1");
   assertNotEquals(well, null, "Should find well A/1");
   assertEquals(well!.path, "A/1", "Well should have correct path");
   assertEquals(well!.rowIndex, 0, "Well should have correct row index");
   assertEquals(well!.columnIndex, 0, "Well should have correct column index");
 
   // Test non-existent well
-  const noneWell = plate.getWell("Z", "99");
+  const noneWell = await plate.getWell("Z", "99");
   assertEquals(noneWell, null, "Should return null for non-existent well");
 });
 
-test("test_get_well_by_indices", () => {
+test("test_get_well_by_indices", async () => {
   const plate = fixturePlate();
 
-  const well1 = plate.getWellByIndices(0, 0); // A/1
+  const well1 = await plate.getWellByIndices(0, 0); // A/1
   assertNotEquals(well1, null, "Should find well at indices 0,0");
   assertEquals(well1!.path, "A/1", "Should be well A/1");
 
-  const well2 = plate.getWellByIndices(1, 1); // B/2
+  const well2 = await plate.getWellByIndices(1, 1); // B/2
   assertNotEquals(well2, null, "Should find well at indices 1,1");
   assertEquals(well2!.path, "B/2", "Should be well B/2");
 
   // Test out of bounds
-  const noneWell = plate.getWellByIndices(99, 99);
+  const noneWell = await plate.getWellByIndices(99, 99);
   assertEquals(noneWell, null, "Should return null for out of bounds indices");
 });
 
-test("test_well_images", () => {
+test("test_well_images", async () => {
   const plate = fixturePlate();
-  const well = plate.getWell("A", "1");
+  const well = await plate.getWell("A", "1");
 
   assertNotEquals(well, null, "Well should not be null");
   assertEquals(well!.images.length, 2, "Should have 2 fields of view");
@@ -165,7 +171,7 @@ test("test_well_images", () => {
 
 test("test_get_image_from_well", async () => {
   const plate = fixturePlate();
-  const well = plate.getWell("A", "1");
+  const well = await plate.getWell("A", "1");
 
   assertNotEquals(well, null, "Well should not be null");
 
@@ -179,7 +185,7 @@ test("test_get_image_from_well", async () => {
 
 test("test_get_image_by_acquisition", async () => {
   const plate = fixturePlate();
-  const well = plate.getWell("A", "1");
+  const well = await plate.getWell("A", "1");
 
   assertNotEquals(well, null, "Well should not be null");
 
@@ -252,28 +258,28 @@ test("test_validate_hcs_metadata", () => {
   assertNotEquals(plate, null);
 });
 
-test("test_validate_hcs_well_metadata", () => {
+test("test_validate_hcs_well_metadata", async () => {
   // Loading a well from a plate read with validate: true checks it against the
   // plate's acquisitions where it is first available. The fixture plate
   // declares a single acquisition, so the well loads without throwing.
   const plate = fixturePlate(true);
-  const well = plate.getWell("A", "1");
+  const well = await plate.getWell("A", "1");
   assertNotEquals(well, null, "Well A/1 should load under validation");
   assertEquals(well!.images.length, 2, "Well should expose its two fields");
 });
 
-test("a validated well names an acquisition of its plate", () => {
-  // The well loader gives both fields acquisition 0, which a plate declaring
+test("a validated well names an acquisition of its plate", async () => {
+  // The fixture well gives both fields acquisition 0, which a plate declaring
   // acquisitions 1 and 2 does not hold.
   const plate = new HCSPlateClass({
     store: HCS_DATA_PATH,
     metadata: { ...PLATE_METADATA, acquisitions: [{ id: 1 }, { id: 2 }] },
     validate: true,
   });
-  assertThrows(() => plate.getWell("A", "1"), Error, "NGFF-WL-009");
+  await assertRejects(() => plate.getWell("A", "1"), Error, "NGFF-WL-009");
 });
 
-test("a well check leaves the plate's own rules to the plate", () => {
+test("a well check leaves the plate's own rules to the plate", async () => {
   // Both acquisitions share id 0, a plate rule (NGFF-PL-001) the well check
   // does not report again.
   const plate = new HCSPlateClass({
@@ -281,7 +287,39 @@ test("a well check leaves the plate's own rules to the plate", () => {
     metadata: { ...PLATE_METADATA, acquisitions: [{ id: 0 }, { id: 0 }] },
     validate: true,
   });
-  assertNotEquals(plate.getWell("A", "1"), null);
+  assertNotEquals(await plate.getWell("A", "1"), null);
+});
+
+test("a well is read from its group in the store", async () => {
+  // Fields "f0" twice: a repeated path (NGFF-WL-002) only a read of this
+  // group can find.
+  const store = new Map();
+  await zarr.create(zarr.root(store).resolve("A/1"), {
+    attributes: {
+      ome: {
+        version: "0.5",
+        well: { images: [{ path: "f0" }, { path: "f0", acquisition: 1 }] },
+      },
+    },
+  });
+  const plate = (validate: boolean) =>
+    new HCSPlateClass({
+      store,
+      metadata: { ...PLATE_METADATA, version: "0.5" },
+      validate,
+    });
+
+  const well = await plate(false).getWell("A", "1");
+  assertEquals(
+    well!.images.map((image) => image.path),
+    ["f0", "f0"],
+  );
+  assertEquals(well!.metadata.version, "0.5");
+  await assertRejects(
+    () => plate(true).getWell("A", "1"),
+    Error,
+    "NGFF-WL-002",
+  );
 });
 
 test("fromHcsZarr and toHcsZarr refuse instead of faking a plate", () => {

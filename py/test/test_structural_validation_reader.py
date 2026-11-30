@@ -253,3 +253,53 @@ def test_a_channel_without_a_color_is_refused_when_validating(tmp_path, version)
 
     channel = from_ngff_zarr(store, validate=False).metadata.omero.channels[0]
     assert channel.color is None
+
+
+def _add_label(store, name, version) -> str:
+    """Write a label image under ``labels/<name>`` of *store* and list it."""
+    label = f"{store}/labels/{name}"
+    image = to_ngff_image(np.zeros((32, 16), dtype="uint8"), dims=["y", "x"])
+    to_ngff_zarr(label, to_multiscales(image, [2]), version=version)
+    _edit_ome(label, lambda ome: ome.update({"image-label": {}}))
+    labels = zarr.open_group(f"{store}/labels", mode="a")
+    labels.attrs["ome"] = {"version": version, "labels": [name]}
+    return label
+
+
+@requires_zarr_v3
+def test_a_reference_to_a_system_the_label_does_not_declare_is_refused(tmp_path):
+    store = str(tmp_path / "v06.zarr")
+    array = np.random.random((32, 16)).astype("float32")
+    to_ngff_zarr(store, to_multiscales(array, [2]), version="0.6")
+    _add_label(store, "cells", "0.6")
+
+    def to_label(name):
+        def edit(ome):
+            ome["multiscales"][0]["coordinateTransformations"] = [
+                {
+                    "type": "identity",
+                    "input": {"name": "intrinsic"},
+                    "output": {"name": name, "path": "labels/cells"},
+                }
+            ]
+
+        return edit
+
+    _edit_ome(store, to_label("intrinsic"))
+    assert from_ngff_zarr(store, validate=True) is not None
+
+    _edit_ome(store, to_label("elsewhere"))
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-013"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_an_intermediate_label_group_with_metadata_is_refused(tmp_path):
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    _add_label(store, "organs/liver", "0.5")
+    organs = zarr.open_group(f"{store}/labels/organs", mode="a")
+    assert from_ngff_zarr(store, validate=True) is not None
+
+    organs.attrs["ome"] = {"version": "0.5"}
+    with pytest.raises(MetadataValidationError, match="NZ-LB-001"):
+        from_ngff_zarr(store, validate=True)

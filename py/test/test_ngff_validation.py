@@ -588,10 +588,8 @@ def test_a_scale_nested_in_a_sequence_is_checked(tmp_path):
 
 @requires_zarr_v3
 def test_a_transform_spans_the_systems_it_names(tmp_path):
-    # From 0.6 a transform maps between the coordinate systems it names, whose
-    # arity need not be the intrinsic one: here a spatial system beside a
-    # channel axis, which is what a field transform declares. Measured against
-    # the intrinsic axes the scale is short by one and the store is refused.
+    # From 0.6 a transform maps from the intrinsic coordinate system to another
+    # one the entry declares, and its vector has one value per axis of each.
     import dataclasses
 
     from ngff_zarr.v06.zarr_metadata import (
@@ -602,38 +600,44 @@ def test_a_transform_spans_the_systems_it_names(tmp_path):
     )
 
     image = to_ngff_image(
-        np.zeros((2, 4, 5, 6), dtype=np.float32),
-        dims=["c", "z", "y", "x"],
-        scale={"c": 1.0, "z": 2.0, "y": 1.5, "x": 1.0},
-        translation={"c": 0.0, "z": 5.0, "y": -3.0, "x": 7.0},
+        np.zeros((4, 5, 6), dtype=np.float32),
+        dims=["z", "y", "x"],
+        scale={"z": 2.0, "y": 1.5, "x": 1.0},
+        translation={"z": 5.0, "y": -3.0, "x": 7.0},
     )
     multiscales = to_multiscales(image, scale_factors=[], cache=False)
     metadata = multiscales.metadata.to_version("0.6")
     spatial = [Axis(name=name, type="space", unit=None) for name in ("z", "y", "x")]
-    metadata = dataclasses.replace(
-        metadata,
-        coordinateSystems=[
-            *metadata.coordinateSystems,
-            CoordinateSystem(name="phys", axes=spatial),
-        ],
-        coordinateTransformations=[
-            Scale(
-                input=CoordinateSystemIdentifier(name="phys"),
-                output=CoordinateSystemIdentifier(name="phys"),
-                scale=[2.0, 2.0, 2.0],
-            )
-        ],
-    )
+
+    def with_scale(scale):
+        return dataclasses.replace(
+            multiscales,
+            metadata=dataclasses.replace(
+                metadata,
+                coordinateSystems=[
+                    *metadata.coordinateSystems,
+                    CoordinateSystem(name="phys", axes=spatial),
+                ],
+                coordinateTransformations=[
+                    Scale(
+                        input=CoordinateSystemIdentifier(name="intrinsic"),
+                        output=CoordinateSystemIdentifier(name="phys"),
+                        scale=scale,
+                    )
+                ],
+            ),
+        )
+
+    with pytest.raises(ValueError, match="NGFF-CT-015"):
+        to_ome_zarr(tmp_path / "short.ome.zarr", with_scale([2.0, 2.0]), version="0.6")
 
     store = tmp_path / "named.ome.zarr"
-    to_ome_zarr(
-        store, dataclasses.replace(multiscales, metadata=metadata), version="0.6"
-    )
+    to_ome_zarr(store, with_scale([2.0, 2.0, 2.0]), version="0.6")
 
-    back = from_ome_zarr(store)
+    back = from_ome_zarr(store, validate=True)
     entry = back.metadata.coordinateTransformations[0]
     assert entry.scale == [2.0, 2.0, 2.0]
-    assert (entry.input.name, entry.output.name) == ("phys", "phys")
+    assert (entry.input.name, entry.output.name) == ("intrinsic", "phys")
 
 
 @pytest.mark.parametrize(
