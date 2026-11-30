@@ -9,6 +9,7 @@ export interface NgffRule {
 
 export const NGFF_RULES: ReadonlyArray<NgffRule> = [
   { code: "NGFF-AX-001", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
+  { code: "NGFF-AX-002", versions: ["0.6"] },
   { code: "NGFF-AX-003", versions: ["0.4", "0.5", "0.6"] },
   { code: "NGFF-AX-004", versions: ["0.4", "0.5", "0.6"] },
   { code: "NGFF-AX-005", versions: ["0.4", "0.5", "0.6"] },
@@ -66,5 +67,6 @@ export const NGFF_RULES: ReadonlyArray<NgffRule> = [
   { code: "NGFF-WL-009", versions: ["0.4", "0.5", "0.6", "0.9.dev1"] },
   { code: "NZ-AX-001", versions: ["0.9.dev1"] },
   { code: "NZ-CT-001", versions: ["0.6", "0.9.dev1"] },
+  { code: "NZ-CT-002", versions: ["0.6", "0.9.dev1"] },
   { code: "NZ-LB-001", versions: ["0.5", "0.6", "0.9.dev1"] },
 ];

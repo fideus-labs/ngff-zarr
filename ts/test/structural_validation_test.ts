@@ -220,39 +220,22 @@ test("fewer than two space axes is rejected below 0.9.dev1", () => {
   validateSpatialAxisOrder(oneSpace, "0.9.dev1");
 });
 
-test("a v0.6 array coordinate system needs no space axis", () => {
-  // The v0.6 axes schema is a `oneOf`: 2-3 `space` axes, *or* two or more
-  // `array` axes. The space-axis floor must not fire on the second arm, or a
-  // store the bundled schema accepts becomes unwritable at v0.6.
+test("array axes do not replace the space axes of a multiscales", () => {
+  // The 0.4, 0.5 and 0.6 texts require 2 or 3 `space` axes in a multiscales,
+  // even where the 0.6 schema admits a system of `array` axes.
   const arrayCs = buildValidMetadata();
   arrayCs.axes = [
     { name: "i0", type: "array", unit: undefined },
     { name: "i1", type: "array", unit: undefined },
     { name: "i2", type: "array", unit: undefined },
   ];
-  validateSpatialAxisOrder(arrayCs, "0.6");
-  validateSpatialAxisOrder(arrayCs, "0.6.dev4");
-
-  // v0.4 and v0.5 have no `array` arm, so the floor applies unconditionally.
-  for (const version of ["0.4", "0.5"]) {
+  for (const version of ["0.4", "0.5", "0.6"]) {
     assertRuleViolation(
       () => validateSpatialAxisOrder(arrayCs, version),
       SpecRule.AxisOrder,
       "multiscales[0].axes",
     );
   }
-
-  // A single `array` axis does not reach the schema's minContains: 2.
-  const oneArray = buildValidMetadata();
-  oneArray.axes = [
-    { name: "i0", type: "array", unit: undefined },
-    { name: "c", type: "channel", unit: undefined },
-  ];
-  assertRuleViolation(
-    () => validateSpatialAxisOrder(oneArray, "0.6"),
-    SpecRule.AxisOrder,
-    "multiscales[0].axes",
-  );
 });
 
 test("the deprecated validators check the rule table", () => {

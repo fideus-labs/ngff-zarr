@@ -68,7 +68,7 @@ from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from ._supported_versions import NgffVersion, is_v06_version
+from ._supported_versions import NgffVersion
 from .validate import Problem
 from .validate import ValidationError as _ProblemsError
 
@@ -153,31 +153,12 @@ class ValidationError(_ProblemsError):
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
 
 
-#: The v0.6 ``axes`` schema is a ``oneOf``: either 2 or 3 ``space`` axes, or
-#: two or more ``array`` axes. An RFC-5 array coordinate system takes the
-#: second branch and declares no ``space`` axis at all (see
-#: ``_takes_array_schema_branch``).
-_MIN_ARRAY_AXES = 2
-
-
-def _takes_array_schema_branch(axes: list, version: object | None) -> bool:
-    """Whether ``axes`` satisfies the ``array`` arm of the v0.6 axes schema.
-
-    Only v0.6 has that arm; the v0.4 and v0.5 schemas require 2 or 3 ``space``
-    axes unconditionally, so the space-axis floor is not relaxed for them.
-    """
-    if not is_v06_version(version):
-        return False
-    return sum(1 for ax in axes if ax.type == "array") >= _MIN_ARRAY_AXES
-
-
 def is_rfc3_axis_model_allowed(version: object | None = None) -> bool:
     """Whether ``version`` adopts the RFC-3 free-form axis model.
 
     Only OME-Zarr ``0.9.dev1`` does: the bundled 0.4, 0.5 and 0.6 ``axes``
-    schemas all cap the axis count at 5, and require 2 or 3 ``space`` axes
-    (0.6 excepted for an ``array`` coordinate system, see
-    :func:`_takes_array_schema_branch`). ``None`` applies the restrictions.
+    schemas all cap the axis count at 5, and the 0.4, 0.5 and 0.6 texts
+    require 2 or 3 ``space`` axes. ``None`` applies the restrictions.
 
     Compared by string equality: a dev release precedes its release, so
     ``packaging.version.parse("0.9.dev1")`` sorts below ``0.9`` and a ``>=``
@@ -220,10 +201,6 @@ def validate_spatial_axis_order(
     only recommends ordering them ``zyx``. Inert when ``version`` adopts RFC-3
     (see :func:`is_rfc3_axis_model_allowed`).
 
-    At v0.6 the space-axis floor does not apply to an RFC-5 *array* coordinate
-    system, which the schema's ``oneOf`` admits with no ``space`` axis at all
-    (see :func:`_takes_array_schema_branch`).
-
     Raises
     ------
     ValidationError
@@ -241,7 +218,7 @@ def validate_spatial_axis_order(
             f" found {count}.",
             "multiscales[0].axes",
         )
-    if count < 2 and not _takes_array_schema_branch(metadata.axes, version):
+    if count < 2:
         raise ValidationError(
             SpecRule.AXIS_ORDER,
             f"OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; found {count}.",

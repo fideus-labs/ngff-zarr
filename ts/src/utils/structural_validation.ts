@@ -23,7 +23,6 @@ import {
 } from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
-  isV06Version,
 } from "../types/supported_versions.ts";
 
 /**
@@ -139,29 +138,6 @@ export class ValidationError extends ProblemsError {
 }
 
 /**
- * The v0.6 `axes` schema is a `oneOf`: either 2 or 3 `space` axes, or two or
- * more `array` axes. An RFC-5 array coordinate system takes the second branch
- * and declares no `space` axis at all.
- */
-const MIN_ARRAY_AXES = 2;
-
-/**
- * Whether `axes` satisfies the `array` arm of the v0.6 axes schema.
- *
- * Only v0.6 has that arm; the v0.4 and v0.5 schemas require 2 or 3 `space`
- * axes unconditionally, so the space-axis floor is not relaxed for them.
- */
-function takesArraySchemaBranch(
-  axes: Pick<Axis, "type">[],
-  version?: string,
-): boolean {
-  if (version === undefined || !isV06Version(version)) {
-    return false;
-  }
-  return axes.filter((ax) => ax.type === "array").length >= MIN_ARRAY_AXES;
-}
-
-/**
  * Validate that the axis count is within the v0.4-permitted range.
  *
  * OME-Zarr v0.4, v0.5 and v0.6 require between 2 and 5 axes, inclusive.
@@ -220,7 +196,7 @@ export function validateSpatialAxisOrder(
       "multiscales[0].axes",
     );
   }
-  if (count < 2 && !takesArraySchemaBranch(metadata.axes, version)) {
+  if (count < 2) {
     throw new ValidationError(
       SpecRule.AxisOrder,
       `OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; ` +

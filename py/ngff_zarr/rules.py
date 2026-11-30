@@ -156,25 +156,29 @@ def _axis_findings(ome: dict) -> Iterator[Finding]:
         if not multiscale:
             continue
         types = [axis.get("type") for axis in axes]
-        # The 0.6 schema admits a system of array axes with no space axes,
-        # whose axes the type rules do not count.
-        arrays = types.count("array") >= 2 and types.count("space") < 2
+        # Up to 0.5 the schema counts the space axes; the 0.6 schema also
+        # admits a system of array axes only, which the text forbids here.
+        if not 2 <= types.count("space") <= 3:
+            message = f"{where}: {types.count('space')} axes are of type space"
+            yield "NGFF-AX-002", message
         if types.count("time") > 1:
             yield "NGFF-AX-003", f"{where}: {types.count('time')} axes are of type time"
-        others = [
-            t
-            for t in types
-            if t not in ("space", "time") and not (arrays and t == "array")
-        ]
+        others = [t for t in types if t not in ("space", "time")]
         if len(others) > 1:
             message = f"{where}: {len(others)} axes are of type channel or custom"
             yield "NGFF-AX-004", message
-        ranks = [_TYPE_RANK.get(t, 1) if isinstance(t, str) else 1 for t in types]
-        if not arrays and ranks != sorted(ranks):
+        if not _ordered(types):
             message = (
                 f"{where}: the axes are not ordered time, channel or custom, space"
             )
             yield "NGFF-AX-005", message
+
+
+def _ordered(types: list) -> bool:
+    """Whether axes of these types come time first, then channel or custom,
+    then space."""
+    ranks = [_TYPE_RANK.get(t, 1) if isinstance(t, str) else 1 for t in types]
+    return ranks == sorted(ranks)
 
 
 def _entry_axes(entry: dict) -> list[dict] | None:
@@ -926,6 +930,10 @@ def _field_findings(
         message = f"{where}: the field at {path!r} has no single axis of type {_FIELD_AXIS[kind]!r} with discrete true"
         yield "NGFF-CT-032", message
         return
+    # The vector axis sits after a time axis and before the space axes.
+    if not _ordered([axis.get("type") for axis in axes]):
+        message = f"{where}: the axes of the field at {path!r} are not ordered time, {_FIELD_AXIS[kind]}, space"
+        yield "NZ-CT-002", message
     shape = field.get("shape")
     if not isinstance(shape, list):
         return

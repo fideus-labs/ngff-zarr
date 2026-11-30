@@ -331,10 +331,9 @@ test("reader - the same six-axis store tagged 0.6 is refused", async () => {
   assertStringIncludes(error.message, "Array has too many items (6 > 5)");
 });
 
-test("reader - a v0.6 array coordinate system needs no space axis", async () => {
-  // The v0.6 axes schema is a `oneOf`: 2 or 3 `space` axes, *or* two or more
-  // `array` axes. The reader must not hold the second arm to the space-axis
-  // floor, or a store this port's own writer accepts at 0.6 cannot be read.
+test("reader - a v0.6 multiscales of array axes only is refused", async () => {
+  // The 0.6 axes schema admits a system of `array` axes; the text requires
+  // 2 or 3 `space` axes in a multiscales.
   const store = await createOmeNamespacedStore(
     omeBlock("0.6.dev4", [
       { name: "i", type: "array" },
@@ -343,8 +342,11 @@ test("reader - a v0.6 array coordinate system needs no space axis", async () => 
     [4, 4],
   );
 
-  const result = await fromOmeZarr(store, { validate: true });
-  assertEquals(result.images[0].dims, ["i", "j"]);
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-AX-002",
+  );
 });
 
 test("reader - a channel without a color is refused when validating", async () => {

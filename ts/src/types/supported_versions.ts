@@ -69,9 +69,8 @@ export function isV06Version(version: string): boolean {
  * Whether a version adopts the RFC-3 free-form axis model.
  *
  * Only `0.9.dev1` does: the bundled 0.4, 0.5 and 0.6 axes schemas all cap the
- * axis count at 5, and require 2-3 `space` axes (0.6 excepted for an `array`
- * coordinate system, see `takesArraySchemaBranch`). `undefined` applies the
- * restrictions.
+ * axis count at 5, and the 0.4, 0.5 and 0.6 texts require 2-3 `space` axes.
+ * `undefined` applies the restrictions.
  */
 export function isRfc3AxisModelAllowed(version?: string): boolean {
   return version !== undefined && version === NgffVersion.V09dev1;

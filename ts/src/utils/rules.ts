@@ -136,29 +136,37 @@ function* axisFindings(ome: Json): Generator<Finding> {
     if (!multiscale) continue;
     const types = axes.map((axis) => axis.type);
     const count = (type: string) => types.filter((t) => t === type).length;
-    // The 0.6 schema admits a system of array axes with no space axes, whose
-    // axes the type rules do not count.
-    const arrays = count("array") >= 2 && count("space") < 2;
+    // Up to 0.5 the schema counts the space axes; the 0.6 schema also admits
+    // a system of array axes only, which the text forbids here.
+    if (count("space") < 2 || count("space") > 3) {
+      yield [
+        "NGFF-AX-002",
+        `${where}: ${count("space")} axes are of type space`,
+      ];
+    }
     if (count("time") > 1) {
       yield ["NGFF-AX-003", `${where}: ${count("time")} axes are of type time`];
     }
-    const others = types.filter(
-      (t) => t !== "space" && t !== "time" && !(arrays && t === "array"),
-    );
+    const others = types.filter((t) => t !== "space" && t !== "time");
     if (others.length > 1) {
       yield [
         "NGFF-AX-004",
         `${where}: ${others.length} axes are of type channel or custom`,
       ];
     }
-    const ranks = types.map((t) => TYPE_RANK.get(t) ?? 1);
-    if (!arrays && ranks.some((rank, i) => i > 0 && rank < ranks[i - 1])) {
+    if (!ordered(types)) {
       yield [
         "NGFF-AX-005",
         `${where}: the axes are not ordered time, channel or custom, space`,
       ];
     }
   }
+}
+
+/** Whether axes of these types come time first, then channel or custom, then space. */
+function ordered(types: unknown[]): boolean {
+  const ranks = types.map((t) => TYPE_RANK.get(t) ?? 1);
+  return ranks.every((rank, i) => i === 0 || rank >= ranks[i - 1]);
 }
 
 function systemsOf(document: Json): Map<string, Json> {
@@ -1355,6 +1363,13 @@ function* fieldFindings(
       `${where}: the field at ${path} has no single axis of type ${quote(FIELD_AXIS[kind])} with discrete true`,
     ];
     return;
+  }
+  // The vector axis sits after a time axis and before the space axes.
+  if (!ordered(axes.map((axis) => axis.type))) {
+    yield [
+      "NZ-CT-002",
+      `${where}: the axes of the field at ${path} are not ordered time, ${FIELD_AXIS[kind]}, space`,
+    ];
   }
   const shape = field.shape;
   if (!Array.isArray(shape)) return;

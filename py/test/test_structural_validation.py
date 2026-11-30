@@ -157,37 +157,15 @@ def test_is_v06_version_accepts_enum_members_and_strings():
     assert not is_v06_version(_BackportStyleVersion("0.4"))
 
 
-def test_spatial_axis_order_accepts_v06_array_coordinate_system(valid_metadata):
-    """An RFC-5 array coordinate system declares no ``space`` axis, and may.
-
-    The v0.6 ``axes`` schema is a ``oneOf``: 2 or 3 ``space`` axes, *or* two or
-    more ``array`` axes. The space-axis floor must not fire on the second arm,
-    or a store the bundled schema accepts becomes unwritable at v0.6.
-    """
+def test_spatial_axis_order_refuses_array_axes_without_space(valid_metadata):
+    """The 0.4, 0.5 and 0.6 texts require 2 or 3 ``space`` axes in a
+    multiscales, even where the 0.6 schema admits a system of ``array`` axes."""
     valid_metadata.axes = [Axis(name=f"i{i}", type="array") for i in range(3)]
 
-    validate_spatial_axis_order(valid_metadata, "0.6")
-    validate_spatial_axis_order(valid_metadata, "0.6.dev4")
-
-
-def test_spatial_axis_order_array_branch_is_v06_only(valid_metadata):
-    """v0.4 and v0.5 have no ``array`` arm, so the floor applies unconditionally."""
-    valid_metadata.axes = [Axis(name=f"i{i}", type="array") for i in range(3)]
-
-    for version in ("0.4", "0.5", None):
+    for version in ("0.4", "0.5", "0.6", None):
         with pytest.raises(ValidationError) as exc_info:
             validate_spatial_axis_order(valid_metadata, version)
         assert exc_info.value.rule == SpecRule.AXIS_ORDER
-
-
-def test_spatial_axis_order_needs_two_array_axes(valid_metadata):
-    """A single ``array`` axis does not reach the schema's ``minContains: 2``."""
-    valid_metadata.axes = [
-        Axis(name="i0", type="array"),
-        Axis(name="c", type="channel"),
-    ]
-    with pytest.raises(ValidationError):
-        validate_spatial_axis_order(valid_metadata, "0.6")
 
 
 def test_spec_rule_values():
