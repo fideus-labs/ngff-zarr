@@ -21,9 +21,7 @@ import {
   ValidationError as ProblemsError,
   ruleProblems,
 } from "./validate.ts";
-import {
-  isRfc3AxisModelAllowed,
-} from "../types/supported_versions.ts";
+import { isRfc3AxisModelAllowed } from "../types/supported_versions.ts";
 
 /**
  * Stable, kebab-case identifiers for the structural specification rules.
