@@ -410,9 +410,9 @@ def _write_scene(
     store_path = normalize_store(store)
     # Nothing is written until the scene, the fields it names and each image
     # pass the checks a validated read runs.
-    fields = _stored_field_headers(store_path, document)
-    check_rules({"ome": {"scene": document, "fields": fields}}, version)
-    _check_scene(scene, version, fields)
+    headers = _stored_field_headers(store_path, document)
+    check_rules({"ome": {"scene": document, "fields": headers}}, version)
+    _check_scene(scene, version, headers)
     for multiscales in scene.images.values():
         metadata, _, _ = _prepare_metadata(multiscales, version)
         _gate_top_level_transforms(multiscales.metadata, metadata, version)
@@ -442,6 +442,11 @@ def _write_scene(
                 "store does not hold; write it first with to_ome_zarr() below "
                 "the scene's store, then the scene with overwrite=False."
             )
+    if fields:
+        # A matrix named by path is read from the store, as a validated read
+        # reads it.
+        stored = _resolve_matrices(_scene_to_dict(scene), store_path)
+        check_rules({"ome": {"scene": stored, "fields": headers}}, version)
     if not overwrite:
         # The store keeps what it holds: a matrix may only replace an array
         # the current root already names as one.

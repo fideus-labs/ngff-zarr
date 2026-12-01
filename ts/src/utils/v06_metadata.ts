@@ -497,17 +497,36 @@ export function validateV06Transform(
   version = "0.6",
   fields: Record<string, unknown> = {},
 ): void {
-  const names = [transform.input?.name, transform.output?.name];
+  const serialized = serializeV06Transform(transform);
+  const names = referencedNames(serialized);
   checkRules(
     {
       coordinateSystems: coordinateSystems.filter((system) =>
-        names.includes(system.name),
+        names.has(system.name),
       ),
-      coordinateTransformations: [serializeV06Transform(transform)],
+      coordinateTransformations: [serialized],
       fields,
     },
     version,
   );
+}
+
+/**
+ * The coordinate systems a serialized transformation names, including those
+ * its wrapped transformations name.
+ */
+function referencedNames(
+  node: unknown,
+  names = new Set<unknown>(),
+): Set<unknown> {
+  if (typeof node !== "object" || node === null) return names;
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "input" || key === "output") {
+      names.add((value as { name?: unknown } | undefined)?.name);
+    }
+    referencedNames(value, names);
+  }
+  return names;
 }
 
 /**

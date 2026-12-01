@@ -427,6 +427,14 @@ def test_map_axis_length_must_match_coordinate_system():
         validate_transform(transform, [_three_axis_system()])
 
 
+def test_a_wrapped_transform_is_checked_against_the_system_it_names():
+    step = MapAxis(mapAxis=[1, 0], input=CoordinateSystemIdentifier(name="system"))
+    with pytest.raises(ValueError, match="NGFF-CT-017"):
+        validate_transform(
+            TransformSequence(transformations=[step]), [_three_axis_system()]
+        )
+
+
 def test_by_dimension_must_cover_every_output_axis():
     transform = ByDimension(
         transformations=[

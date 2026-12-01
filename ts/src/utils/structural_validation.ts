@@ -18,6 +18,7 @@ import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
 import { buildRootDocument } from "../io/to_ngff_zarr_ozx_common.ts";
 import {
   checkRules,
+  type Problem,
   ValidationError as ProblemsError,
   ruleProblems,
 } from "./validate.ts";
@@ -110,8 +111,12 @@ export interface ValidateOptions {
  * formatted as `Spec rule [<rule>] violated: <message>`.
  */
 export class ValidationError extends ProblemsError {
-  /** The structural rule that was violated. */
-  readonly rule: SpecRule;
+  /**
+   * The structural rule that was violated. Thrown by the deprecated
+   * validators, the error lists every rule of the table broken in `problems`,
+   * and this is the structural rule of the first of them that has one.
+   */
+  readonly rule: SpecRule | undefined;
   /** Dotted-segment location of the offending metadata node, if known. */
   readonly location?: string;
   /**
@@ -122,10 +127,18 @@ export class ValidationError extends ProblemsError {
    */
   readonly detail: string;
 
-  constructor(rule: SpecRule, message: string, location?: string) {
+  constructor(
+    rule: SpecRule | undefined,
+    message: string,
+    location?: string,
+    problems?: Problem[],
+  ) {
     const where = location ? `${location}: ` : "";
-    super([{ code: rule, message: where + message, path: "" }]);
-    this.message = `Spec rule [${rule}] violated: ${message}`;
+    super(
+      problems ?? [{ code: String(rule), message: where + message, path: "" }],
+    );
+    this.message =
+      rule === undefined ? message : `Spec rule [${rule}] violated: ${message}`;
     this.detail = message;
     this.name = "ValidationError";
     this.rule = rule;
@@ -133,6 +146,51 @@ export class ValidationError extends ProblemsError {
       this.location = location;
     }
   }
+}
+
+/** The structural rule each code of the rule table carries on, where one does. */
+const RULE_OF_CODE: Record<string, SpecRule> = {
+  "NGFF-AX-001": SpecRule.AxisNamesUnique,
+  "NGFF-AX-002": SpecRule.AxisOrder,
+  "NGFF-AX-003": SpecRule.AxisType,
+  "NGFF-AX-004": SpecRule.AxisType,
+  "NGFF-AX-005": SpecRule.AxisOrder,
+  "NGFF-CT-003": SpecRule.GlobalCoordTransformAfterPerLevel,
+  "NGFF-CT-004": SpecRule.ScaleLengthMismatch,
+  "NGFF-CT-015": SpecRule.ScaleLengthMismatch,
+  "NGFF-DS-001": SpecRule.DatasetOrderHighestToLowest,
+  "NGFF-OM-001": SpecRule.OmeroChannelColorFormat,
+  "NGFF-OM-003": SpecRule.OmeroChannelColorFormat,
+  "NZ-AX-001": SpecRule.AxisOrientationUniqueAxis,
+};
+
+function ruleOf(code: string): SpecRule | undefined {
+  if (code.startsWith("NGFF-PL-")) return SpecRule.PlateRowIndexConsistency;
+  if (code.startsWith("NGFF-WL-")) return SpecRule.WellAcquisitionMissing;
+  return RULE_OF_CODE[code];
+}
+
+/**
+ * Run `check`, throwing the problems of the rule table as this module's
+ * {@link ValidationError}, which callers of the deprecated validators catch.
+ */
+function structuralErrors(check: () => void): void {
+  try {
+    check();
+  } catch (error) {
+    if (error instanceof ValidationError || !(error instanceof ProblemsError)) {
+      throw error;
+    }
+    throw fromProblems(error.problems);
+  }
+}
+
+function fromProblems(problems: Problem[]): ValidationError {
+  const rule = problems
+    .map((problem) => ruleOf(problem.code))
+    .find((found) => found !== undefined);
+  const { message } = new ProblemsError(problems);
+  return new ValidationError(rule, message, undefined, problems);
 }
 
 /**
@@ -210,7 +268,7 @@ export function validateSpatialAxisOrder(
  *
  * @deprecated Validate the group's attributes with {@link validate}
  * (`utils/validate.ts`).
- * @throws {ProblemsError} Listing the rules `metadata` breaks.
+ * @throws {ValidationError} Listing the rules `metadata` breaks.
  */
 export function validateStructural(
   metadata: Metadata,
@@ -218,13 +276,15 @@ export function validateStructural(
   version?: string,
 ): void {
   if (options?.level === ValidationLevel.SchemaOnly) return;
-  buildRootDocument(
-    metadata,
-    (version ?? metadata.version ?? "0.4") as
-      | "0.4"
-      | "0.5"
-      | "0.6"
-      | "0.9.dev1",
+  structuralErrors(() =>
+    buildRootDocument(
+      metadata,
+      (version ?? metadata.version ?? "0.4") as
+        | "0.4"
+        | "0.5"
+        | "0.6"
+        | "0.9.dev1",
+    ),
   );
 }
 
@@ -234,14 +294,16 @@ export function validateStructural(
  *
  * @deprecated Validate the plate group's attributes with {@link validate}
  * (`utils/validate.ts`).
- * @throws {ProblemsError} Listing the rules `plate` breaks.
+ * @throws {ValidationError} Listing the rules `plate` breaks.
  */
 export function validatePlate(
   plate: PlateMetadata,
   options?: ValidateOptions,
 ): void {
   if (options?.level === ValidationLevel.SchemaOnly) return;
-  checkRules({ plate: JSON.parse(JSON.stringify(plate)) }, plate.version);
+  structuralErrors(() =>
+    checkRules({ plate: JSON.parse(JSON.stringify(plate)) }, plate.version),
+  );
 }
 
 /**
@@ -250,7 +312,7 @@ export function validatePlate(
  * {@link ValidationLevel.SchemaOnly} checks nothing.
  *
  * @deprecated A validated read checks each well against its plate.
- * @throws {ProblemsError} Listing the rules `well` breaks.
+ * @throws {ValidationError} Listing the rules `well` breaks.
  */
 export function validateWell(
   plate: PlateMetadata,
@@ -264,5 +326,5 @@ export function validateWell(
     ),
     plate.version,
   ).filter((problem) => !problem.code.startsWith("NGFF-PL-"));
-  if (problems.length > 0) throw new ProblemsError(problems);
+  if (problems.length > 0) throw fromProblems(problems);
 }

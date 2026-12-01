@@ -66,6 +66,7 @@ def _write_transformation(
         read_group_attributes,
     )
     from .to_ngff_zarr import _remove_none_values
+    from .validate import check_rules
 
     if version not in SCENE_VERSIONS:
         raise ValueError(
@@ -93,6 +94,13 @@ def _write_transformation(
                 "not hold; write it first with to_ome_zarr() below the store, "
                 "then the transformation with overwrite=False."
             )
+    if fields:
+        # A matrix named by path is read from the store, as a validated read
+        # reads it.
+        stored = {
+            "coordinateTransformations": [_remove_none_values(transform.to_dict())]
+        }
+        check_rules(_resolve_matrices(stored, store_path), version)
     if not overwrite:
         # The store keeps what it holds: a matrix may only replace an array
         # the current root already names as one.

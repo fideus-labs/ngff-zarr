@@ -64,6 +64,7 @@ unchanged in signature, until the structural API is removed.
 from __future__ import annotations
 
 import warnings
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
@@ -131,26 +132,79 @@ class ValidateOptions:
     allow_unknown_fields: bool = True
 
 
+#: The structural rule each code of the rule table carries on, where one does.
+_RULE_OF_CODE = {
+    "NGFF-AX-001": SpecRule.AXIS_NAMES_UNIQUE,
+    "NGFF-AX-002": SpecRule.AXIS_ORDER,
+    "NGFF-AX-003": SpecRule.AXIS_TYPE,
+    "NGFF-AX-004": SpecRule.AXIS_TYPE,
+    "NGFF-AX-005": SpecRule.AXIS_ORDER,
+    "NGFF-CT-003": SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
+    "NGFF-CT-004": SpecRule.SCALE_LENGTH_MISMATCH,
+    "NGFF-CT-015": SpecRule.SCALE_LENGTH_MISMATCH,
+    "NGFF-DS-001": SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST,
+    "NGFF-OM-001": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
+    "NGFF-OM-003": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
+    "NZ-AX-001": SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS,
+}
+
+
+def _rule_of(code: str) -> SpecRule | None:
+    if code.startswith("NGFF-PL-"):
+        return SpecRule.PLATE_ROW_INDEX_CONSISTENCY
+    if code.startswith("NGFF-WL-"):
+        return SpecRule.WELL_ACQUISITION_MISSING
+    return _RULE_OF_CODE.get(code)
+
+
 class ValidationError(_ProblemsError):
     """Raised when a structural spec rule is violated.
 
     Carries the offending :class:`SpecRule`, a human-readable ``message``, and
     an optional ``location`` identifying the offending metadata node in
     dotted-segment (JSON-Pointer-style) form, e.g.
-    ``multiscales[0].datasets[2].coordinateTransformations[0]``.
+    ``multiscales[0].datasets[2].coordinateTransformations[0]``. Raised by
+    the deprecated validators, it lists every rule of the table broken in
+    ``problems``; ``rule`` is then the structural rule of the first of them
+    that has one, or None.
     """
 
     def __init__(
-        self, rule: SpecRule, message: str, location: str | None = None
+        self,
+        rule: SpecRule | None,
+        message: str,
+        location: str | None = None,
+        problems: list[Problem] | None = None,
     ) -> None:
         self.rule = rule
         self.message = message
         self.location = location
         where = f"{location}: " if location else ""
-        super().__init__([Problem(rule.value, where + message)])
+        super().__init__(problems or [Problem(str(rule), where + message)])
+
+    @classmethod
+    def _of(cls, problems: list[Problem]) -> ValidationError:
+        rule = next(filter(None, (_rule_of(p.code) for p in problems)), None)
+        message = "\n".join(str(problem) for problem in problems)
+        return cls(rule, message, problems=problems)
 
     def __str__(self) -> str:
+        if self.rule is None:
+            return self.message
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
+
+
+@contextmanager
+def _structural_errors():
+    """Raise the problems of the rule table as this module's
+    :class:`ValidationError`, which callers of the deprecated validators
+    catch."""
+    try:
+        yield
+    except ValidationError:
+        raise
+    except _ProblemsError as error:
+        raise ValidationError._of(error.problems) from error
 
 
 def is_rfc3_axis_model_allowed(version: object | None = None) -> bool:
@@ -246,7 +300,7 @@ def validate_structural(
 
     Deprecated: validate the group's attributes with :func:`ngff_zarr.validate`.
 
-    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    :raises ValidationError: listing the rules it breaks.
     """
     _deprecated("validate_structural", "validate the attributes with validate()")
     if _checks_nothing(options):
@@ -254,7 +308,8 @@ def validate_structural(
     from .to_ngff_zarr import _multiscales_entry
 
     tag = getattr(version, "value", version) or getattr(metadata, "version", None)
-    _multiscales_entry(metadata, str(tag or NgffVersion.V04.value))
+    with _structural_errors():
+        _multiscales_entry(metadata, str(tag or NgffVersion.V04.value))
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
@@ -264,7 +319,7 @@ def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None
     Deprecated: validate the plate group's attributes with
     :func:`ngff_zarr.validate`.
 
-    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    :raises ValidationError: listing the rules it breaks.
     """
     _deprecated("validate_plate", "validate the attributes with validate()")
     if _checks_nothing(options):
@@ -273,7 +328,8 @@ def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None
     from .validate import check_rules
 
     version = plate.version or NgffVersion.V04.value
-    check_rules({"plate": _remove_none_values(asdict(plate))}, version)
+    with _structural_errors():
+        check_rules({"plate": _remove_none_values(asdict(plate))}, version)
 
 
 def validate_well(
@@ -285,7 +341,7 @@ def validate_well(
 
     Deprecated: a validated read checks each well against its plate.
 
-    :raises ngff_zarr.validate.ValidationError: listing the rules it breaks.
+    :raises ValidationError: listing the rules it breaks.
     """
     _deprecated("validate_well", "a validated read checks each well")
     if _checks_nothing(options):
@@ -305,4 +361,4 @@ def validate_well(
         if not problem.code.startswith("NGFF-PL-")
     ]
     if problems:
-        raise _ProblemsError(problems)
+        raise ValidationError._of(problems)

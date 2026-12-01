@@ -178,6 +178,11 @@ def test_a_stored_rotation_is_checked_when_validating(tmp_path):
     assert read.coordinateTransformations[1].rotation == [[2.0, 0.0], [0.0, 1.0]]
     with pytest.raises(ValidationError, match="NGFF-CT-027"):
         from_ome_zarr(store, kind="scene", validate=True)
+    # A write that names the stored matrix by path checks it as the read does.
+    scene.coordinateTransformations[1].rotation = []
+    scene.coordinateTransformations[1].path = written["path"]
+    with pytest.raises(ValidationError, match="NGFF-CT-027"):
+        to_ome_zarr(store, scene, overwrite=False)
 
 
 def test_a_scene_without_a_version_is_refused_before_its_matrices_are_read(tmp_path):

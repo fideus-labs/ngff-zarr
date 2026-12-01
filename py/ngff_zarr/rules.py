@@ -167,18 +167,12 @@ def _axis_findings(ome: dict) -> Iterator[Finding]:
         if len(others) > 1:
             message = f"{where}: {len(others)} axes are of type channel or custom"
             yield "NGFF-AX-004", message
-        if not _ordered(types):
+        ranks = [_TYPE_RANK.get(t, 1) if isinstance(t, str) else 1 for t in types]
+        if ranks != sorted(ranks):
             message = (
                 f"{where}: the axes are not ordered time, channel or custom, space"
             )
             yield "NGFF-AX-005", message
-
-
-def _ordered(types: list) -> bool:
-    """Whether axes of these types come time first, then channel or custom,
-    then space."""
-    ranks = [_TYPE_RANK.get(t, 1) if isinstance(t, str) else 1 for t in types]
-    return ranks == sorted(ranks)
 
 
 def _entry_axes(entry: dict) -> list[dict] | None:
@@ -650,6 +644,7 @@ def _transformation_findings(ome: dict) -> Iterator[Finding]:
                 _axis_count(transform.get("input"), systems),
                 _axis_count(transform.get("output"), systems),
                 ome.get("fields"),
+                systems,
             )
             ends = []
             for side in ("input", "output"):
@@ -759,11 +754,18 @@ def _dimension_findings(
     n_in: int | None,
     n_out: int | None,
     fields: dict | None = None,
+    systems: dict[str, dict] | None = None,
 ) -> Iterator[Finding]:
     """Check a transformation's parameters against ``n_in`` input and ``n_out``
     output axes, either of which may be unknown, and a coordinate or
     displacement field against the header of the image its path names, which
-    the reader added under ``fields``."""
+    the reader added under ``fields``. A transformation inside a wrapper that
+    names a coordinate system of ``systems`` is checked against its axes."""
+    if systems:
+        own_in = _axis_count(transform.get("input"), systems)
+        own_out = _axis_count(transform.get("output"), systems)
+        n_in = n_in if own_in is None else own_in
+        n_out = n_out if own_out is None else own_out
     kind = transform.get("type")
     known = n_in is not None and n_out is not None
     if kind == "identity" and known and n_in != n_out:
@@ -818,7 +820,12 @@ def _dimension_findings(
                 # The last step ends where the sequence does.
                 after = n_out
             yield from _dimension_findings(
-                f"{where}.transformations[{index}]", step, count, after, fields
+                f"{where}.transformations[{index}]",
+                step,
+                count,
+                after,
+                fields,
+                systems,
             )
             count = after
         if count is not None and n_out is not None and count != n_out:
@@ -889,6 +896,7 @@ def _dimension_findings(
                     _length(item.get("inputAxes")),
                     _length(item.get("outputAxes")),
                     fields,
+                    systems,
                 )
     elif isinstance(kind, str) and kind in _FIELD_AXIS and isinstance(fields, dict):
         path = transform.get("path")
@@ -903,7 +911,11 @@ def _dimension_findings(
         ):
             if isinstance(transform.get(direction), dict):
                 yield from _dimension_findings(
-                    f"{where}.{direction}", transform[direction], *counts, fields
+                    f"{where}.{direction}",
+                    transform[direction],
+                    *counts,
+                    fields,
+                    systems,
                 )
 
 
@@ -931,8 +943,9 @@ def _field_findings(
         yield "NGFF-CT-032", message
         return
     # The vector axis sits after a time axis and before the space axes.
-    if not _ordered([axis.get("type") for axis in axes]):
-        message = f"{where}: the axes of the field at {path!r} are not ordered time, {_FIELD_AXIS[kind]}, space"
+    types = [axis.get("type") for axis in axes]
+    if "space" in types[: component[0]] or "time" in types[component[0] + 1 :]:
+        message = f"{where}: the {_FIELD_AXIS[kind]} axis of the field at {path!r} is not after the time axis and before the space axes"
         yield "NZ-CT-002", message
     shape = field.get("shape")
     if not isinstance(shape, list):

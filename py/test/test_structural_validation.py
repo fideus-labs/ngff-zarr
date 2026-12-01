@@ -222,6 +222,7 @@ def test_the_deprecated_validators_check_the_rule_table():
 
     from ngff_zarr.structural_validation import (
         ValidateOptions,
+        ValidationError,
         ValidationLevel,
         validate_plate,
         validate_well,
@@ -235,7 +236,6 @@ def test_the_deprecated_validators_check_the_rule_table():
         Well,
         WellImage,
     )
-    from ngff_zarr.validate import ValidationError as ProblemsError
 
     plate = Plate(
         columns=[PlateColumn(name="1")],
@@ -246,10 +246,13 @@ def test_the_deprecated_validators_check_the_rule_table():
     well = Well(images=[WellImage(path="0")])
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        with pytest.raises(ProblemsError, match="NGFF-PL-004"):
+        # The structural error of the deprecated API, as before the rule table.
+        with pytest.raises(ValidationError, match="NGFF-PL-004") as plate_error:
             validate_plate(plate)
-        with pytest.raises(ProblemsError, match="NGFF-WL-008"):
+        assert plate_error.value.rule == SpecRule.PLATE_ROW_INDEX_CONSISTENCY
+        with pytest.raises(ValidationError, match="NGFF-WL-008") as well_error:
             validate_well(plate, well)
+        assert well_error.value.rule == SpecRule.WELL_ACQUISITION_MISSING
         schema_only = ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
         validate_plate(plate, schema_only)
         validate_well(plate, well, schema_only)

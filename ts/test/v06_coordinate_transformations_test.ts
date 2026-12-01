@@ -1304,6 +1304,21 @@ test("validateV06Transform rejects fractional and out-of-range axes", () => {
   );
 });
 
+test("a wrapped transform is checked against the system it names", () => {
+  const step = createMapAxis([1, 0]);
+  step.input = { name: "system" };
+  const system = createCoordinateSystem("system", [
+    createAxis("z", "space"),
+    createAxis("y", "space"),
+    createAxis("x", "space"),
+  ]);
+  assertThrows(
+    () => validateV06Transform(createTransformSequence([step]), [system]),
+    Error,
+    "NGFF-CT-017",
+  );
+});
+
 test("the mapAxis arity bound stands down at 0.9.dev1", () => {
   // RFC-3 lifts the five-axis cap and the 0.9.dev1 mapAxis definition declares
   // neither minItems nor maxItems, so a permutation over six axes is a valid

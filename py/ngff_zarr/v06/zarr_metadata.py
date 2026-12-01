@@ -417,6 +417,21 @@ def _coordinate_system_named(
     )
 
 
+def _referenced_names(node) -> set:
+    """The coordinate systems a serialized transformation names, including
+    those its wrapped transformations name."""
+    if isinstance(node, list):
+        return set().union(*map(_referenced_names, node))
+    if not isinstance(node, dict):
+        return set()
+    names = {
+        node[side].get("name")
+        for side in ("input", "output")
+        if isinstance(node.get(side), dict)
+    }
+    return names.union(*map(_referenced_names, node.values()))
+
+
 def validate_transform(
     transformation: Transform,
     coordinateSystems: list[CoordinateSystem] | None = None,
@@ -437,10 +452,9 @@ def validate_transform(
     from ..to_ngff_zarr import _remove_none_values
     from ..validate import check_rules
 
-    names = {getattr(transformation.input, "name", None)}
-    names.add(getattr(transformation.output, "name", None))
-    systems = [system for system in coordinateSystems or [] if system.name in names]
     serialized = _remove_none_values(transformation.to_dict())
+    names = _referenced_names(serialized)
+    systems = [system for system in coordinateSystems or [] if system.name in names]
     Metadata._parse_transforms([serialized], systems)
     document = {
         "coordinateSystems": [_remove_none_values(asdict(s)) for s in systems],

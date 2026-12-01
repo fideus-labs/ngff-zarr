@@ -707,6 +707,12 @@ export async function writeSceneToStore(
       );
     }
   }
+  if (fieldNodes.length > 0) {
+    // A matrix named by path is read from the store, as a validated read
+    // reads it.
+    const stored = await resolveMatrices(sceneToOmeValue(scene), store);
+    checkRules({ ome: { scene: stored, fields } }, version);
+  }
 
   // A sharded array needs range reads, which an in-memory `Map` lacks.
   const root = zarr.root(ensureRangeReads(store));

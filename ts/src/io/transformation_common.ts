@@ -134,6 +134,14 @@ export async function writeTransformation(
       );
     }
   }
+  if (fields.length > 0) {
+    // A matrix named by path is read from the store, as a validated read
+    // reads it.
+    const stored = {
+      coordinateTransformations: [serializeV06Transform(transform)],
+    };
+    checkRules(await resolveMatrices(stored, store), version);
+  }
   const root = zarr.root(store);
   let attributes: Record<string, unknown> = {};
   if (options.overwrite === false) {

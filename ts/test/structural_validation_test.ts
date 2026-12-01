@@ -247,8 +247,19 @@ test("the deprecated validators check the rule table", () => {
     version: "0.4",
   };
   const well = { images: [{ path: "0" }], version: "0.4" };
-  assertThrows(() => validatePlate(plate), Error, "NGFF-PL-004");
-  assertThrows(() => validateWell(plate, well), Error, "NGFF-WL-008");
+  // The structural error of the deprecated API, as before the rule table.
+  const plateError = assertThrows(
+    () => validatePlate(plate),
+    ValidationError,
+    "NGFF-PL-004",
+  );
+  assertEquals(plateError.rule, SpecRule.PlateRowIndexConsistency);
+  const wellError = assertThrows(
+    () => validateWell(plate, well),
+    ValidationError,
+    "NGFF-WL-008",
+  );
+  assertEquals(wellError.rule, SpecRule.WellAcquisitionMissing);
   const schemaOnly = { level: ValidationLevel.SchemaOnly };
   validatePlate(plate, schemaOnly);
   validateWell(plate, well, schemaOnly);

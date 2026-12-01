@@ -1125,6 +1125,14 @@ test("a stored rotation of a scene is checked when validating", async () => {
       Error,
       "NGFF-CT-027",
     );
+    // A write that names the stored matrix by path checks it as the read does.
+    rotation.rotation = [];
+    rotation.path = written.path as string;
+    await assertRejects(
+      () => toOmeZarr(store, scene, { overwrite: false }),
+      Error,
+      "NGFF-CT-027",
+    );
   });
 });
 

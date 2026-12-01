@@ -154,19 +154,14 @@ function* axisFindings(ome: Json): Generator<Finding> {
         `${where}: ${others.length} axes are of type channel or custom`,
       ];
     }
-    if (!ordered(types)) {
+    const ranks = types.map((t) => TYPE_RANK.get(t) ?? 1);
+    if (ranks.some((rank, i) => i > 0 && rank < ranks[i - 1])) {
       yield [
         "NGFF-AX-005",
         `${where}: the axes are not ordered time, channel or custom, space`,
       ];
     }
   }
-}
-
-/** Whether axes of these types come time first, then channel or custom, then space. */
-function ordered(types: unknown[]): boolean {
-  const ranks = types.map((t) => TYPE_RANK.get(t) ?? 1);
-  return ranks.every((rank, i) => i === 0 || rank >= ranks[i - 1]);
 }
 
 function systemsOf(document: Json): Map<string, Json> {
@@ -897,6 +892,7 @@ function* transformationFindings(ome: Json): Generator<Finding> {
         axisCount(transform.input, systems),
         axisCount(transform.output, systems),
         ome.fields,
+        systems,
       );
       const ends: string[] = [];
       for (const side of ["input", "output"]) {
@@ -1061,7 +1057,8 @@ function counted(...counts: (number | undefined)[]): number[] {
  * Check a transformation's parameters against `inputCount` input and
  * `outputCount` output axes, either of which may be unknown, and a coordinate
  * or displacement field against the header of the image its path names, which
- * the reader added under `fields`.
+ * the reader added under `fields`. A transformation inside a wrapper that
+ * names a coordinate system of `systems` is checked against its axes.
  */
 function* dimensionFindings(
   where: string,
@@ -1069,7 +1066,12 @@ function* dimensionFindings(
   inputCount: number | undefined,
   outputCount: number | undefined,
   fields?: unknown,
+  systems?: Map<string, Json>,
 ): Generator<Finding> {
+  if (systems) {
+    inputCount = axisCount(transform.input, systems) ?? inputCount;
+    outputCount = axisCount(transform.output, systems) ?? outputCount;
+  }
   const kind = transform.type;
   const known = inputCount !== undefined && outputCount !== undefined;
   if (kind === "identity") {
@@ -1164,6 +1166,7 @@ function* dimensionFindings(
         count,
         after,
         fields,
+        systems,
       );
       count = after;
     }
@@ -1281,6 +1284,7 @@ function* dimensionFindings(
           length(item.inputAxes),
           length(item.outputAxes),
           fields,
+          systems,
         );
       }
     }
@@ -1319,6 +1323,7 @@ function* dimensionFindings(
           from,
           to,
           fields,
+          systems,
         );
       }
     }
@@ -1365,10 +1370,14 @@ function* fieldFindings(
     return;
   }
   // The vector axis sits after a time axis and before the space axes.
-  if (!ordered(axes.map((axis) => axis.type))) {
+  const types = axes.map((axis) => axis.type);
+  if (
+    types.slice(0, component[0]).includes("space") ||
+    types.slice(component[0] + 1).includes("time")
+  ) {
     yield [
       "NZ-CT-002",
-      `${where}: the axes of the field at ${path} are not ordered time, ${FIELD_AXIS[kind]}, space`,
+      `${where}: the ${FIELD_AXIS[kind]} axis of the field at ${path} is not after the time axis and before the space axes`,
     ];
   }
   const shape = field.shape;
