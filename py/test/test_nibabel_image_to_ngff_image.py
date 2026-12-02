@@ -576,7 +576,7 @@ def test_nibabel_image_to_ngff_image_rfc4_orientation_roundtrip(tmp_path):
     """Test that nibabel anatomical orientations serialize as RFC-4 objects and round-trip."""
     import json
 
-    from ngff_zarr import from_ngff_zarr, to_ngff_zarr
+    from ngff_zarr import from_ome_zarr, to_ome_zarr
     from ngff_zarr.rfc4 import AnatomicalOrientation
     from ngff_zarr.rfc4_validation import validate_rfc4_orientation
 
@@ -591,7 +591,7 @@ def test_nibabel_image_to_ngff_image_rfc4_orientation_roundtrip(tmp_path):
 
     multiscales = to_multiscales(ngff_image, scale_factors=[2])
     store_path = tmp_path / "nibabel_rfc4.ome.zarr"
-    to_ngff_zarr(store_path, multiscales)
+    to_ome_zarr(store_path, multiscales)
 
     zarr_meta = json.loads((store_path / "zarr.json").read_text())
     axes = zarr_meta["attributes"]["ome"]["multiscales"][0]["axes"]
@@ -600,7 +600,7 @@ def test_nibabel_image_to_ngff_image_rfc4_orientation_roundtrip(tmp_path):
         assert isinstance(axis["orientation"], dict)
         assert axis["orientation"]["type"] == "anatomical"
 
-    read_back = from_ngff_zarr(store_path)
+    read_back = from_ome_zarr(store_path)
     assert read_back.images[0].axes_orientations == {
         "x": AnatomicalOrientation(value=AnatomicalOrientationValues.left_to_right),
         "y": AnatomicalOrientation(
