@@ -303,8 +303,16 @@ export function validateStructural(
     try {
       check();
     } catch (error) {
-      if (!(error instanceof ProblemsError)) throw error;
-      problems.push(...error.problems);
+      if (error instanceof ProblemsError) {
+        problems.push(...error.problems);
+      } else if (error instanceof Error && error.constructor === Error) {
+        // A transform that breaks its own constraints, such as a mapAxis that
+        // is no permutation, cannot be serialized; the schema refuses it on
+        // read, and the Python models on construction.
+        problems.push({ code: "schema", message: error.message, path: "" });
+      } else {
+        throw error;
+      }
     }
   }
   if (problems.length > 0) throw fromProblems(problems);

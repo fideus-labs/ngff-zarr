@@ -32,6 +32,7 @@ import {
 } from "../src/utils/structural_validation.ts";
 import {
   type Axis,
+  createMapAxis,
   createScale,
   type Metadata,
 } from "../src/types/zarr_metadata.ts";
@@ -255,6 +256,28 @@ test("validateStructural reads a 0.6 pre-release tag as 0.6", () => {
     );
     assertEquals(error.rule, SpecRule.ScaleLengthMismatch);
   }
+});
+
+test("validateStructural reports a mapAxis that is no permutation with the rest", () => {
+  const metadata = buildValidMetadata();
+  metadata.axes = ["t", "c", "w", "z", "y", "x"].map((name) => ({
+    name,
+    type: "space" as const,
+    unit: undefined,
+  }));
+  metadata.coordinateTransformations = [
+    {
+      ...createMapAxis([0, 0, 2, 3, 4, 5]),
+      input: { name: "intrinsic" },
+      output: { name: "intrinsic" },
+    },
+  ];
+  const error = assertThrows(
+    () => validateStructural(metadata, undefined, "0.6"),
+    ValidationError,
+    "mapAxis must be a permutation",
+  );
+  assertEquals(error.rule, SpecRule.AxisCount);
 });
 
 test("validateStructural reports a transform without input with the rules", () => {
