@@ -712,6 +712,11 @@ export async function writeSceneToStore(
     // reads it.
     const stored = await resolveMatrices(sceneToOmeValue(scene), store);
     checkRules({ ome: { scene: stored, fields } }, version);
+    checkScene(
+      new NgffScene({ images: scene.images, ...sceneFromOmeValue(stored) }),
+      version,
+      fields,
+    );
   }
 
   // A sharded array needs range reads, which an in-memory `Map` lacks.

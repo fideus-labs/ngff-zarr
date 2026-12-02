@@ -1133,6 +1133,31 @@ test("a stored rotation of a scene is checked when validating", async () => {
       Error,
       "NGFF-CT-027",
     );
+    // It is measured against the two 2D image systems it joins.
+    rotation.output = { path: "tile_0", name: "intrinsic" };
+    const storeMatrix = (size: number) =>
+      writeMatrixArrays(
+        zarr.root(new FileSystemStore(store)),
+        new Map([
+          [
+            written.path as string,
+            {
+              shape: [size, size] as [number, number],
+              data: Float64Array.from({ length: size * size }, (_, i) =>
+                i % (size + 1) === 0 ? 1 : 0,
+              ),
+            },
+          ],
+        ]),
+      );
+    await storeMatrix(3);
+    await assertRejects(
+      () => toOmeZarr(store, scene, { overwrite: false }),
+      Error,
+      "NGFF-CT-030",
+    );
+    await storeMatrix(2);
+    await toOmeZarr(store, scene, { overwrite: false });
   });
 });
 

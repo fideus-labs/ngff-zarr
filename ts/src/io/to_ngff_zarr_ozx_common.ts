@@ -182,12 +182,15 @@ export interface RootDocument {
  *
  * Richer v0.6-only top-level transforms are reduced to the simple
  * scale/translation subset for 0.4/0.5 via {@link legacyTopLevelTransforms}.
+ * `gate` false skips the writers' axis count gate, which the deprecated
+ * `validateStructural` does not apply.
  */
 export function buildRootDocument(
   metadata: MetadataInterface,
   version: "0.4" | "0.5" | "0.6" | "0.9.dev1",
+  gate = true,
 ): RootDocument {
-  gateAxisModel(metadata, version);
+  if (gate) gateAxisModel(metadata, version);
 
   // Process axes (orientation included when present).
   const processedAxes = processAxes(metadata.axes);

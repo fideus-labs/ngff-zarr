@@ -183,6 +183,15 @@ def test_a_stored_rotation_is_checked_when_validating(tmp_path):
     scene.coordinateTransformations[1].path = written["path"]
     with pytest.raises(ValidationError, match="NGFF-CT-027"):
         to_ome_zarr(store, scene, overwrite=False)
+    # It is measured against the two 2D image systems it joins.
+    scene.coordinateTransformations[1].output = CoordinateSystemIdentifier(
+        path="tile_0", name="intrinsic"
+    )
+    write_matrix_arrays(store, {written["path"]: np.eye(3)})
+    with pytest.raises(ValidationError, match="NGFF-CT-030"):
+        to_ome_zarr(store, scene, overwrite=False)
+    write_matrix_arrays(store, {written["path"]: np.eye(2)})
+    to_ome_zarr(store, scene, overwrite=False)
 
 
 def test_a_scene_without_a_version_is_refused_before_its_matrices_are_read(tmp_path):

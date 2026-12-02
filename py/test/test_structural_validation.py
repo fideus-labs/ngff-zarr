@@ -217,6 +217,17 @@ def test_validate_structural_accepts_valid(valid_metadata):
     validate_structural(valid_metadata, ValidateOptions(level=ValidationLevel.STRICT))
 
 
+def test_validate_structural_reports_a_six_axis_model_through_the_rule_table(
+    valid_metadata,
+):
+    names, types = "tcqzyx", ["time", "channel", "custom"] + ["space"] * 3
+    valid_metadata.axes = [Axis(name=n, type=t) for n, t in zip(names, types)]
+    with pytest.raises(ValidationError) as exc_info:
+        validate_structural(valid_metadata)
+    assert exc_info.value.rule == SpecRule.AXIS_TYPE
+    assert exc_info.value.problems[0].code == "NGFF-AX-004"
+
+
 def test_the_deprecated_validators_check_the_rule_table():
     import warnings
 

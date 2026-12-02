@@ -447,6 +447,13 @@ def _write_scene(
         # reads it.
         stored = _resolve_matrices(_scene_to_dict(scene), store_path)
         check_rules({"ome": {"scene": stored, "fields": headers}}, version)
+        systems, transforms = _scene_from_dict(stored, version)
+        resolved = NgffScene(
+            images=scene.images,
+            coordinateTransformations=transforms,
+            coordinateSystems=systems,
+        )
+        _check_scene(resolved, version, headers)
     if not overwrite:
         # The store keeps what it holds: a matrix may only replace an array
         # the current root already names as one.

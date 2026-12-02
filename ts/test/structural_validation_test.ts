@@ -204,6 +204,24 @@ test("axis rules are inert at 0.9.dev1 but enforced below it", () => {
   validateSpatialAxisOrder(sixAxes, "0.9.dev1");
 });
 
+test("validateStructural reports a six-axis model through the rule table", () => {
+  const sixAxes = buildValidMetadata();
+  sixAxes.axes = [
+    { name: "t", type: "time", unit: undefined },
+    { name: "c", type: "channel", unit: undefined },
+    { name: "q", type: "custom", unit: undefined },
+    { name: "z", type: "space", unit: undefined },
+    { name: "y", type: "space", unit: undefined },
+    { name: "x", type: "space", unit: undefined },
+  ];
+  const error = assertThrows(
+    () => validateStructural(sixAxes),
+    ValidationError,
+  );
+  assertEquals(error.rule, SpecRule.AxisType);
+  assertEquals(error.problems[0].code, "NGFF-AX-004");
+});
+
 test("fewer than two space axes is rejected below 0.9.dev1", () => {
   // The v0.4 and v0.5 axes schemas state minContains: 2 on `space` axes.
   // v0.6 adds an `array` arm, covered separately below.

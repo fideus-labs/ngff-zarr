@@ -284,6 +284,7 @@ export function validateStructural(
         | "0.5"
         | "0.6"
         | "0.9.dev1",
+      false,
     ),
   );
 }
