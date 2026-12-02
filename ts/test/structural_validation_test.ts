@@ -218,8 +218,54 @@ test("validateStructural reports a six-axis model through the rule table", () =>
     () => validateStructural(sixAxes),
     ValidationError,
   );
-  assertEquals(error.rule, SpecRule.AxisType);
-  assertEquals(error.problems[0].code, "NGFF-AX-004");
+  assertEquals(error.rule, SpecRule.AxisCount);
+  assertEquals(
+    error.problems.slice(0, 2).map((problem) => problem.code),
+    ["axis-count", "NGFF-AX-004"],
+  );
+  // Four space axes break only the space axis count below 0.9.dev1.
+  const fourSpace = buildValidMetadata();
+  fourSpace.axes = ["w", "z", "y", "x"].map((name) => ({
+    name,
+    type: "space" as const,
+    unit: undefined,
+  }));
+  fourSpace.datasets = [
+    { path: "0", coordinateTransformations: [createScale([1, 1, 1, 1])] },
+  ];
+  for (const version of ["0.4", "0.5"]) {
+    assertRuleViolation(
+      () => validateStructural(fourSpace, undefined, version),
+      SpecRule.AxisOrder,
+      "multiscales[0].axes",
+    );
+  }
+});
+
+test("validateStructural reads a 0.6 pre-release tag as 0.6", () => {
+  const metadata = buildValidMetadata();
+  metadata.datasets = [
+    { path: "0", coordinateTransformations: [createScale([1])] },
+  ];
+  for (const version of ["0.6", "0.6.dev4"]) {
+    const error = assertThrows(
+      () => validateStructural(metadata, undefined, version),
+      ValidationError,
+      "NGFF-CT-015",
+    );
+    assertEquals(error.rule, SpecRule.ScaleLengthMismatch);
+  }
+});
+
+test("validateStructural reports a transform without input with the rules", () => {
+  const metadata = buildValidMetadata();
+  metadata.axes[2].name = "y";
+  metadata.coordinateTransformations = [createScale([1, 1, 1])];
+  const error = assertThrows(
+    () => validateStructural(metadata, undefined, "0.6"),
+    ValidationError,
+  );
+  assertEquals(error.rule, SpecRule.AxisNamesUnique);
 });
 
 test("fewer than two space axes is rejected below 0.9.dev1", () => {
@@ -272,12 +318,27 @@ test("the deprecated validators check the rule table", () => {
     "NGFF-PL-004",
   );
   assertEquals(plateError.rule, SpecRule.PlateRowIndexConsistency);
+  assertEquals(plateError.location, "plate.wells[0]");
   const wellError = assertThrows(
     () => validateWell(plate, well),
     ValidationError,
     "NGFF-WL-008",
   );
   assertEquals(wellError.rule, SpecRule.WellAcquisitionMissing);
+  // A well rule with no structural counterpart carries no rule.
+  const repeated = {
+    images: [
+      { path: "0", acquisition: 0 },
+      { path: "0", acquisition: 0 },
+    ],
+    version: "0.4",
+  };
+  const repeatedError = assertThrows(
+    () => validateWell(plate, repeated),
+    ValidationError,
+    "NGFF-WL-002",
+  );
+  assertEquals(repeatedError.rule, undefined);
   const schemaOnly = { level: ValidationLevel.SchemaOnly };
   validatePlate(plate, schemaOnly);
   validateWell(plate, well, schemaOnly);

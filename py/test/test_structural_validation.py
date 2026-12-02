@@ -224,8 +224,18 @@ def test_validate_structural_reports_a_six_axis_model_through_the_rule_table(
     valid_metadata.axes = [Axis(name=n, type=t) for n, t in zip(names, types)]
     with pytest.raises(ValidationError) as exc_info:
         validate_structural(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
-    assert exc_info.value.problems[0].code == "NGFF-AX-004"
+    assert exc_info.value.rule == SpecRule.AXIS_COUNT
+    codes = [p.code for p in exc_info.value.problems]
+    assert codes[:2] == ["axis-count", "NGFF-AX-004"]
+    # Four space axes break only the space axis count below 0.9.dev1.
+    valid_metadata.axes = [Axis(name=n, type="space") for n in "wzyx"]
+    valid_metadata.datasets = valid_metadata.datasets[:1]
+    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0] * 4)]
+    for version in ("0.4", "0.5"):
+        with pytest.raises(ValidationError) as exc_info:
+            validate_structural(valid_metadata, version=version)
+        assert exc_info.value.rule == SpecRule.AXIS_ORDER
+        assert exc_info.value.location == "multiscales[0].axes"
 
 
 def test_the_deprecated_validators_check_the_rule_table():
@@ -261,9 +271,15 @@ def test_the_deprecated_validators_check_the_rule_table():
         with pytest.raises(ValidationError, match="NGFF-PL-004") as plate_error:
             validate_plate(plate)
         assert plate_error.value.rule == SpecRule.PLATE_ROW_INDEX_CONSISTENCY
+        assert plate_error.value.location == "plate.wells[0]"
         with pytest.raises(ValidationError, match="NGFF-WL-008") as well_error:
             validate_well(plate, well)
         assert well_error.value.rule == SpecRule.WELL_ACQUISITION_MISSING
+        # A well rule with no structural counterpart carries no rule.
+        repeated = Well(images=[WellImage(path="0", acquisition=0)] * 2)
+        with pytest.raises(ValidationError, match="NGFF-WL-002") as well_error:
+            validate_well(plate, repeated)
+        assert well_error.value.rule is None
         schema_only = ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
         validate_plate(plate, schema_only)
         validate_well(plate, well, schema_only)

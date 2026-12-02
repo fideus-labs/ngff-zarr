@@ -22,7 +22,10 @@ import {
   ValidationError as ProblemsError,
   ruleProblems,
 } from "./validate.ts";
-import { isRfc3AxisModelAllowed } from "../types/supported_versions.ts";
+import {
+  isRfc3AxisModelAllowed,
+  isV06Version,
+} from "../types/supported_versions.ts";
 
 /**
  * Stable, kebab-case identifiers for the structural specification rules.
@@ -150,6 +153,8 @@ export class ValidationError extends ProblemsError {
 
 /** The structural rule each code of the rule table carries on, where one does. */
 const RULE_OF_CODE: Record<string, SpecRule> = {
+  "axis-count": SpecRule.AxisCount,
+  "axis-order": SpecRule.AxisOrder,
   "NGFF-AX-001": SpecRule.AxisNamesUnique,
   "NGFF-AX-002": SpecRule.AxisOrder,
   "NGFF-AX-003": SpecRule.AxisType,
@@ -162,13 +167,13 @@ const RULE_OF_CODE: Record<string, SpecRule> = {
   "NGFF-OM-001": SpecRule.OmeroChannelColorFormat,
   "NGFF-OM-003": SpecRule.OmeroChannelColorFormat,
   "NZ-AX-001": SpecRule.AxisOrientationUniqueAxis,
+  "NGFF-PL-004": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-005": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-006": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-032": SpecRule.PlateRowIndexConsistency,
+  "NGFF-WL-008": SpecRule.WellAcquisitionMissing,
+  "NGFF-WL-009": SpecRule.WellAcquisitionMissing,
 };
-
-function ruleOf(code: string): SpecRule | undefined {
-  if (code.startsWith("NGFF-PL-")) return SpecRule.PlateRowIndexConsistency;
-  if (code.startsWith("NGFF-WL-")) return SpecRule.WellAcquisitionMissing;
-  return RULE_OF_CODE[code];
-}
 
 /**
  * Run `check`, throwing the problems of the rule table as this module's
@@ -186,11 +191,16 @@ function structuralErrors(check: () => void): void {
 }
 
 function fromProblems(problems: Problem[]): ValidationError {
-  const rule = problems
-    .map((problem) => ruleOf(problem.code))
-    .find((found) => found !== undefined);
+  // `.rule` and `.location` come from the first problem with a structural
+  // rule; each problem's message starts with the location of its node.
+  const first = problems.find((problem) => problem.code in RULE_OF_CODE);
   const { message } = new ProblemsError(problems);
-  return new ValidationError(rule, message, undefined, problems);
+  return new ValidationError(
+    first && RULE_OF_CODE[first.code],
+    message,
+    first?.message.match(/^(\S+): /)?.[1],
+    problems,
+  );
 }
 
 /**
@@ -276,17 +286,28 @@ export function validateStructural(
   version?: string,
 ): void {
   if (options?.level === ValidationLevel.SchemaOnly) return;
-  structuralErrors(() =>
-    buildRootDocument(
-      metadata,
-      (version ?? metadata.version ?? "0.4") as
-        | "0.4"
-        | "0.5"
-        | "0.6"
-        | "0.9.dev1",
-      false,
-    ),
-  );
+  const tag = version ?? metadata.version ?? "0.4";
+  const target = (isV06Version(tag) ? "0.6" : tag) as
+    | "0.4"
+    | "0.5"
+    | "0.6"
+    | "0.9.dev1";
+  // The axis counts the schema checks on read, then the rule table, in one
+  // error.
+  const problems: Problem[] = [];
+  for (const check of [
+    () => validateAxisCount(metadata, target),
+    () => validateSpatialAxisOrder(metadata, target),
+    () => buildRootDocument(metadata, target, false),
+  ]) {
+    try {
+      check();
+    } catch (error) {
+      if (!(error instanceof ProblemsError)) throw error;
+      problems.push(...error.problems);
+    }
+  }
+  if (problems.length > 0) throw fromProblems(problems);
 }
 
 /**

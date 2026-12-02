@@ -87,22 +87,6 @@ export function buildV06MultiscalesEntry(
     metadata.coordinateTransformations &&
     metadata.coordinateTransformations.length > 0
   ) {
-    // From 0.6 a transform on the multiscales entry maps between two named
-    // coordinate systems, and the schema requires both `input` and `output`
-    // to name one. Serializing whatever the model holds would produce a store
-    // the validated reader rejects.
-    metadata.coordinateTransformations.forEach((transform, index) => {
-      for (const side of ["input", "output"] as const) {
-        if (transform[side]?.name === undefined) {
-          throw new Error(
-            `multiscales coordinateTransformations[${index}] ` +
-              `(${transform.type}) names no ${side} coordinate system; ` +
-              "OME-Zarr 0.6 requires every multiscale-level transformation " +
-              "to name both its input and its output coordinate system",
-          );
-        }
-      }
-    });
     entry.coordinateTransformations = metadata.coordinateTransformations.map(
       serializeV06Transform,
     );

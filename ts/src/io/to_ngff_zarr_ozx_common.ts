@@ -87,9 +87,26 @@ function axisViews(
  * here. The other axis rules are in the table.
  * ponytail: the counts duplicate the schema until the writers check it, as
  * the Python writer would need jsonschema as a core dependency.
+ *
+ * From 0.6 a transform on the multiscales entry maps between two named
+ * coordinate systems, and the schema requires both `input` and `output` to
+ * name one, so a transform without them is refused here too.
  */
 function gateAxisModel(metadata: MetadataInterface, version: string): void {
   gateAxisViews(axisViews(metadata, version), version);
+  if (version !== "0.6" && version !== "0.9.dev1") return;
+  (metadata.coordinateTransformations ?? []).forEach((transform, index) => {
+    for (const side of ["input", "output"] as const) {
+      if (transform[side]?.name === undefined) {
+        throw new Error(
+          `multiscales coordinateTransformations[${index}] ` +
+            `(${transform.type}) names no ${side} coordinate system; ` +
+            "OME-Zarr 0.6 requires every multiscale-level transformation " +
+            "to name both its input and its output coordinate system",
+        );
+      }
+    }
+  });
 }
 
 /** Apply the axis counts of `version` to each `{ location, axes }` view. */

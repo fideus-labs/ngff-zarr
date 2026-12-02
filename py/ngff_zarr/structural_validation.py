@@ -63,6 +63,7 @@ unchanged in signature, until the structural API is removed.
 
 from __future__ import annotations
 
+import re
 import warnings
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -134,6 +135,8 @@ class ValidateOptions:
 
 #: The structural rule each code of the rule table carries on, where one does.
 _RULE_OF_CODE = {
+    "axis-count": SpecRule.AXIS_COUNT,
+    "axis-order": SpecRule.AXIS_ORDER,
     "NGFF-AX-001": SpecRule.AXIS_NAMES_UNIQUE,
     "NGFF-AX-002": SpecRule.AXIS_ORDER,
     "NGFF-AX-003": SpecRule.AXIS_TYPE,
@@ -146,15 +149,13 @@ _RULE_OF_CODE = {
     "NGFF-OM-001": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
     "NGFF-OM-003": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
     "NZ-AX-001": SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS,
+    "NGFF-PL-004": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-005": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-006": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-032": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-WL-008": SpecRule.WELL_ACQUISITION_MISSING,
+    "NGFF-WL-009": SpecRule.WELL_ACQUISITION_MISSING,
 }
-
-
-def _rule_of(code: str) -> SpecRule | None:
-    if code.startswith("NGFF-PL-"):
-        return SpecRule.PLATE_ROW_INDEX_CONSISTENCY
-    if code.startswith("NGFF-WL-"):
-        return SpecRule.WELL_ACQUISITION_MISSING
-    return _RULE_OF_CODE.get(code)
 
 
 class ValidationError(_ProblemsError):
@@ -180,13 +181,23 @@ class ValidationError(_ProblemsError):
         self.message = message
         self.location = location
         where = f"{location}: " if location else ""
-        super().__init__(problems or [Problem(str(rule), where + message)])
+        code = getattr(rule, "value", str(rule))
+        super().__init__(problems or [Problem(code, where + message)])
 
     @classmethod
     def _of(cls, problems: list[Problem]) -> ValidationError:
-        rule = next(filter(None, (_rule_of(p.code) for p in problems)), None)
+        # ``rule`` and ``location`` come from the first problem with a
+        # structural rule; each problem's message starts with the location of
+        # its node.
+        first = next((p for p in problems if p.code in _RULE_OF_CODE), None)
+        found = first and re.match(r"(\S+): ", first.message)
         message = "\n".join(str(problem) for problem in problems)
-        return cls(rule, message, problems=problems)
+        return cls(
+            first and _RULE_OF_CODE[first.code],
+            message,
+            found[1] if found else None,
+            problems,
+        )
 
     def __str__(self) -> str:
         if self.rule is None:
@@ -305,11 +316,25 @@ def validate_structural(
     _deprecated("validate_structural", "validate the attributes with validate()")
     if _checks_nothing(options):
         return
+    from ._supported_versions import is_v06_version
     from .to_ngff_zarr import _multiscales_entry
 
     tag = getattr(version, "value", version) or getattr(metadata, "version", None)
-    with _structural_errors():
-        _multiscales_entry(metadata, str(tag or NgffVersion.V04.value))
+    tag = "0.6" if is_v06_version(tag) else str(tag or NgffVersion.V04.value)
+    # The axis counts the schema checks on read, then the rule table, in one
+    # error.
+    problems = []
+    for check in (validate_axis_count, validate_spatial_axis_order):
+        try:
+            check(metadata, tag)
+        except ValidationError as error:
+            problems += error.problems
+    try:
+        _multiscales_entry(metadata, tag)
+    except _ProblemsError as error:
+        problems += error.problems
+    if problems:
+        raise ValidationError._of(problems)
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
