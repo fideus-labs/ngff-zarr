@@ -570,3 +570,43 @@ def test_extract_omero_metadata_integration_with_multiscales():
     assert channel.window.end == 200.0
     assert channel.window.min == float(np.min(data))
     assert channel.window.max == float(np.max(data))
+
+
+def test_nibabel_image_to_ngff_image_rfc4_orientation_roundtrip(tmp_path):
+    """Test that nibabel anatomical orientations serialize as RFC-4 objects and round-trip."""
+    import json
+
+    from ngff_zarr import from_ome_zarr, to_ome_zarr
+    from ngff_zarr.rfc4 import AnatomicalOrientation
+    from ngff_zarr.rfc4_validation import validate_rfc4_orientation
+
+    data = np.zeros((16, 16, 16), dtype=np.float32)
+    img = nib.Nifti1Image(data, np.eye(4))
+
+    ngff_image = nibabel_image_to_ngff_image(img, add_anatomical_orientation=True)
+    assert ngff_image.axes_orientations is not None
+    for dim in ("x", "y", "z"):
+        assert isinstance(ngff_image.axes_orientations[dim], AnatomicalOrientation)
+        assert ngff_image.axes_orientations[dim].type == "anatomical"
+
+    multiscales = to_multiscales(ngff_image, scale_factors=[2])
+    store_path = tmp_path / "nibabel_rfc4.ome.zarr"
+    to_ome_zarr(store_path, multiscales)
+
+    zarr_meta = json.loads((store_path / "zarr.json").read_text())
+    axes = zarr_meta["attributes"]["ome"]["multiscales"][0]["axes"]
+    validate_rfc4_orientation(axes)
+    for axis in axes:
+        assert isinstance(axis["orientation"], dict)
+        assert axis["orientation"]["type"] == "anatomical"
+
+    read_back = from_ome_zarr(store_path)
+    assert read_back.images[0].axes_orientations == {
+        "x": AnatomicalOrientation(value=AnatomicalOrientationValues.left_to_right),
+        "y": AnatomicalOrientation(
+            value=AnatomicalOrientationValues.posterior_to_anterior
+        ),
+        "z": AnatomicalOrientation(
+            value=AnatomicalOrientationValues.inferior_to_superior
+        ),
+    }
