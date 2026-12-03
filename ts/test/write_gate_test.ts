@@ -11,6 +11,7 @@
 import { test } from "vite-plus/test";
 import { assertEquals, assertStringIncludes, assertThrows } from "./_assert.ts";
 import { buildRootDocument } from "../src/io/to_ngff_zarr_ozx_common.ts";
+import { validate } from "../src/utils/validate.ts";
 import {
   type Axis,
   createScale,
@@ -61,19 +62,24 @@ test("write gate - refuses RFC-3 axis models below 0.9.dev1", () => {
         undefined,
         `${label} should be refused at ${version}`,
       );
-      assertStringIncludes(error.message, "Cannot write OME-Zarr");
-      assertStringIncludes(error.message, "0.9.dev1");
+      // Refused by the axis counts of the writer or the axis rules of the
+      // table.
+      if (!error.message.includes("Cannot write OME-Zarr")) {
+        assertStringIncludes(error.message, "[NGFF-AX-00");
+      }
     }
   }
 });
 
-test("write gate - accepts RFC-3 axis models at 0.9.dev1", () => {
+test("write gate - accepts RFC-3 axis models at 0.9.dev1", async () => {
   for (const [, axes] of RFC3_SHAPES) {
     const attrs = buildRootDocument(buildMetadata(axes), "0.9.dev1")
       .attributes as {
       ome: { version: string };
     };
     assertEquals(attrs.ome.version, "0.9.dev1");
+    // And the validated reader accepts what is written.
+    await validate(attrs);
   }
 });
 
@@ -85,7 +91,7 @@ test("write gate - conventional axes still write at every version", () => {
 });
 
 test("write gate - a non-canonical class order is refused below 0.9.dev1", () => {
-  // Axis order is a spec MUST: the writer refuses what validateStructural
+  // Axis order is a spec MUST: the writer refuses what the validated reader
   // rejects, rather than reporting it and writing anyway.
   const channelLast = buildMetadata([
     { name: "z", type: "space", unit: undefined },
@@ -98,7 +104,7 @@ test("write gate - a non-canonical class order is refused below 0.9.dev1", () =>
       () => buildRootDocument(channelLast, version),
       Error,
     );
-    assertStringIncludes(error.message, "axis-order");
+    assertStringIncludes(error.message, "NGFF-AX-005");
   }
   // RFC-3 lifts the ordering rule, so the same model writes at 0.9.dev1.
   buildRootDocument(channelLast, "0.9.dev1");
@@ -113,7 +119,7 @@ test("write gate - repeated axis names are refused at every version", () => {
       () => buildRootDocument(buildMetadata(axes), version),
       Error,
     );
-    assertStringIncludes(error.message, "Cannot write OME-Zarr");
+    assertStringIncludes(error.message, "NGFF-AX-001");
   }
 });
 
@@ -139,7 +145,7 @@ test("the gate reads the axes the writer serializes", () => {
   assertThrows(
     () => buildRootDocument(metadata, "0.9.dev1"),
     Error,
-    "axis names must be unique",
+    "NGFF-AX-001",
   );
 });
 
@@ -166,11 +172,6 @@ test("the gate skips coordinate systems the target version drops", () => {
 
 // The gate's message bytes are part of the cross-language contract: this
 // literal is pinned identically in `py/test/test_rfc3_axes.py`.
-const CANONICAL_GATE_MESSAGE_REPEATED_NAME =
-  "Cannot write OME-Zarr version=\"0.9.dev1\": Axis name 'z' is repeated; " +
-  "axis names must be unique within a dataset. Axes at multiscales[0].axes: " +
-  "['z'(type='space'), 'z'(type='space'), 'x'(type='space')].";
-
 const CANONICAL_GATE_MESSAGE_AXIS_COUNT =
   'Cannot write OME-Zarr version="0.4": this axis model violates that ' +
   "version's [axis-count] rule. OME-Zarr v0.4, v0.5 and v0.6 require between " +
@@ -181,16 +182,6 @@ const CANONICAL_GATE_MESSAGE_AXIS_COUNT =
   "that adopts RFC-3 (arbitrary axis count, names, types and ordering).";
 
 test("write gate - message bytes match the Python port", () => {
-  const repeated = assertThrows(
-    () =>
-      buildRootDocument(
-        buildMetadata([space("z"), space("z"), space("x")]),
-        "0.9.dev1",
-      ),
-    Error,
-  );
-  assertEquals(repeated.message, CANONICAL_GATE_MESSAGE_REPEATED_NAME);
-
   const sixAxis = assertThrows(
     () =>
       buildRootDocument(
@@ -204,9 +195,8 @@ test("write gate - message bytes match the Python port", () => {
 
 /** The Python port's message for a two-value scale over three axes. */
 const CANONICAL_GATE_MESSAGE_SPAN =
-  "the multiscales coordinateTransformations[0] (scale) gives 2 scale " +
-  "values for the 3 axes it applies to; a transform that does not span its " +
-  "axes cannot be applied by a reader.";
+  "[NGFF-CT-004] multiscales[0].coordinateTransformations: scale gives 2 " +
+  "values for 3 axes";
 
 for (const values of [
   [2.0, 2.0],
@@ -220,7 +210,7 @@ for (const values of [
     const error = assertThrows(
       () => buildRootDocument(metadata, "0.4"),
       Error,
-      "span its axes",
+      "NGFF-CT-004",
     );
     if (values.length === 2) {
       assertEquals(error.message, CANONICAL_GATE_MESSAGE_SPAN);
@@ -234,25 +224,35 @@ test("a dataset-level transform is checked too", () => {
   assertThrows(
     () => buildRootDocument(metadata, "0.4"),
     Error,
-    "dataset '0' coordinateTransformations[0] (scale) gives 2 scale values",
+    "datasets[0].coordinateTransformations: scale gives 2 values for 3 axes",
   );
 });
 
 test("a transform naming a coordinate system spans that system", () => {
-  const metadata = buildMetadata([space("y"), space("x")]);
-  metadata.coordinateSystems = [
-    { name: "intrinsic", axes: metadata.axes },
-    { name: "volume", axes: [space("z"), space("y"), space("x")] },
-  ];
-  metadata.coordinateTransformations = [
-    {
-      type: "scale",
-      scale: [1.0, 1.0, 1.0],
-      input: { name: "volume" },
-      output: { name: "volume" },
-    },
-  ];
-  buildRootDocument(metadata, "0.6");
+  // From 0.6 a transform maps from the intrinsic coordinate system to another
+  // one the entry declares, and its vector has one value per axis of each.
+  const withScale = (scale: number[]) => {
+    const metadata = buildMetadata([space("y"), space("x")]);
+    metadata.coordinateSystems = [
+      { name: "intrinsic", axes: metadata.axes },
+      { name: "moved", axes: [space("y"), space("x")] },
+    ];
+    metadata.coordinateTransformations = [
+      {
+        type: "scale",
+        scale,
+        input: { name: "intrinsic" },
+        output: { name: "moved" },
+      },
+    ];
+    return metadata;
+  };
+  buildRootDocument(withScale([1.0, 1.0]), "0.6");
+  assertThrows(
+    () => buildRootDocument(withScale([1.0, 1.0, 1.0]), "0.6"),
+    Error,
+    "NGFF-CT-015",
+  );
 });
 
 test("the first system spans the axes the writer serializes", () => {
@@ -271,11 +271,7 @@ test("the first system spans the axes the writer serializes", () => {
       output: { name: "intrinsic" },
     },
   ];
-  assertThrows(
-    () => buildRootDocument(metadata, "0.6"),
-    Error,
-    "gives 3 scale values for the 2 axes",
-  );
+  assertThrows(() => buildRootDocument(metadata, "0.6"), Error, "NGFF-CT-015");
 });
 
 test("the browser reader routes a 0.9.dev1 store through the v0.6 reader", async () => {

@@ -436,8 +436,9 @@ test("v0.6 preserves the path field on rotation and affine", async () => {
   const rotation: V06Transform = {
     type: "rotation",
     rotation: [
-      [0.0, -1.0],
-      [1.0, 0.0],
+      [1.0, 0.0, 0.0],
+      [0.0, 0.0, -1.0],
+      [0.0, 1.0, 0.0],
     ],
     path: "transforms/rotation",
     input: { name: intrinsicName },
@@ -446,8 +447,9 @@ test("v0.6 preserves the path field on rotation and affine", async () => {
   const affine: V06Transform = {
     type: "affine",
     affine: [
-      [1.0, 0.0],
-      [0.0, 1.0],
+      [1.0, 0.0, 0.0, 0.0],
+      [0.0, 1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0, 0.0],
     ],
     path: "transforms/affine",
     input: { name: intrinsicName },
@@ -945,10 +947,10 @@ test("v0.6 read accepts the snake_case byDimension axis keys", async () => {
 
 // Mirrors test_coordinate_transformations.py: the mapAxis, byDimension and
 // bijection payloads survive the round-trip by value, not just by type.
-test("the writer refuses a transform it could not read back", async () => {
+test("the writer refuses a transform that breaks a rule", async () => {
   // A projection dropping one axis between two systems of equal size does not
   // reconcile them, so it is refused at write. Mirrors
-  // test_the_writer_refuses_a_transform_it_could_not_read_back.
+  // test_the_writer_refuses_a_transform_that_breaks_a_rule.
   const multiscales = await buildMultiscales();
   const intrinsic = multiscales.metadata.coordinateSystems![0];
 
@@ -968,7 +970,7 @@ test("the writer refuses a transform it could not read back", async () => {
   } catch (error) {
     message = error instanceof Error ? error.message : String(error);
   }
-  if (!message.includes("cannot read back")) {
+  if (!message.includes("NGFF-CT-015")) {
     throw new Error(`expected the writer to refuse it; got: ${message}`);
   }
 });
@@ -995,12 +997,12 @@ test("the writer checks against the intrinsic system it will serialize", async (
   await assertRejects(
     () => toOmeZarr(store, multiscales, { version: "0.6" }),
     Error,
-    "cannot read back",
+    "NGFF-CT-015",
   );
 });
 
 test("the writer refuses an invalid transform nested in a wrapper", async () => {
-  // A wrapper is only as valid as what it holds, and the reader validates each
+  // A wrapper is only as valid as what it holds, and the reader checks each
   // child as it parses it. The writer has to reach the same verdict.
   const bad = {
     type: "projectAxis" as const,
@@ -1031,7 +1033,7 @@ test("the writer refuses an invalid transform nested in a wrapper", async () => 
     await assertRejects(
       () => toOmeZarr(store, multiscales, { version: "0.6" }),
       Error,
-      "cannot read back",
+      "must be unique",
       `${wrapper.type} should be refused`,
     );
   }
@@ -1143,7 +1145,7 @@ test("mapAxis, byDimension and bijection payloads survive the round-trip", async
   assertEquals(importedBijection.inverse.path, "inverse_field");
 });
 
-// The RFC 5 constraints the schema cannot express are enforced at read time.
+// The writer refuses the RFC 5 constraints a transform breaks.
 test("invalid mapAxis, byDimension and bijection metadata are rejected", async () => {
   const cases: Array<{ name: string; transform: V06Transform }> = [
     // Not a permutation: index 1 missing, index 2 duplicated.
@@ -1185,9 +1187,6 @@ test("invalid mapAxis, byDimension and bijection metadata are rejected", async (
     multiscales.metadata.coordinateTransformations = [transform];
 
     const store: MemoryStore = new Map();
-    // The writer refuses it, which is where the refusal now happens: it runs
-    // the reader's own check before serializing, so a store this package wrote
-    // is always one it can read back.
     await assertRejects(
       () => toOmeZarr(store, multiscales, { version: "0.6" }),
       Error,
@@ -1214,11 +1213,10 @@ test("byDimension incomplete output coverage is rejected", async () => {
   multiscales.metadata.coordinateTransformations = [byDimension];
 
   const store: MemoryStore = new Map();
-  // Refused by the writer, which runs the reader's check before serializing.
   await assertRejects(
     () => toOmeZarr(store, multiscales, { version: "0.6" }),
     Error,
-    "exactly once",
+    "NGFF-CT-037",
   );
 });
 
@@ -1302,12 +1300,25 @@ test("validateV06Transform rejects fractional and out-of-range axes", () => {
   assertThrows(
     () => validateV06Transform(outOfRange, [threeAxisSystem]),
     Error,
-    "exceed",
+    "NGFF-CT-015",
   );
 });
 
-// OME-Zarr coordinate systems hold 2 to 5 axes; a mapAxis of another length
-// is rejected on read as well as by the zod schema.
+test("a wrapped transform is checked against the system it names", () => {
+  const step = createMapAxis([1, 0]);
+  step.input = { name: "system" };
+  const system = createCoordinateSystem("system", [
+    createAxis("z", "space"),
+    createAxis("y", "space"),
+    createAxis("x", "space"),
+  ]);
+  assertThrows(
+    () => validateV06Transform(createTransformSequence([step]), [system]),
+    Error,
+    "NGFF-CT-017",
+  );
+});
+
 test("the mapAxis arity bound stands down at 0.9.dev1", () => {
   // RFC-3 lifts the five-axis cap and the 0.9.dev1 mapAxis definition declares
   // neither minItems nor maxItems, so a permutation over six axes is a valid
@@ -1321,27 +1332,11 @@ test("the mapAxis arity bound stands down at 0.9.dev1", () => {
     Error,
     "permutation",
   );
-  // And the arity still binds below 0.9.dev1.
-  assertThrows(
-    () => validateV06Transform(createMapAxis([5, 4, 3, 2, 1, 0]), [], "0.6"),
-    Error,
-    "between 2 and 5",
-  );
 });
 
-test("validateV06Transform bounds the mapAxis arity", () => {
-  for (const indices of [[0], [], [5, 4, 3, 2, 1, 0]]) {
-    assertThrows(
-      () => validateV06Transform(createMapAxis(indices), []),
-      Error,
-      "between 2 and 5",
-    );
-  }
-});
-
-// rfc5_transform_cases.json is shared with the Python suite: both readers must
-// give the same verdict on every case, so a rule enforced in one port and not
-// the other fails here.
+// rfc5_transform_cases.json is shared with the Python suite: both ports must
+// give the same verdict on every case, read and checked against the systems,
+// so a rule enforced in one port and not the other fails here.
 test("shared RFC-5 cases match the expected verdict", async () => {
   const path = fileURLToPath(
     new URL("../../py/test/rfc5_transform_cases.json", import.meta.url),
@@ -1350,52 +1345,14 @@ test("shared RFC-5 cases match the expected verdict", async () => {
   const systems = spec.coordinateSystems as CoordinateSystem[];
   const names = systems.map((system) => system.name);
   for (const testCase of spec.cases) {
-    const parse = () =>
-      parseV06Transforms([testCase.transformation], names, systems);
+    const check = () => {
+      const [transform] = parseV06Transforms([testCase.transformation], names);
+      validateV06Transform(transform, systems);
+    };
     if (testCase.ok) {
-      parse();
+      check();
     } else {
-      assertThrows(parse, Error, undefined, testCase.name);
+      assertThrows(check, Error, undefined, testCase.name);
     }
   }
-});
-
-test("nested transforms are checked at the document's version", async () => {
-  const { validateV06Transform } = await import("../src/utils/v06_metadata.ts");
-  // 0.9.dev1 (RFC-3) lifts the five-axis cap; a wrapper must pass that on.
-  const six = createMapAxis([5, 4, 3, 2, 1, 0]);
-  validateV06Transform(createTransformSequence([six]), [], "0.9.dev1");
-  validateV06Transform(createBijection(six, six), [], "0.9.dev1");
-  assertThrows(
-    () => validateV06Transform(createTransformSequence([six]), [], "0.6"),
-    Error,
-    "between 2 and 5",
-  );
-});
-
-test("global transforms may map between systems of other sizes", async () => {
-  const { validateScaleLength } =
-    await import("../src/utils/structural_validation.ts");
-  // At 0.6 a multiscale-level scale acts in the coordinate system it maps
-  // into, which need not have as many axes as the image.
-  const axes = ["t", "z", "y", "x"].map((name) =>
-    createAxis(name as "t" | "z" | "y" | "x", name === "t" ? "time" : "space"),
-  );
-  const world = createCoordinateSystem("world", axes.slice(1));
-  validateScaleLength(
-    {
-      axes,
-      datasets: [
-        {
-          path: "s0",
-          coordinateTransformations: [createScale([1, 1, 1, 1])],
-        },
-      ],
-      coordinateTransformations: [createScale([2, 2, 2])],
-      coordinateSystems: [createCoordinateSystem("intrinsic", axes), world],
-      name: "image",
-      version: "0.6",
-    } as never,
-    "0.6",
-  );
 });

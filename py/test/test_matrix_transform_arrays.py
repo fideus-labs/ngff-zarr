@@ -563,3 +563,24 @@ def test_itk_conversion_points_a_path_only_matrix_to_the_reader():
 
     with pytest.raises(ValueError, match="from_ome_zarr loads them"):
         nz.ngff_transform_to_itk_transform(transform, ["z", "y", "x"])
+
+
+def test_a_stored_rotation_is_checked_when_validating(tmp_path):
+    store = tmp_path / "image.ome.zarr"
+    nz.to_ome_zarr(
+        str(store), _multiscales([Rotation(rotation=ROTATION, name="t")]), version="0.6"
+    )
+    (written,) = _written_transforms(store)
+    write_matrix_arrays(str(store), {written["path"]: 2 * np.asarray(ROTATION)})
+
+    with pytest.raises(nz.ValidationError, match="NGFF-CT-027"):
+        nz.from_ome_zarr(str(store), validate=True)
+
+    # An empty inline matrix is the one the array holds.
+    root = json.loads((store / "zarr.json").read_text())
+    root.pop("consolidated_metadata", None)
+    entry = root["attributes"]["ome"]["multiscales"][0]
+    entry["coordinateTransformations"][0]["rotation"] = []
+    (store / "zarr.json").write_text(json.dumps(root))
+    with pytest.raises(nz.ValidationError, match="NGFF-CT-027"):
+        nz.from_ome_zarr(str(store), validate=True)

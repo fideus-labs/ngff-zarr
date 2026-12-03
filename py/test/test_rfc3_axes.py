@@ -153,7 +153,7 @@ def test_rfc3_round_trip_preserves_axis_order(tmp_path, label, axes, shape):
     # these shapes at 0.4/0.5/0.6 is refused by the write gate (asserted below).
     out = str(tmp_path / f"{label}-out.ome.zarr")
     to_ome_zarr(out, multiscales, version="0.9.dev1")
-    multiscales_out = from_ome_zarr(out, validate=False)
+    multiscales_out = from_ome_zarr(out, validate=True)
     image_out = multiscales_out.images[0]
 
     assert tuple(image_out.dims) == dims_in
@@ -164,12 +164,13 @@ def test_rfc3_round_trip_preserves_axis_order(tmp_path, label, axes, shape):
 @pytest.mark.parametrize("version", ["0.4", "0.5", "0.6"])
 @pytest.mark.parametrize("label, axes, shape", _RFC3_SHAPES, ids=lambda v: v)
 def test_rfc3_write_is_refused_below_v09dev1(tmp_path, label, axes, shape, version):
-    """Serializing an RFC-3 axis model to a pre-0.9.dev1 version is refused."""
+    """Serializing an RFC-3 axis model to a pre-0.9.dev1 version is refused,
+    by the axis counts of the writer or by the axis rules of the table."""
     src = _write_v04(tmp_path / f"{label}-{version}-src.ome.zarr", axes, shape)
     multiscales = from_ome_zarr(src, validate=False)
 
     out = str(tmp_path / f"{label}-{version}-out.ome.zarr")
-    with pytest.raises(ValueError, match="Cannot write OME-Zarr"):
+    with pytest.raises(ValueError, match="Cannot write OME-Zarr|NGFF-AX-00"):
         to_ome_zarr(out, multiscales, version=version)
 
 
@@ -180,7 +181,7 @@ def test_channel_last_write_is_refused_below_v09dev1(tmp_path, version):
 
     ``(z, y, x, c)`` satisfies every other axis rule: 4 axes, one channel, and
     the space names are the ``(z, y, x)`` suffix. Only the class ordering is
-    wrong, so this reaches ``validate_axis_order`` and nothing else.
+    wrong, so this breaks NGFF-AX-005 and nothing else.
     """
     axes = [{"name": n, "type": "space"} for n in "zyx"]
     axes.append({"name": "c", "type": "channel"})
@@ -188,7 +189,7 @@ def test_channel_last_write_is_refused_below_v09dev1(tmp_path, version):
     multiscales = from_ome_zarr(src, validate=False)
 
     out = str(tmp_path / f"cl-{version}-out.ome.zarr")
-    with pytest.raises(ValueError, match="axis-order"):
+    with pytest.raises(ValueError, match="NGFF-AX-005"):
         to_ome_zarr(out, multiscales, version=version)
 
     # RFC-3 lifts the ordering rule, so the same model writes at 0.9.dev1.
@@ -212,14 +213,8 @@ def test_conventional_axes_write_at_every_version(tmp_path, version):
     assert np.array_equal(np.asarray(image_out.data), _ramp((2, 3, 4)))
 
 
-# The gate's message bytes are part of the cross-language contract: these
-# literals are pinned identically in ``ts/test/write_gate_test.ts``.
-CANONICAL_GATE_MESSAGE_REPEATED_NAME = (
-    "Cannot write OME-Zarr version=\"0.9.dev1\": Axis name 'z' is repeated; "
-    "axis names must be unique within a dataset. Axes at multiscales[0].axes: "
-    "['z'(type='space'), 'z'(type='space'), 'x'(type='space')]."
-)
-
+# The gate's message bytes are part of the cross-language contract: this
+# literal is pinned identically in ``ts/test/write_gate_test.ts``.
 CANONICAL_GATE_MESSAGE_AXIS_COUNT = (
     'Cannot write OME-Zarr version="0.4": this axis model violates that '
     "version's [axis-count] rule. OME-Zarr v0.4, v0.5 and v0.6 require between "
@@ -250,10 +245,6 @@ def _flat_metadata(names):
 def test_gate_message_bytes_match_the_typescript_port():
     """The refusal text is part of the contract, not an implementation detail."""
     from ngff_zarr.to_ngff_zarr import _gate_axis_model
-
-    with pytest.raises(ValueError) as exc_info:
-        _gate_axis_model(_flat_metadata(["z", "z", "x"]), "0.9.dev1")
-    assert str(exc_info.value) == CANONICAL_GATE_MESSAGE_REPEATED_NAME
 
     with pytest.raises(ValueError) as exc_info:
         _gate_axis_model(_flat_metadata(list("abcdef")), "0.4")

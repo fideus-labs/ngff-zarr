@@ -71,3 +71,14 @@ def test_a_non_string_value_takes_the_documented_error_path(value):
     ]
     with pytest.raises(ValidationError, match="Invalid orientation value"):
         validate_rfc4_orientation(axes)
+
+
+def test_every_value_reads_a_to_b_and_its_inverse_is_a_value():
+    # The NZ-AX-001 rule finds a value and its inverse by their two ends.
+    values = {member.value for member in AnatomicalOrientationValues}
+    for value in values:
+        start, end = value.split("-to-")
+        assert start, value
+        assert end, value
+        assert start != end, value
+        assert f"{end}-to-{start}" in values, value

@@ -25,10 +25,6 @@ import { NgffImage } from "../types/ngff_image.ts";
 import type { AxesType, AxisUnit, SupportedDims } from "../types/units.ts";
 import { parseOmero } from "./parse_metadata.ts";
 import type { MemoryStore } from "../io/from_ngff_zarr.ts";
-import {
-  validateStructural,
-  ValidationLevel,
-} from "./structural_validation.ts";
 import type { AnatomicalOrientation } from "../types/rfc4.ts";
 import { AnatomicalOrientationValues } from "../types/rfc4.ts";
 
@@ -104,29 +100,6 @@ function extractOrientationsFromAxes(
   }
 
   return hasOrientation ? orientations : undefined;
-}
-
-/**
- * Return whether an OME-Zarr spec version string is `0.4` or newer.
- *
- * The dotted version is compared component-wise as integers, so multi-digit
- * minor versions order correctly: `"0.10"` is newer than `"0.4"`, not older.
- * A plain `Number.parseFloat("0.10")` would yield `0.1` and wrongly drop v0.10+
- * metadata from structural validation. This mirrors the Python port's
- * `packaging.version.parse(version) >= packaging.version.parse("0.4")` gate.
- *
- * Returns `false` for an unparsable version (leading component not a number),
- * matching the prior `Number.isNaN` guard that skipped validation in that case.
- */
-function isSpecVersionAtLeastV04(version: string): boolean {
-  const [major, minor = 0] = version
-    .split(".")
-    .map((part) => Number.parseInt(part, 10));
-  if (Number.isNaN(major)) {
-    return false;
-  }
-  // A NaN minor (e.g. "0.x") fails `minor >= 4`, so it needs no separate guard.
-  return major > 0 || (major === 0 && minor >= 4);
 }
 
 /**
@@ -456,21 +429,6 @@ export async function fromZarrAttrsV04(
       : {}),
   };
 
-  // Strict structural validation of the parsed metadata, layered after the
-  // schema pass and RFC 4 dict check above. The structural rules encode the
-  // v0.4+ metadata model (typed axes and per-dataset coordinate
-  // transformations); the legacy v0.1-0.3 layouts predate it, so the rules are
-  // scoped to v0.4 and newer.
-  if (validate) {
-    if (isSpecVersionAtLeastV04(metadata.version)) {
-      validateStructural(
-        metadata,
-        { level: ValidationLevel.Strict },
-        metadata.version,
-      );
-    }
-  }
-
   return { metadata, images };
 }
 
@@ -540,16 +498,13 @@ export async function fromZarrAttrsV05(
 export async function fromZarrAttrsV06(
   rootAttrs: Record<string, unknown>,
   store: MemoryStore | zarr.FetchStore | zarr.Readable,
-  validate = false,
+  // A validated read checks the document with `validate` (`utils/validate.ts`)
+  // first; the parser keeps the argument for its callers.
+  _validate = false,
 ): Promise<FromZarrAttrsResult> {
   // v0.6 wraps the multiscales under the "ome" key; tolerate a root-level
   // layout for symmetry with the v0.5 reader.
   const omeData = rootAttrs.ome as Record<string, unknown> | undefined;
-  // v0.6 and 0.9.dev1 share this reader; the group-level `version` says which.
-  const declaredVersion =
-    (omeData?.version as string | undefined) ??
-    (rootAttrs.version as string | undefined) ??
-    "0.6";
   let entry: Record<string, unknown>;
   let omeroRaw: unknown;
   if (omeData && "multiscales" in omeData) {
@@ -585,7 +540,26 @@ export async function fromZarrAttrsV06(
     );
   }
 
-  const coordinateSystems: CoordinateSystem[] = coordinateSystemsRaw.map(
+  // The intrinsic coordinate system is the one the datasets map to. It goes
+  // first, where the in-memory model and the writer keep it.
+  const storedDatasets = Array.isArray(entry.datasets) ? entry.datasets : [];
+  const firstTransform = (
+    storedDatasets[0] as { coordinateTransformations?: unknown[] } | undefined
+  )?.coordinateTransformations?.[0] as
+    | { output?: { name?: unknown } }
+    | undefined;
+  const intrinsicIndex = Math.max(
+    0,
+    coordinateSystemsRaw.findIndex(
+      (cs) => cs.name === firstTransform?.output?.name,
+    ),
+  );
+  const orderedRaw = [
+    coordinateSystemsRaw[intrinsicIndex],
+    ...coordinateSystemsRaw.filter((_, index) => index !== intrinsicIndex),
+  ];
+
+  const coordinateSystems: CoordinateSystem[] = orderedRaw.map(
     (cs, csIndex) => {
       // Guard the untrusted-input boundary: a missing/non-array `axes` would
       // otherwise surface as a generic `.map` TypeError rather than a clear
@@ -621,10 +595,10 @@ export async function fromZarrAttrsV06(
   );
   const coordinateSystemNames = coordinateSystems.map((cs) => cs.name);
 
-  // The intrinsic coordinate system (the first one) backs the multiscale image
-  // dimensions, units, and anatomical orientations.
+  // The intrinsic coordinate system backs the multiscale image dimensions,
+  // units, and anatomical orientations.
   const intrinsic = coordinateSystems[0];
-  const intrinsicRawAxes = coordinateSystemsRaw[0].axes as Array<
+  const intrinsicRawAxes = orderedRaw[0].axes as Array<
     Record<string, unknown> | string
   >;
   const dims = intrinsic.axes.map((axis) => String(axis.name));
@@ -678,8 +652,6 @@ export async function fromZarrAttrsV06(
       const parsed = parseV06Transforms(
         dataset.coordinateTransformations as Array<Record<string, unknown>>,
         coordinateSystemNames,
-        coordinateSystems,
-        declaredVersion,
       );
       const extracted = extractScaleTranslation(parsed, dims);
       scaleValues = extracted.scale;
@@ -730,8 +702,6 @@ export async function fromZarrAttrsV06(
         root,
       ),
       coordinateSystemNames,
-      coordinateSystems,
-      declaredVersion,
     );
   }
 
@@ -760,25 +730,6 @@ export async function fromZarrAttrsV06(
         }
       : {}),
   };
-
-  // Run the structural pass against the normalized metadata (axes + per-dataset
-  // scale/translation), matching the v0.4/v0.5 readers. The metadata is
-  // reconstructed into the same shape, so the same rules apply. Full RFC-5 wire
-  // validation (coordinate-system graphs, arbitrary transform chains) remains
-  // deferred.
-  //
-  // The declared version is what decides whether the axis rules apply: it
-  // selects the RFC-3 axis model at 0.9.dev1 and the `array` coordinate-system
-  // arm of the v0.6 axes schema. Validating without it enforces the v0.4 caps
-  // on every store, so a document this port's own writer emits is refused on
-  // the way back in.
-  if (validate) {
-    validateStructural(
-      metadata,
-      { level: ValidationLevel.Strict },
-      declaredVersion,
-    );
-  }
 
   return { metadata, images };
 }

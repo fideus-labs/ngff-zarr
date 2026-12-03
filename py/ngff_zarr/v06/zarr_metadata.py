@@ -24,7 +24,7 @@ __all__ = [
 ]
 
 from abc import ABC
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Literal, Union
 
 from .._store_types import StoreLike
@@ -82,29 +82,6 @@ class CoordinateSystemIdentifier:
     path: str | None = None
     name: str | None = None
 
-    def axis_count(
-        self, coordinateSystems: list[CoordinateSystem] | None
-    ) -> int | None:
-        """Number of axes of the referenced coordinate system, when resolvable.
-
-        Returns ``None`` when this identifier names no system in
-        ``coordinateSystems``, as for the wrapped transforms that omit
-        ``input`` and ``output``.
-        """
-        if self.name is None or not coordinateSystems:
-            return None
-        for coordinate_system in coordinateSystems:
-            if coordinate_system.name == self.name:
-                return len(coordinate_system.axes)
-        return None
-
-
-def _resolved_axis_count(
-    identifier: CoordinateSystemIdentifier | None,
-    coordinateSystems: list[CoordinateSystem] | None,
-) -> int | None:
-    return None if identifier is None else identifier.axis_count(coordinateSystems)
-
 
 def _require_keys(data: dict, keys: tuple[str, ...], context: str) -> None:
     """Reject a transformation payload that omits a required field."""
@@ -131,35 +108,19 @@ class BaseTransform(ABC):  # noqa: B024
     type: str | None = None
 
     def to_dict(self) -> dict:
-        from dataclasses import asdict
-
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict) -> "BaseTransform":
         return cls(**data)
 
-    def validate(  # noqa: B027
+    def validate(
         self,
         coordinateSystems: list[CoordinateSystem] | None = None,
         version: object | None = None,
     ) -> None:
-        """Check this transform's RFC-5 constraints.
-
-        Constraints that follow from the parameters alone are enforced by
-        ``__post_init__``, so an invalid instance cannot be constructed;
-        this method checks them again, which covers instances mutated after
-        construction. Constraints against the ``input`` and ``output``
-        coordinate systems run when those resolve in ``coordinateSystems``
-        and are skipped otherwise. Raises ``ValueError`` on the first
-        violation.
-
-        ``version`` selects the bounds a version-dependent rule applies; a
-        rule that holds at every version ignores it.
-
-        Transform types without constraints beyond their field types, such
-        as ``Scale`` or ``Identity``, inherit this no-op deliberately.
-        """
+        """Check this transform against the rules; see :func:`validate_transform`."""
+        validate_transform(self, coordinateSystems, version)
 
 
 @dataclass(kw_only=True)
@@ -231,40 +192,6 @@ class MapAxis(BaseTransform):
                 f"input axis index exactly once; got {indices}"
             )
 
-    def validate(
-        self,
-        coordinateSystems: list[CoordinateSystem] | None = None,
-        version: object | None = None,
-    ) -> None:
-        from ..structural_validation import is_rfc3_axis_model_allowed
-
-        self._check_intrinsic()
-        # The 2-to-5 arity mirrors the minItems and maxItems the 0.4 through
-        # 0.6 schemas set, and follows from their five-axis cap. RFC-3 lifts
-        # that cap at 0.9.dev1, whose mapAxis definition sets neither bound, so
-        # a permutation over six axes is valid there and the check stands down.
-        # It cannot live in __post_init__, which has no version to consult.
-        if not is_rfc3_axis_model_allowed(version) and not (
-            2 <= len(self.mapAxis) <= 5
-        ):
-            raise ValueError(
-                "mapAxis must hold between 2 and 5 indices, one per axis "
-                f"of the coordinate systems it permutes; got {self.mapAxis}"
-            )
-        for identifier in (self.input, self.output):
-            count = _resolved_axis_count(identifier, coordinateSystems)
-            if count is not None and count != len(self.mapAxis):
-                raise ValueError(
-                    f"mapAxis length {len(self.mapAxis)} does not match the "
-                    f"{count} axes of coordinate system '{identifier.name}'"
-                )
-
-
-#: The ``maxItems`` the schema sets on ``droppedInputs`` and ``createdOutputs``.
-#: Its companion ``maximum: 4`` is not mirrored: an index is bounded by the
-#: coordinate system it points into, which ``validate`` checks.
-_PROJECT_AXIS_MAX_OPERATIONS = 3
-
 
 @dataclass(kw_only=True)
 class ProjectAxis(BaseTransform):
@@ -302,61 +229,6 @@ class ProjectAxis(BaseTransform):
                 )
             if len(set(indices)) != len(indices):
                 raise ValueError(f"{field_name} indices must be unique; got {indices}")
-            if len(indices) > _PROJECT_AXIS_MAX_OPERATIONS:
-                raise ValueError(
-                    f"{field_name} may name at most "
-                    f"{_PROJECT_AXIS_MAX_OPERATIONS} axes; got {indices}"
-                )
-
-    def validate(
-        self,
-        coordinateSystems: list[CoordinateSystem] | None = None,
-        version: object | None = None,  # noqa: ARG002 - no version-dependent rule
-    ) -> None:
-        self._check_intrinsic()
-        dropped = self.droppedInputs or []
-        created = self.createdOutputs or []
-        input_count = _resolved_axis_count(self.input, coordinateSystems)
-        output_count = _resolved_axis_count(self.output, coordinateSystems)
-
-        if input_count is not None:
-            if len(dropped) > input_count:
-                raise ValueError(
-                    f"projectAxis drops {len(dropped)} axes, more than the "
-                    f"{input_count} axes of coordinate system "
-                    f"'{self.input.name}'"
-                )
-            beyond = [index for index in dropped if index >= input_count]
-            if beyond:
-                raise ValueError(
-                    f"droppedInputs indices {beyond} are beyond the "
-                    f"{input_count} axes of coordinate system "
-                    f"'{self.input.name}'"
-                )
-
-        if output_count is not None:
-            if len(created) > output_count:
-                raise ValueError(
-                    f"projectAxis creates {len(created)} axes, more than the "
-                    f"{output_count} axes of coordinate system "
-                    f"'{self.output.name}'"
-                )
-            beyond = [index for index in created if index >= output_count]
-            if beyond:
-                raise ValueError(
-                    f"createdOutputs indices {beyond} are beyond the "
-                    f"{output_count} axes of coordinate system "
-                    f"'{self.output.name}'"
-                )
-
-        if input_count is not None and output_count is not None:
-            expected = input_count - len(dropped) + len(created)
-            if expected != output_count:
-                raise ValueError(
-                    f"projectAxis maps {input_count} input axes to {expected} "
-                    f"output axes, but coordinate system '{self.output.name}' "
-                    f"declares {output_count}"
-                )
 
 
 Transform = Union[
@@ -487,36 +359,6 @@ class ByDimension(BaseTransform):
             axes.update(item.outputAxes)
         return axes
 
-    def validate(
-        self,
-        coordinateSystems: list[CoordinateSystem] | None = None,
-        version: object | None = None,
-    ) -> None:
-        for item in self.transformations:
-            item._check_intrinsic()
-            # A wrapper passes the version down: a mapAxis nested here obeys
-            # the bounds of the document's version, not of v0.6.
-            item.transformation.validate(coordinateSystems, version)
-        self._check_intrinsic()
-        input_count = _resolved_axis_count(self.input, coordinateSystems)
-        if input_count is not None:
-            for item in self.transformations:
-                if any(axis >= input_count for axis in item.inputAxes):
-                    raise ValueError(
-                        f"byDimension input axes {item.inputAxes} exceed the "
-                        f"{input_count} axes of coordinate system "
-                        f"'{self.input.name}'"
-                    )
-        output_count = _resolved_axis_count(self.output, coordinateSystems)
-        if output_count is not None:
-            produced = self.produced_outputAxes
-            if produced != set(range(output_count)):
-                raise ValueError(
-                    "byDimension items must cover every output axis exactly "
-                    f"once; coordinate system '{self.output.name}' has "
-                    f"{output_count} axes but the items produce {sorted(produced)}"
-                )
-
     @classmethod
     def from_dict(
         cls,
@@ -541,26 +383,6 @@ class Bijection(BaseTransform):
     inverse: Transform
     type: str = "bijection"
 
-    def validate(
-        self,
-        coordinateSystems: list[CoordinateSystem] | None = None,
-        version: object | None = None,
-    ) -> None:
-        # A wrapper passes the version down, as byDimension does.
-        self.forward.validate(coordinateSystems, version)
-        self.inverse.validate(coordinateSystems, version)
-        input_count = _resolved_axis_count(self.input, coordinateSystems)
-        output_count = _resolved_axis_count(self.output, coordinateSystems)
-        if (
-            input_count is not None
-            and output_count is not None
-            and input_count != output_count
-        ):
-            raise ValueError(
-                "bijection input and output coordinate systems must have the "
-                f"same dimensionality; got {input_count} and {output_count}"
-            )
-
     @classmethod
     def from_dict(
         cls,
@@ -581,14 +403,6 @@ class TransformSequence(BaseTransform):
     name: str | None = "transformSequence"
     type: str = "sequence"
 
-    def validate(
-        self,
-        coordinateSystems: list[CoordinateSystem] | None = None,
-        version: object | None = None,
-    ) -> None:
-        for transformation in self.transformations:
-            transformation.validate(coordinateSystems, version)
-
 
 def _coordinate_system_named(
     coordinate_systems: list[CoordinateSystem], name: str | None
@@ -603,18 +417,51 @@ def _coordinate_system_named(
     )
 
 
+def _referenced_names(node) -> set:
+    """The coordinate systems a serialized transformation names, including
+    those its wrapped transformations name."""
+    if isinstance(node, list):
+        return set().union(*map(_referenced_names, node))
+    if not isinstance(node, dict):
+        return set()
+    names = {
+        node[side].get("name")
+        for side in ("input", "output")
+        if isinstance(node.get(side), dict)
+    }
+    return names.union(*map(_referenced_names, node.values()))
+
+
 def validate_transform(
     transformation: Transform,
     coordinateSystems: list[CoordinateSystem] | None = None,
     version: object | None = None,
+    fields: dict | None = None,
 ) -> None:
-    """Check a transform's RFC-5 constraints; see ``BaseTransform.validate``.
+    """Check a transform against the rules of ``ngff_zarr.rules``: its
+    parameters, and their counts against the axes of the ``input`` and
+    ``output`` coordinate systems when those resolve in ``coordinateSystems``,
+    and against the header of each field image ``fields`` holds by path.
 
-    Constraints that follow from the parameters alone hold by construction.
-    This also checks the ones that need the ``input`` and ``output``
-    coordinate systems, when those resolve in ``coordinateSystems``.
+    The transform is read back first, so one changed after it was built meets
+    its own constraints again (a ``mapAxis`` that is a permutation).
+
+    Raises :class:`~ngff_zarr.validate.ValidationError` for a rule, and
+    ``ValueError`` for a constraint of the transform's own.
     """
-    transformation.validate(coordinateSystems, version)
+    from ..to_ngff_zarr import _remove_none_values
+    from ..validate import check_rules
+
+    serialized = _remove_none_values(transformation.to_dict())
+    names = _referenced_names(serialized)
+    systems = [system for system in coordinateSystems or [] if system.name in names]
+    Metadata._parse_transforms([serialized], systems)
+    document = {
+        "coordinateSystems": [_remove_none_values(asdict(s)) for s in systems],
+        "coordinateTransformations": [serialized],
+        "fields": fields or {},
+    }
+    check_rules(document, str(getattr(version, "value", version) or "0.6"))
 
 
 @dataclass
@@ -1101,7 +948,6 @@ class Metadata:
             # every type.
             if transform.get("name") is not None:
                 transformation.name = transform["name"]
-            validate_transform(transformation, coordinateSystems, version)
             parsed_transforms.append(transformation)
 
         return parsed_transforms

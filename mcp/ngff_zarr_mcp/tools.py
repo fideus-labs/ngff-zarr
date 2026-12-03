@@ -11,13 +11,13 @@ from pathlib import Path
 
 from ngff_zarr import (  # type: ignore[import-untyped]
     Methods,
+    ValidationError,
     cli_input_to_ngff_image,
     detect_cli_io_backend,
     from_ome_zarr,
     to_multiscales,
     to_ome_zarr,
 )
-from ngff_zarr import validate as validate_ngff
 
 from .models import (
     ConversionOptions,
@@ -363,10 +363,9 @@ async def validate_ome_zarr(store_path: str) -> ValidationResult:
                     valid=False, version=None, errors=errors, warnings=warnings
                 )
 
-        # Try to load as NGFF
+        # Load as NGFF, checking the metadata against the specification
         try:
-            # Use store_path directly - from_ome_zarr can handle strings
-            multiscales = from_ome_zarr(store_path)
+            multiscales = from_ome_zarr(store_path, validate=True)
 
             # Basic validation checks
             if len(multiscales.images) == 0:
@@ -380,22 +379,15 @@ async def validate_ome_zarr(store_path: str) -> ValidationResult:
                     warnings.append(f"Scale {i} has empty data")
 
             # Determine version from the root metadata documents
-            root_attrs: dict = {}
             try:
-                root_attrs = read_root_attrs(store_path)
-                detected = detect_ome_zarr_version(root_attrs)
+                detected = detect_ome_zarr_version(read_root_attrs(store_path))
                 if detected is not None:
                     version = detected
             except Exception:
                 version = "0.4"  # Default assumption
 
-            # Try ngff-zarr schema validation if available. ngff_zarr.validate
-            # expects the parsed NGFF metadata dict, not a store path.
-            try:
-                validate_ngff(root_attrs, version=version or "0.4")
-            except Exception as validation_error:
-                warnings.append(f"NGFF validation warning: {str(validation_error)}")
-
+        except ValidationError as invalid:
+            errors.extend(str(problem) for problem in invalid.problems)
         except Exception as e:
             errors.append(f"Failed to load as NGFF: {str(e)}")
 

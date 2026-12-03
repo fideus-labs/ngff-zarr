@@ -221,22 +221,27 @@ transformations (the `Displacements` and `Coordinates` types) that reference suc
 a field from a registered image. Like the other v0.6 transforms, they round-trip
 through reading and writing.
 
-A typed component axis says what the channels are; it does not say between which
-coordinate systems the field maps, so nothing can apply it. `declareFieldTransform`
-adds that entry, validated:
+A typed component axis says what the channels are; the transformation that
+applies the field belongs to the image it moves, from that image's intrinsic
+coordinate system. `declareFieldTransform` adds that entry, checked:
 
 ```typescript
 import { declareFieldTransform } from "@fideus-labs/ngff-zarr";
 
-// The standalone store -- the artifact a registration emits: the field maps a
-// spatial coordinate system onto itself through its own level-0 array.
-const declared = declareFieldTransform(multiscales);
-await toOmeZarr("displacement.ome.zarr", declared, { version: "0.6" });
+// `image` declares an "intrinsic" and a "moving" system of the same axes; the
+// field is the multiscale image group at "displacement_field".
+const declared = declareFieldTransform(image, {
+  path: "displacement_field",
+  inputSystem: "intrinsic",
+  outputSystem: "moving",
+});
+await toOmeZarr("warped.ome.zarr", declared, {
+  version: "0.6",
+  overwrite: false,
+});
 ```
 
-For a field written beside the image it displaces, declare the entry on the
-image's multiscales instead, with `path` naming the field's array and
-`inputSystem`/`outputSystem` referencing the image's own coordinate systems.
+Write the field group first, then the image with `overwrite: false`.
 
 See [RFC-5: Coordinate Systems and Transformations](./rfc5.md) for the full
 transformation model, including how to write an image and its transformation

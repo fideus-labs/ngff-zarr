@@ -310,29 +310,6 @@ def test_version_is_supported():
     assert NgffVersion.LATEST is NgffVersion.V06
 
 
-@pytest.mark.parametrize(
-    "version, accepted",
-    [("0.4", False), ("0.5", False), ("0.6", False), ("0.9.dev1", True)],
-)
-def test_validate_structural_is_version_aware(version, accepted):
-    """The axis rules are inert only at 0.9.dev1.
-
-    The conformance driver depends on this: validating an RFC-3 dataset at a
-    pre-0.9.dev1 version would report every case as a failure.
-    """
-    from ngff_zarr.structural_validation import ValidationError, validate_structural
-
-    metadata = _metadata(
-        [CoordinateSystem("intrinsic", [_axis(n) for n in "abcdef"])]
-    ).to_version("0.4")
-
-    if accepted:
-        validate_structural(metadata, version=version)
-    else:
-        with pytest.raises(ValidationError):
-            validate_structural(metadata, version=version)
-
-
 @pytest.mark.parametrize("ome", [None, "0.9.dev1", [{"version": "0.9.dev1"}]])
 def test_a_non_object_ome_is_a_problem_of_the_document(ome):
     """A document with no object to read a version from is reported as such."""

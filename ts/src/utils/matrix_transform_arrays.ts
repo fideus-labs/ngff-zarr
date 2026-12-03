@@ -19,6 +19,21 @@
 import * as zarr from "zarrita";
 import { bytesOnlyCodecs } from "./codecs.ts";
 import { isPathBelowRoot } from "./store_below.ts";
+import { ValidationError } from "./validate.ts";
+
+/** The rule a missing matrix array breaks, and the one a misshapen one breaks. */
+const MISSING_CODES: Record<string, string> = {
+  affine: "NGFF-CT-023",
+  rotation: "NGFF-CT-028",
+};
+const SHAPE_CODES: Record<string, string> = {
+  affine: "NGFF-CT-024",
+  rotation: "NGFF-CT-029",
+};
+
+function matrixError(code: string, message: string): ValidationError {
+  return new ValidationError([{ code, message, path: "" }]);
+}
 
 /**
  * The group generated matrix arrays are written under, as in the
@@ -50,12 +65,11 @@ function isObject(value: unknown): value is JsonObject {
 }
 
 /**
- * Every rotation and affine in `transforms`, depth first in document order.
- *
- * Descends into the wrapper transforms: `sequence` and `byDimension` items,
- * and a `bijection`'s `forward` then `inverse`.
+ * Every transformation in `transforms`, depth first in document order, the
+ * wrappers before what they hold: `sequence` and `byDimension` items, and a
+ * `bijection`'s `forward` then `inverse`.
  */
-function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
+export function* iterTransforms(transforms: unknown): Generator<JsonObject> {
   if (!Array.isArray(transforms)) {
     return;
   }
@@ -63,21 +77,28 @@ function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
     if (!isObject(transform)) {
       continue;
     }
+    yield transform;
     const kind = transform.type;
-    if (typeof kind === "string" && MATRIX_TYPES.has(kind)) {
-      yield transform;
-    } else if (kind === "sequence") {
-      yield* iterMatrixTransforms(transform.transformations);
+    if (kind === "sequence") {
+      yield* iterTransforms(transform.transformations);
     } else if (kind === "byDimension") {
       const items = Array.isArray(transform.transformations)
         ? transform.transformations
         : [];
-      yield* iterMatrixTransforms(
+      yield* iterTransforms(
         items.filter(isObject).map((item) => item.transformation),
       );
     } else if (kind === "bijection") {
-      yield* iterMatrixTransforms([transform.forward, transform.inverse]);
+      yield* iterTransforms([transform.forward, transform.inverse]);
     }
+  }
+}
+
+/** Every rotation and affine in `transforms`, depth first in document order. */
+function* iterMatrixTransforms(transforms: unknown): Generator<JsonObject> {
+  for (const transform of iterTransforms(transforms)) {
+    const kind = transform.type;
+    if (typeof kind === "string" && MATRIX_TYPES.has(kind)) yield transform;
   }
 }
 
@@ -432,8 +453,12 @@ export async function resolveMatrixTransforms(
   for (const transform of iterMatrixTransforms(resolved)) {
     const kind = String(transform.type);
     const path = transform.path;
+    // An empty matrix is none: the matrix is in the array `path` names.
+    const inline = transform[kind];
     if (
-      (transform[kind] !== undefined && transform[kind] !== null) ||
+      (inline !== undefined &&
+        inline !== null &&
+        !(Array.isArray(inline) && inline.length === 0)) ||
       typeof path !== "string"
     ) {
       continue;
@@ -448,22 +473,33 @@ export async function resolveMatrixTransforms(
       // shortcut: refuses matrices over 64x64 (63 axes); raise if RFC-3
       // stores need more axes.
       if (array.shape.length !== 2 || array.shape.some((n) => n > 64)) {
-        throw new Error(
-          `expected a 2D matrix of at most 64x64; got shape ${array.shape.join(
-            "x",
-          )}`,
+        throw matrixError(
+          SHAPE_CODES[kind],
+          `${describe(transform)} stores its matrix in the array at '${path}', ` +
+            `expected a 2D matrix of at most 64x64; got shape ${array.shape.join(
+              "x",
+            )}`,
         );
       }
       chunk = await zarr.get(array);
     } catch (error) {
-      throw new Error(
+      if (error instanceof ValidationError) throw error;
+      throw matrixError(
+        MISSING_CODES[kind],
         `${describe(transform)} stores its matrix in the array at '${path}', ` +
           `which could not be read: ${
             error instanceof Error ? error.message : String(error)
           }`,
       );
     }
-    transform[kind] = matrixValues(chunk, transform);
+    try {
+      transform[kind] = matrixValues(chunk, transform);
+    } catch (error) {
+      throw matrixError(
+        SHAPE_CODES[kind],
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
   return resolved;
 }

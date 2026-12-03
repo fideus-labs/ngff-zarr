@@ -1,8 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 import { test } from "vite-plus/test";
-import { assertEquals, assertExists, assertThrows } from "./_assert.ts";
-import { fromNgffZarr } from "../src/io/from_ngff_zarr.ts";
+import {
+  assertEquals,
+  assertExists,
+  assertRejects,
+  assertThrows,
+} from "./_assert.ts";
+import { fromNgffZarr, fromOmeZarr } from "../src/io/from_ngff_zarr.ts";
+import { ValidationError } from "../src/utils/validate.ts";
 import { toNgffZarr } from "../src/io/to_ngff_zarr.ts";
 import * as zarr from "zarrita";
 import { NgffImage } from "../src/types/ngff_image.ts";
@@ -27,7 +33,13 @@ test("read omero metadata from test dataset", async () => {
   );
   const resolvedPath = storePath.pathname.replace(/^\/([A-Za-z]:)/, "$1"); // Fix Windows paths
 
-  const multiscales = await fromNgffZarr(resolvedPath, { validate: true });
+  // The IDR sample's label image has one more dataset than the image.
+  await assertRejects(
+    () => fromOmeZarr(resolvedPath, { validate: true }),
+    ValidationError,
+    "NGFF-IL-002",
+  );
+  const multiscales = await fromNgffZarr(resolvedPath);
 
   const omero = multiscales.metadata.omero;
   assertExists(omero);

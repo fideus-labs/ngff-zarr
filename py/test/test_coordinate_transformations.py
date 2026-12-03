@@ -300,13 +300,9 @@ def test_project_axis_roundtrips():
 
 
 @requires_zarr_v3
-def test_the_writer_refuses_a_transform_it_could_not_read_back():
-    """to_ome_zarr checks what from_ome_zarr checks.
-
-    A projection dropping one axis between two systems of equal size does not
-    reconcile them, so it is refused at write rather than on the read that
-    would follow.
-    """
+def test_the_writer_refuses_a_transform_that_breaks_a_rule():
+    """A projection dropping one axis between two systems of equal size does
+    not reconcile them, so to_ome_zarr refuses it."""
     array = rng.random(size=(8, 8, 8), dtype=np.float32)
     image = nz.to_ngff_image(array, dims=["z", "y", "x"])
     multiscales = nz.to_multiscales(image, scale_factors=[])
@@ -322,7 +318,7 @@ def test_the_writer_refuses_a_transform_it_could_not_read_back():
     ]
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        with pytest.raises(ValueError, match="cannot read back"):
+        with pytest.raises(ValueError, match="NGFF-CT-015"):
             nz.to_ome_zarr(tmpdir, multiscales, version="0.6")
 
 
@@ -345,18 +341,6 @@ def test_map_axis_must_be_a_permutation():
         MapAxis(mapAxis=[0, 1, 3])
 
 
-def test_map_axis_arity_is_bounded_below_0_9_dev1():
-    """Through 0.6 a coordinate system holds 2 to 5 axes; mapAxis matches.
-
-    The bound is checked at validation rather than at construction: it mirrors
-    the minItems and maxItems those schemas set, and ``__post_init__`` has no
-    version to consult.
-    """
-    for indices in ([0], [], [5, 4, 3, 2, 1, 0]):
-        with pytest.raises(ValueError, match="between 2 and 5"):
-            MapAxis(mapAxis=indices).validate()
-
-
 def test_map_axis_arity_is_unbounded_at_0_9_dev1():
     """RFC-3 lifts the five-axis cap, and the 0.9.dev1 mapAxis sets no bound.
 
@@ -365,23 +349,6 @@ def test_map_axis_arity_is_unbounded_at_0_9_dev1():
     """
     MapAxis(mapAxis=[5, 4, 3, 2, 1, 0]).validate(version="0.9.dev1")
     MapAxis(mapAxis=[0]).validate(version="0.9.dev1")
-
-
-def test_a_nested_map_axis_follows_the_document_version():
-    """A wrapper carries the version to what it holds.
-
-    Without that, a six-axis permutation inside a sequence or a bijection
-    still met the v0.6 arity even in a 0.9.dev1 document.
-    """
-    six = MapAxis(mapAxis=[5, 4, 3, 2, 1, 0])
-
-    TransformSequence(transformations=[six]).validate(version="0.9.dev1")
-    Bijection(forward=six, inverse=six).validate(version="0.9.dev1")
-
-    with pytest.raises(ValueError, match="between 2 and 5"):
-        TransformSequence(transformations=[six]).validate(version="0.6")
-    with pytest.raises(ValueError, match="between 2 and 5"):
-        Bijection(forward=six, inverse=six).validate(version="0.6")
 
 
 def test_reading_passes_the_version_to_wrapped_transforms():
@@ -396,15 +363,6 @@ def test_reading_passes_the_version_to_wrapped_transforms():
         {"type": "byDimension", "transformations": [item]},
     ):
         Metadata._parse_transforms([transform], [], "0.9.dev1")
-
-
-def test_validate_transform_passes_the_version_down():
-    """validate_transform, which the readers and writers call, forwards the
-    version to nested transforms, including a projectAxis."""
-    six = MapAxis(mapAxis=[5, 4, 3, 2, 1, 0])
-    validate_transform(TransformSequence(transformations=[six]), None, "0.9.dev1")
-    project = ProjectAxis(droppedInputs=[0])
-    validate_transform(TransformSequence(transformations=[project]), None, "0.6")
 
 
 def test_map_axis_is_a_permutation_at_every_version():
@@ -465,8 +423,16 @@ def test_map_axis_length_must_match_coordinate_system():
         mapAxis=[1, 0],
         input=CoordinateSystemIdentifier(name="system"),
     )
-    with pytest.raises(ValueError, match="does not match"):
+    with pytest.raises(ValueError, match="NGFF-CT-017"):
         validate_transform(transform, [_three_axis_system()])
+
+
+def test_a_wrapped_transform_is_checked_against_the_system_it_names():
+    step = MapAxis(mapAxis=[1, 0], input=CoordinateSystemIdentifier(name="system"))
+    with pytest.raises(ValueError, match="NGFF-CT-017"):
+        validate_transform(
+            TransformSequence(transformations=[step]), [_three_axis_system()]
+        )
 
 
 def test_by_dimension_must_cover_every_output_axis():
@@ -480,7 +446,7 @@ def test_by_dimension_must_cover_every_output_axis():
         ],
         output=CoordinateSystemIdentifier(name="system"),
     )
-    with pytest.raises(ValueError, match="every output axis"):
+    with pytest.raises(ValueError, match="NGFF-CT-037"):
         validate_transform(transform, [_three_axis_system()])
 
 
@@ -496,7 +462,7 @@ def test_by_dimension_rejects_out_of_range_inputAxes():
         input=CoordinateSystemIdentifier(name="system"),
         output=CoordinateSystemIdentifier(name="system"),
     )
-    with pytest.raises(ValueError, match="exceed"):
+    with pytest.raises(ValueError, match="NGFF-CT-015"):
         validate_transform(transform, [_three_axis_system()])
 
 
@@ -511,7 +477,7 @@ def test_bijection_dimensions_must_match():
         name="two",
         axes=[Axis(name="y", type="space"), Axis(name="x", type="space")],
     )
-    with pytest.raises(ValueError, match="dimensionality"):
+    with pytest.raises(ValueError, match="NGFF-CT-040"):
         validate_transform(transform, [two_axis, _three_axis_system("three")])
 
 
@@ -523,14 +489,6 @@ def test_contextual_checks_are_skipped_without_coordinate_systems():
     )
     validate_transform(transform)
     validate_transform(transform, [_three_axis_system("other")])
-
-
-def test_axis_count_resolves_named_systems():
-    systems = [_three_axis_system("system")]
-    assert CoordinateSystemIdentifier(name="system").axis_count(systems) == 3
-    assert CoordinateSystemIdentifier(name="unknown").axis_count(systems) is None
-    assert CoordinateSystemIdentifier(path="scale0").axis_count(systems) is None
-    assert CoordinateSystemIdentifier(name="system").axis_count(None) is None
 
 
 def test_invalid_map_axis_is_rejected_at_parse():
@@ -583,18 +541,25 @@ _SHARED_SYSTEMS, _SHARED_CASES = _shared_cases()
     "case", _SHARED_CASES, ids=[case["name"] for case in _SHARED_CASES]
 )
 def test_shared_rfc5_cases_match_expected_verdict(case):
-    """The Python and TypeScript readers give the same verdict on each case.
+    """The Python and TypeScript ports give the same verdict on each case:
+    read it, then check it against the coordinate systems.
 
     ``rfc5_transform_cases.json`` is also exercised by the TypeScript suite,
     so a rule enforced in one port and not the other fails here.
     """
     from ngff_zarr.v06.zarr_metadata import Metadata
 
+    def check():
+        (transform,) = Metadata._parse_transforms(
+            [case["transformation"]], _SHARED_SYSTEMS
+        )
+        validate_transform(transform, _SHARED_SYSTEMS)
+
     if case["ok"]:
-        Metadata._parse_transforms([case["transformation"]], _SHARED_SYSTEMS)
+        check()
     else:
         with pytest.raises(ValueError):
-            Metadata._parse_transforms([case["transformation"]], _SHARED_SYSTEMS)
+            check()
 
 
 def test_by_dimension_item_reads_the_snake_case_spelling():

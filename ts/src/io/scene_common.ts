@@ -51,6 +51,7 @@ import {
   checkMatrixDestinations,
   externalizeMatrixTransforms,
   type MatrixArrays,
+  iterTransforms,
   namedMatrixPaths,
   resolveMatrixTransforms,
   writeMatrixArrays,
@@ -64,17 +65,20 @@ import {
 import type { ChunkCache } from "../utils/worker_pool.ts";
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import {
+  checkRules,
+  fieldHeader,
+  fieldHeaders,
   ruleProblems,
   schemaProblems,
   ValidationError,
 } from "../utils/validate.ts";
 import {
   type ArrayWriterFactory,
+  buildRootDocument,
   countMultiscalesWrites,
   DEFAULT_OZX_CHUNKS_PER_SHARD,
   gateAxisViews,
   gateOzxVersion,
-  gateSpans,
   type OzxVersion,
   type ProgressCallback,
   writeMultiscalesGroup,
@@ -254,8 +258,6 @@ export async function resolveMatrices(
   };
 }
 
-type Node = ["scene" | "image", string];
-
 /**
  * Throw unless the scene is one OME-Zarr `version` can express.
  *
@@ -263,12 +265,14 @@ type Node = ["scene" | "image", string];
  * systems carry unique names and an axis model the version allows; every
  * transformation names its ends, they resolve, to a system the scene
  * declares or to one of the image at its path, and the transformation holds
- * for the two systems it joins; and the coordinate systems and images form
- * one connected graph, as the spec requires. An image's own systems are
- * connected through its multiscales already, so each image counts as one
- * node.
+ * for the two systems it joins. The rules that read the scene document alone,
+ * such as its connected graph, run on it through `checkRules`.
  */
-export function checkScene(scene: NgffScene, version: string = "0.6"): void {
+export function checkScene(
+  scene: NgffScene,
+  version: string = "0.6",
+  fields: Record<string, unknown> = {},
+): void {
   for (const path of Object.keys(scene.images)) {
     checkImagePath(path);
   }
@@ -277,10 +281,11 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
   }
 
   const local = new Map<string, CoordinateSystem>();
+  // A repeated name breaks NGFF-CS-003, which the rules report.
   for (const system of scene.coordinateSystems ?? []) {
-    if (system.name === "" || local.has(system.name)) {
+    if (system.name === "") {
       throw new Error(
-        "Scene coordinateSystems names must be non-empty and unique; got " +
+        "Scene coordinateSystems names must be non-empty; got " +
           `${JSON.stringify(scene.coordinateSystems!.map((s) => s.name))}.`,
       );
     }
@@ -294,29 +299,7 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
     version,
   );
 
-  const key = ([kind, name]: Node): string => `${kind}\0${name}`;
-  const parent = new Map<string, string>();
-  const labels = new Map<string, string>();
-  for (const name of local.keys()) {
-    parent.set(key(["scene", name]), key(["scene", name]));
-    labels.set(key(["scene", name]), `coordinate system '${name}'`);
-  }
-  for (const path of Object.keys(scene.images)) {
-    parent.set(key(["image", path]), key(["image", path]));
-    labels.set(key(["image", path]), `image '${path}'`);
-  }
-  const find = (node: string): string => {
-    let current = node;
-    while (parent.get(current) !== current) {
-      const up = parent.get(current)!;
-      parent.set(current, parent.get(up)!);
-      current = parent.get(current)!;
-    }
-    return current;
-  };
-
   scene.coordinateTransformations.forEach((transform, index) => {
-    const ends: string[] = [];
     const systems: CoordinateSystem[] = [];
     for (const side of ["input", "output"] as const) {
       const where = `coordinateTransformations[${index}].${side}`;
@@ -329,55 +312,43 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
         );
       }
       if (reference.path === undefined) {
+        // A name the scene does not declare breaks NGFF-SC-006, which the
+        // rules report on the scene document.
         const system = local.get(reference.name);
-        if (system === undefined) {
-          throw new Error(
-            `${where} names coordinate system '${reference.name}', which ` +
-              "the scene does not declare. Declare it in coordinateSystems, " +
-              "or give the reference the path of the image that declares it.",
-          );
-        }
-        ends.push(key(["scene", reference.name]));
-        systems.push(system);
+        if (system !== undefined) systems.push(system);
         continue;
       }
       const image = Object.hasOwn(scene.images, reference.path)
         ? scene.images[reference.path]
         : undefined;
       if (image === undefined) {
-        throw new Error(
-          `${where} references image '${reference.path}', which the scene ` +
-            `does not contain; its images are ${JSON.stringify(
+        throw sceneReferenceError(
+          `scene.${where}: references image '${reference.path}', which the ` +
+            `scene does not contain; its images are ${JSON.stringify(
               Object.keys(scene.images).sort(),
-            )}.`,
+            )}`,
         );
       }
       const declared = imageSystems(image);
       const system = declared.find((s) => s.name === reference.name);
       if (system === undefined) {
-        throw new Error(
-          `${where} names coordinate system '${reference.name}' of image ` +
-            `'${reference.path}', which declares ${JSON.stringify(
+        throw sceneReferenceError(
+          `scene.${where}: names coordinate system '${reference.name}' of ` +
+            `image '${reference.path}', which declares ${JSON.stringify(
               declared.map((s) => s.name).sort(),
-            )}.`,
+            )}`,
         );
       }
-      ends.push(key(["image", reference.path]));
       systems.push(system);
     }
 
+    if (systems.length < 2) return;
+    // The rules, against the two systems the transformation joins, which may
+    // belong to images. They resolve a reference by name, so the probe names
+    // its ends apart when both refer to systems that share a name.
     const where = `coordinateTransformations[${index}]`;
-    gateSpans(
-      transform,
-      where,
-      new Map(),
-      new Set(systems.map((s) => s.axes.length)),
-    );
-    // The reader's own checks, against the two systems the transformation
-    // joins. They resolve a reference by name, so the probe names its ends
-    // apart when both refer to systems that share a name.
     let names = [transform.input!.name!, transform.output!.name!];
-    if (names[0] === names[1] && systems[0] !== systems[1]) {
+    if (names[0] === names[1]) {
       names = ["input", "output"];
     }
     const probe = {
@@ -393,31 +364,60 @@ export function checkScene(scene: NgffScene, version: string = "0.6"): void {
           { name: names[1], axes: systems[1].axes },
         ],
         version,
+        fields,
       );
     } catch (invalid) {
-      throw new Error(
-        `${where} (${transform.type}) would be written as a transform this ` +
-          `package cannot read back: ${
-            invalid instanceof Error ? invalid.message : String(invalid)
-          }`,
+      if (!(invalid instanceof ValidationError)) throw invalid;
+      // The probe is the only transformation of its document.
+      throw new ValidationError(
+        invalid.problems.map((problem) => ({
+          ...problem,
+          message: problem.message.replace(
+            "coordinateTransformations[0]",
+            `scene.${where}`,
+          ),
+        })),
       );
     }
-    parent.set(find(ends[0]), find(ends[1]));
   });
 
-  const groups = new Map<string, string[]>();
-  for (const node of parent.keys()) {
-    const root = find(node);
-    groups.set(root, [...(groups.get(root) ?? []), labels.get(node)!]);
+  // The rules see the images the scene document references; one that no
+  // transformation references would stand apart from the graph.
+  const referenced = new Set(
+    scene.coordinateTransformations.flatMap((transform) =>
+      [transform.input?.path, transform.output?.path].filter(
+        (path) => path !== undefined,
+      ),
+    ),
+  );
+  const unlinked = Object.keys(scene.images)
+    .filter((path) => !referenced.has(path))
+    .sort();
+  if (unlinked.length > 0) {
+    throw new ValidationError([
+      {
+        code: "NGFF-CT-042",
+        message: `scene: no transformation links the images ${JSON.stringify(unlinked)}`,
+        path: "",
+      },
+    ]);
   }
-  if (groups.size > 1) {
-    const listing = [...groups.values()].map((group) => group.sort()).sort();
-    throw new Error(
-      "The scene's coordinate systems and images must form one connected " +
-        `graph of transformations, but they fall into ${groups.size} ` +
-        `unconnected groups: ${JSON.stringify(listing)}.`,
-    );
+}
+
+/** Whether `store` holds a group at `path`. */
+async function hasGroup(store: zarr.Readable, path: string): Promise<boolean> {
+  try {
+    await zarr.open(zarr.root(store).resolve(path), { kind: "group" });
+    return true;
+  } catch (error) {
+    if (zarr.isZarritaError(error, "NotFoundError")) return false;
+    throw error;
   }
+}
+
+/** A scene reference that resolves to no coordinate system of an image. */
+function sceneReferenceError(message: string): ValidationError {
+  return new ValidationError([{ code: "NGFF-SC-007", message, path: "" }]);
 }
 
 /** Serialize a scene's metadata to its `ome.scene` object. */
@@ -438,7 +438,6 @@ export function sceneToOmeValue(scene: NgffScene): Record<string, unknown> {
 /** Parse an `ome.scene` object into a scene's metadata. */
 export function sceneFromOmeValue(
   document: Record<string, unknown>,
-  version?: string,
 ): Pick<NgffScene, "coordinateTransformations" | "coordinateSystems"> {
   let systems: CoordinateSystem[] | undefined;
   if (Array.isArray(document.coordinateSystems)) {
@@ -453,8 +452,6 @@ export function sceneFromOmeValue(
   const transforms = parseV06Transforms(
     raw,
     (systems ?? []).map((system) => system.name),
-    systems ?? [],
-    version,
   );
   // The multiscales parser keeps a reference only when its name resolves in
   // the systems it is given. A scene's references mostly name systems of its
@@ -536,20 +533,25 @@ export async function readScene(
     }
   }
   const resolvedDocument = await resolveMatrices(document, resolved);
+  // The field rules read the header of each field image the scene names.
+  const fields = validate
+    ? await fieldHeaders(
+        resolvedDocument.coordinateTransformations,
+        await zarr.open(zarr.root(resolved), { kind: "group" }),
+      )
+    : {};
   if (validate) {
     const ome = rootAttrs.ome as Record<string, unknown>;
     const problems = ruleProblems(
-      { ...rootAttrs, ome: { ...ome, scene: resolvedDocument } },
+      { ...rootAttrs, ome: { ...ome, scene: resolvedDocument, fields } },
       version,
     );
     if (problems.length > 0) {
       throw new ValidationError(problems);
     }
   }
-  const { coordinateTransformations, coordinateSystems } = sceneFromOmeValue(
-    resolvedDocument,
-    version,
-  );
+  const { coordinateTransformations, coordinateSystems } =
+    sceneFromOmeValue(resolvedDocument);
   const images: Record<string, NgffMultiscales> = {};
   for (const transform of coordinateTransformations) {
     for (const reference of [transform.input, transform.output]) {
@@ -558,6 +560,11 @@ export async function readScene(
         // The path comes from the store's own metadata and is joined to
         // the store, so it must not reach outside the scene group.
         checkImagePath(path);
+        if (validate && !(await hasGroup(resolved, path))) {
+          throw sceneReferenceError(
+            `scene: the path '${path}' names no image group`,
+          );
+        }
         images[path] = await readImage(childStore(store, path), {
           validate,
           ...(options.cache !== undefined && { cache: options.cache }),
@@ -571,7 +578,7 @@ export async function readScene(
     ...(coordinateSystems !== undefined && { coordinateSystems }),
   });
   if (validate) {
-    checkScene(scene, version);
+    checkScene(scene, version, fields);
   }
   return scene;
 }
@@ -598,6 +605,32 @@ export function readVersion(
     }
   }
   return requested ?? detected;
+}
+
+/**
+ * The header of each field image the scene's transformations name that
+ * `store` already holds, by path.
+ */
+async function storedFieldHeaders(
+  store: zarr.Mutable,
+  document: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const headers: Record<string, unknown> = Object.create(null);
+  for (const transform of iterTransforms(document.coordinateTransformations)) {
+    const path = transform.path;
+    if (
+      (transform.type !== "coordinates" &&
+        transform.type !== "displacements") ||
+      !isPathBelowRoot(path) ||
+      (await store.get(`/${path}/zarr.json`)) === undefined
+    ) {
+      continue;
+    }
+    headers[path] = await fieldHeader(
+      await zarr.open(zarr.root(store).resolve(path), { kind: "group" }),
+    );
+  }
+  return headers;
 }
 
 /** Whether `rootAttrs` is the root document of a scene group. */
@@ -635,11 +668,18 @@ export async function writeSceneToStore(
       `Scene metadata is defined from OME-Zarr 0.6; got version '${version}'.`,
     );
   }
-  checkScene(scene, version);
   const document = sceneToOmeValue(scene);
+  // Nothing is written until the scene, the fields it names and each image
+  // pass the checks a validated read runs.
+  const fields = await storedFieldHeaders(store, document);
+  checkRules({ ome: { scene: document, fields } }, version);
+  checkScene(scene, version, fields);
+  for (const multiscales of Object.values(scene.images)) {
+    buildRootDocument(multiscales.metadata, version as OzxVersion);
+  }
   // The matrices go to arrays below the scene group, as an image's do; the
   // images and the fields claim their paths first.
-  const { matrixArrays, fields } = externalizeMatrices(
+  const { matrixArrays, fields: fieldNodes } = externalizeMatrices(
     scene.coordinateTransformations,
     document.coordinateTransformations,
     Object.keys(scene.images),
@@ -647,18 +687,18 @@ export async function writeSceneToStore(
   // A field transformation points at a node of the store, which the scene
   // writer does not produce: it has to be there already, so it is written
   // first and the scene keeps it.
-  for (const path of [...fields, ...matrixArrays.keys()]) {
+  for (const path of [...fieldNodes, ...matrixArrays.keys()]) {
     checkImagePath(path);
   }
-  if (fields.length > 0 && (options.overwrite ?? true)) {
+  if (fieldNodes.length > 0 && (options.overwrite ?? true)) {
     throw new Error(
       `The scene's transformations reference the nodes ${JSON.stringify(
-        fields,
+        fieldNodes,
       )}; write those first with toOmeZarr() below the scene's store, then ` +
         "the scene with overwrite: false so they are kept.",
     );
   }
-  for (const path of fields) {
+  for (const path of fieldNodes) {
     if ((await store.get(`/${path}/zarr.json`)) === undefined) {
       throw new Error(
         `The scene's transformations reference '${path}', which the store ` +
@@ -666,6 +706,17 @@ export async function writeSceneToStore(
           "store, then the scene with overwrite: false.",
       );
     }
+  }
+  if (fieldNodes.length > 0) {
+    // A matrix named by path is read from the store, as a validated read
+    // reads it.
+    const stored = await resolveMatrices(sceneToOmeValue(scene), store);
+    checkRules({ ome: { scene: stored, fields } }, version);
+    checkScene(
+      new NgffScene({ images: scene.images, ...sceneFromOmeValue(stored) }),
+      version,
+      fields,
+    );
   }
 
   // A sharded array needs range reads, which an in-memory `Map` lacks.
@@ -701,7 +752,7 @@ export async function writeSceneToStore(
   await zarr.create(root, { attributes });
 
   const nodePaths = new Set<string>([
-    ...(await storedNodePaths(store, root, fields)),
+    ...(await storedNodePaths(store, root, fieldNodes)),
     ...datasetNodePaths([...matrixArrays.keys()]),
   ]);
   const ensureAncestors = async (path: string): Promise<void> => {

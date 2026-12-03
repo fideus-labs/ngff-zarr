@@ -1226,6 +1226,7 @@ class LocalZarrArray:
         self.ndim = len(self.shape)
         dirpath = store_root.joinpath(*path.split("/")) if path else store_root
         self.attrs = _local_node_attrs(dirpath, doc, zarr_format)
+        self.dimension_names = doc.get("dimension_names")
         self._adapter: _ZarristaArrayAdapter | None = None
 
     def _array(self) -> _ZarristaArrayAdapter:

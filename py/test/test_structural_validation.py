@@ -20,26 +20,14 @@ from ngff_zarr.structural_validation import (
     ValidationError,
     ValidationLevel,
     validate_axis_count,
-    validate_axis_names_unique,
-    validate_axis_order,
-    validate_axis_type,
-    validate_dataset_order,
-    validate_omero_color_hex,
-    validate_per_dataset_scale_count,
-    validate_scale_length,
     validate_spatial_axis_order,
     validate_structural,
-    validate_transform_order,
 )
 from ngff_zarr.v04.zarr_metadata import (
     Axis,
     Dataset,
     Metadata,
-    Omero,
-    OmeroChannel,
-    OmeroWindow,
     Scale,
-    Translation,
 )
 
 
@@ -77,23 +65,6 @@ def valid_metadata() -> Metadata:
     return build_valid_metadata()
 
 
-def _omero(color: str) -> Omero:
-    """Build a single-channel OMERO block with the given channel ``color``."""
-    return Omero(
-        channels=[
-            OmeroChannel(
-                color=color,
-                window=OmeroWindow(min=0.0, max=255.0, start=0.0, end=255.0),
-            )
-        ]
-    )
-
-
-# ---------------------------------------------------------------------------
-# Per-rule paired pass/fail tests
-# ---------------------------------------------------------------------------
-
-
 def test_axis_count_valid(valid_metadata):
     validate_axis_count(valid_metadata)
 
@@ -105,44 +76,6 @@ def test_axis_count_invalid(valid_metadata, count):
         validate_axis_count(valid_metadata)
     assert exc_info.value.rule == SpecRule.AXIS_COUNT
     assert exc_info.value.location == "multiscales[0].axes"
-
-
-def test_axis_type_valid(valid_metadata):
-    validate_axis_type(valid_metadata)
-
-
-@pytest.mark.parametrize("axis_type", ["time", "channel"])
-def test_axis_type_invalid(valid_metadata, axis_type):
-    # Two axes of the same singleton type (time or channel) is not allowed.
-    name = "t" if axis_type == "time" else "c"
-    valid_metadata.axes = [
-        Axis(name=name, type=axis_type),
-        Axis(name=name, type=axis_type),
-        Axis(name="y", type="space"),
-        Axis(name="x", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_type(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
-    assert exc_info.value.location == "multiscales[0].axes"
-
-
-def test_axis_order_class_valid(valid_metadata):
-    validate_axis_order(valid_metadata)
-
-
-def test_axis_order_class_invalid(valid_metadata):
-    # A 'time' axis after a 'channel' axis inverts the time < channel ranking.
-    valid_metadata.axes = [
-        Axis(name="c", type="channel"),
-        Axis(name="t", type="time"),
-        Axis(name="y", type="space"),
-        Axis(name="x", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_ORDER
-    assert exc_info.value.location == "multiscales[0].axes[1]"
 
 
 def test_spatial_axis_order_valid(valid_metadata):
@@ -224,186 +157,15 @@ def test_is_v06_version_accepts_enum_members_and_strings():
     assert not is_v06_version(_BackportStyleVersion("0.4"))
 
 
-def test_spatial_axis_order_accepts_v06_array_coordinate_system(valid_metadata):
-    """An RFC-5 array coordinate system declares no ``space`` axis, and may.
-
-    The v0.6 ``axes`` schema is a ``oneOf``: 2 or 3 ``space`` axes, *or* two or
-    more ``array`` axes. The space-axis floor must not fire on the second arm,
-    or a store the bundled schema accepts becomes unwritable at v0.6.
-    """
+def test_spatial_axis_order_refuses_array_axes_without_space(valid_metadata):
+    """The 0.4, 0.5 and 0.6 texts require 2 or 3 ``space`` axes in a
+    multiscales, even where the 0.6 schema admits a system of ``array`` axes."""
     valid_metadata.axes = [Axis(name=f"i{i}", type="array") for i in range(3)]
 
-    validate_spatial_axis_order(valid_metadata, "0.6")
-    validate_spatial_axis_order(valid_metadata, "0.6.dev4")
-
-
-def test_spatial_axis_order_array_branch_is_v06_only(valid_metadata):
-    """v0.4 and v0.5 have no ``array`` arm, so the floor applies unconditionally."""
-    valid_metadata.axes = [Axis(name=f"i{i}", type="array") for i in range(3)]
-
-    for version in ("0.4", "0.5", None):
+    for version in ("0.4", "0.5", "0.6", None):
         with pytest.raises(ValidationError) as exc_info:
             validate_spatial_axis_order(valid_metadata, version)
         assert exc_info.value.rule == SpecRule.AXIS_ORDER
-
-
-def test_spatial_axis_order_needs_two_array_axes(valid_metadata):
-    """A single ``array`` axis does not reach the schema's ``minContains: 2``."""
-    valid_metadata.axes = [
-        Axis(name="i0", type="array"),
-        Axis(name="c", type="channel"),
-    ]
-    with pytest.raises(ValidationError):
-        validate_spatial_axis_order(valid_metadata, "0.6")
-
-
-def test_axis_type_counts_the_other_axes_of_an_array_coordinate_system(
-    valid_metadata,
-):
-    """Only the ``array`` axes of a v0.6 array coordinate system are exempt."""
-    valid_metadata.axes = [
-        Axis(name="i0", type="array"),
-        Axis(name="i1", type="array"),
-        Axis(name="c", type="channel"),
-    ]
-    validate_axis_type(valid_metadata, "0.6")
-
-    valid_metadata.axes.append(Axis(name="c2", type="channel"))
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_type(valid_metadata, "0.6")
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
-
-
-def test_axis_names_unique_valid(valid_metadata):
-    validate_axis_names_unique(valid_metadata)
-
-
-def test_axis_names_unique_invalid(valid_metadata):
-    valid_metadata.axes = [
-        Axis(name="c", type="channel"),
-        Axis(name="y", type="space"),
-        Axis(name="y", type="space"),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_axis_names_unique(valid_metadata)
-    assert exc_info.value.rule == SpecRule.AXIS_NAMES_UNIQUE
-    assert exc_info.value.location == "multiscales[0].axes[2]"
-
-
-def test_per_dataset_scale_count_valid(valid_metadata):
-    validate_per_dataset_scale_count(valid_metadata)
-
-
-@pytest.mark.parametrize("case", ["zero-scales", "two-scales"])
-def test_per_dataset_scale_count_invalid(valid_metadata, case):
-    if case == "zero-scales":
-        valid_metadata.datasets[0].coordinateTransformations = [
-            Translation([0.0, 0.0, 0.0]),
-        ]
-    else:
-        valid_metadata.datasets[0].coordinateTransformations = [
-            Scale([1.0, 1.0, 1.0]),
-            Scale([1.0, 1.0, 1.0]),
-        ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_per_dataset_scale_count(valid_metadata)
-    assert exc_info.value.rule == SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations"
-    )
-
-
-def test_scale_length_valid(valid_metadata):
-    validate_scale_length(valid_metadata)
-    # A correctly sized global scale (length == axis count) is also accepted.
-    valid_metadata.coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    validate_scale_length(valid_metadata)
-
-
-def test_scale_length_invalid_per_dataset(valid_metadata):
-    # A length-2 dataset scale against 3 axes.
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_scale_length(valid_metadata)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations[0]"
-    )
-
-
-def test_scale_length_invalid_global(valid_metadata):
-    # A length-2 global scale against 3 axes.
-    valid_metadata.coordinateTransformations = [Scale([1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_scale_length(valid_metadata)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
-    assert exc_info.value.location == "multiscales[0].coordinateTransformations[0]"
-
-
-def test_transform_order_valid(valid_metadata):
-    validate_transform_order(valid_metadata)
-    # A translation following its scale is valid.
-    valid_metadata.datasets[0].coordinateTransformations = [
-        Scale([1.0, 1.0, 1.0]),
-        Translation([0.0, 0.0, 0.0]),
-    ]
-    validate_transform_order(valid_metadata)
-
-
-def test_transform_order_invalid(valid_metadata):
-    # A scale after a translation: a translation must follow its scale.
-    valid_metadata.datasets[0].coordinateTransformations = [
-        Translation([0.0, 0.0, 0.0]),
-        Scale([1.0, 1.0, 1.0]),
-    ]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_transform_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL
-    assert (
-        exc_info.value.location
-        == "multiscales[0].datasets[0].coordinateTransformations[1]"
-    )
-
-
-def test_dataset_order_valid(valid_metadata):
-    validate_dataset_order(valid_metadata)
-
-
-def test_dataset_order_invalid(valid_metadata):
-    # The second (coarser) level has a finer spatial scale than the first.
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 2.0, 2.0])]
-    valid_metadata.datasets[1].coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    with pytest.raises(ValidationError) as exc_info:
-        validate_dataset_order(valid_metadata)
-    assert exc_info.value.rule == SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST
-    assert exc_info.value.location == "multiscales[0].datasets[1]"
-    # Float scales render as `1.0`/`2.0` (not `1`/`2`); the TypeScript port
-    # matches this byte-for-byte via its pyFloat() helper (locks parity).
-    assert exc_info.value.message == (
-        "Datasets must be ordered finest to coarsest; dataset 1 has spatial "
-        "scale 1.0 on axis 'y', smaller than dataset 0's 2.0."
-    )
-
-
-def test_omero_color_valid(valid_metadata):
-    validate_omero_color_hex(valid_metadata)  # omero is None
-    valid_metadata.omero = _omero("00FF88")
-    validate_omero_color_hex(valid_metadata)
-
-
-def test_omero_color_invalid(valid_metadata):
-    valid_metadata.omero = _omero("xyz")
-    with pytest.raises(ValidationError) as exc_info:
-        validate_omero_color_hex(valid_metadata)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
-    assert exc_info.value.location == "multiscales[0].omero.channels[0].color"
-
-
-# ---------------------------------------------------------------------------
-# Public-surface tests
-# ---------------------------------------------------------------------------
 
 
 def test_spec_rule_values():
@@ -455,23 +217,71 @@ def test_validate_structural_accepts_valid(valid_metadata):
     validate_structural(valid_metadata, ValidateOptions(level=ValidationLevel.STRICT))
 
 
-def test_validate_structural_fail_fast_order(valid_metadata):
-    # Two independent violations: dataset-order (rule 8) and omero-color (9).
-    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0, 2.0, 2.0])]
-    valid_metadata.datasets[1].coordinateTransformations = [Scale([1.0, 1.0, 1.0])]
-    valid_metadata.omero = _omero("xyz")
+def test_validate_structural_reports_a_six_axis_model_through_the_rule_table(
+    valid_metadata,
+):
+    names, types = "tcqzyx", ["time", "channel", "custom"] + ["space"] * 3
+    valid_metadata.axes = [Axis(name=n, type=t) for n, t in zip(names, types)]
     with pytest.raises(ValidationError) as exc_info:
         validate_structural(valid_metadata)
-    # Fail-fast reports the earlier-ordered rule, not the OMERO color.
-    assert exc_info.value.rule == SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST
+    assert exc_info.value.rule == SpecRule.AXIS_COUNT
+    codes = [p.code for p in exc_info.value.problems]
+    assert codes[:2] == ["axis-count", "NGFF-AX-004"]
+    # Four space axes break only the space axis count below 0.9.dev1.
+    valid_metadata.axes = [Axis(name=n, type="space") for n in "wzyx"]
+    valid_metadata.datasets = valid_metadata.datasets[:1]
+    valid_metadata.datasets[0].coordinateTransformations = [Scale([1.0] * 4)]
+    for version in ("0.4", "0.5"):
+        with pytest.raises(ValidationError) as exc_info:
+            validate_structural(valid_metadata, version=version)
+        assert exc_info.value.rule == SpecRule.AXIS_ORDER
+        assert exc_info.value.location == "multiscales[0].axes"
 
 
-def test_validate_structural_schema_only_skips(valid_metadata):
-    # A single axis is a clear axis-count violation under STRICT...
-    valid_metadata.axes = [Axis(name="x", type="space")]
-    with pytest.raises(ValidationError):
-        validate_structural(valid_metadata)
-    # ...but SCHEMA_ONLY runs no structural rule, so the same metadata passes.
-    validate_structural(
-        valid_metadata, ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
+def test_the_deprecated_validators_check_the_rule_table():
+    import warnings
+
+    from ngff_zarr.structural_validation import (
+        ValidateOptions,
+        ValidationError,
+        ValidationLevel,
+        validate_plate,
+        validate_well,
     )
+    from ngff_zarr.v04.zarr_metadata import (
+        Plate,
+        PlateAcquisition,
+        PlateColumn,
+        PlateRow,
+        PlateWell,
+        Well,
+        WellImage,
+    )
+
+    plate = Plate(
+        columns=[PlateColumn(name="1")],
+        rows=[PlateRow(name="A")],
+        wells=[PlateWell(path="A/1", rowIndex=1, columnIndex=0)],
+        acquisitions=[PlateAcquisition(id=0), PlateAcquisition(id=1)],
+    )
+    well = Well(images=[WellImage(path="0")])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        # The structural error of the deprecated API, as before the rule table.
+        with pytest.raises(ValidationError, match="NGFF-PL-004") as plate_error:
+            validate_plate(plate)
+        assert plate_error.value.rule == SpecRule.PLATE_ROW_INDEX_CONSISTENCY
+        assert plate_error.value.location == "plate.wells[0]"
+        with pytest.raises(ValidationError, match="NGFF-WL-008") as well_error:
+            validate_well(plate, well)
+        assert well_error.value.rule == SpecRule.WELL_ACQUISITION_MISSING
+        # A well rule with no structural counterpart carries no rule.
+        repeated = Well(images=[WellImage(path="0", acquisition=0)] * 2)
+        with pytest.raises(ValidationError, match="NGFF-WL-002") as well_error:
+            validate_well(plate, repeated)
+        assert well_error.value.rule is None
+        schema_only = ValidateOptions(level=ValidationLevel.SCHEMA_ONLY)
+        validate_plate(plate, schema_only)
+        validate_well(plate, well, schema_only)
+    with pytest.warns(DeprecationWarning, match="validate_plate is deprecated"):
+        validate_plate(plate, schema_only)

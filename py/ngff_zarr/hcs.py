@@ -176,22 +176,6 @@ class HCSPlate:
                 self.image_cache_size,
                 validate=self._validate,
             )
-            if self._validate:
-                # Strict structural validation of the well's own metadata, in
-                # the context of this plate, performed where each well is first
-                # loaded (mirrors the schema/structural split in from_hcs_zarr).
-                # Imported lazily so the default validate=False path is unchanged.
-                from .structural_validation import (
-                    ValidateOptions,
-                    ValidationLevel,
-                    validate_well,
-                )
-
-                validate_well(
-                    self.metadata,
-                    hcs_well.metadata,
-                    ValidateOptions(level=ValidationLevel.STRICT),
-                )
             self._wells[well_path] = hcs_well
 
         return self._wells[well_path]
@@ -252,21 +236,24 @@ class HCSWell:
     ) -> "HCSWell":
         """Load a well from a zarr store.
 
-        With ``validate``, the well's own metadata is checked first, and each
-        field image is read with validation.
+        With ``validate``, the well's own metadata is checked first, with the
+        plate at the store's root beside it, and each field image is read with
+        validation.
         """
         # Dispatches on store type: local paths read through the compat
         # layer, bytes mappings (including ZipReadStore for .ozx) through
         # the store reader, other store objects through zarr-python.
+        _check_image_path(well_path, parent="plate group")
         root = _open_root_node(store, None)
         well_group = root[well_path]
         well_attrs = well_group.attrs.asdict()
         if validate:
             from .parse_metadata import _detect_version
-            from .validate import ValidationError, group_problems
+            from .validate import ValidationError, well_problems
 
-            version = _detect_version(root.attrs.asdict()).value
-            if problems := group_problems(well_attrs, version, well_path, model="well"):
+            plate_attrs = root.attrs.asdict()
+            version = _detect_version(plate_attrs).value
+            if problems := well_problems(well_attrs, plate_attrs, version, well_path):
                 raise ValidationError(problems)
 
         # Parse well metadata
@@ -295,8 +282,12 @@ class HCSWell:
                     if isinstance(path, str):
                         image = WellImage(
                             path=path,
-                            acquisition=acquisition
-                            if isinstance(acquisition, int)
+                            # JSON Schema counts a number such as 1.0 as an
+                            # integer, so a validated well may hold one.
+                            acquisition=int(acquisition)
+                            if isinstance(acquisition, (int, float))
+                            and not isinstance(acquisition, bool)
+                            and float(acquisition).is_integer()
                             else None,
                         )
                         images.append(image)
@@ -442,10 +433,10 @@ def from_hcs_zarr(
 
     if validate:
         from .parse_metadata import _detect_version
-        from .validate import ValidationError, schema_problems
+        from .validate import ValidationError, group_problems
 
         version = _detect_version(root_attrs).value
-        if problems := schema_problems(root_attrs, version, model="plate"):
+        if problems := group_problems(root_attrs, version, model="plate"):
             raise ValidationError(problems)
 
     # Extract plate metadata
@@ -556,23 +547,6 @@ def from_hcs_zarr(
         field_count=field_count,
         name=name,
     )
-
-    if validate:
-        # Strict structural validation of the parsed plate, layered after the
-        # schema pass above (schema first, then structural). Per-well image
-        # rules run lazily in HCSPlate.get_well, where each well's own metadata
-        # is loaded. Imported lazily so the default validate=False path incurs
-        # no extra import cost. Unlike the image reader's structural pass, no
-        # >=0.4 version gate is needed here: these plate/well rules are
-        # version-agnostic and from_hcs_zarr only reads v0.4+ plates (there is
-        # no pre-0.4 plate layout to exempt).
-        from .structural_validation import (
-            ValidateOptions,
-            ValidationLevel,
-            validate_plate,
-        )
-
-        validate_plate(plate_metadata, ValidateOptions(level=ValidationLevel.STRICT))
 
     return HCSPlate(
         store, plate_metadata, well_cache_size, image_cache_size, validate=validate
@@ -985,7 +959,7 @@ def write_hcs_well_image(
     _check_hcs_version(version, plate_metadata)
 
     # A well image must name its acquisition once the plate declares several
-    # (the reader's well-acquisition-missing rule), so refuse to record none.
+    # (NGFF-WL-008, which a validated read checks), so refuse to record none.
     if acquisition_id is None and len(plate_metadata.acquisitions or []) > 1:
         raise ValueError(
             f"The plate declares {len(plate_metadata.acquisitions)} acquisitions, "

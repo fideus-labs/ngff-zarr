@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """The store information the tools report matches the store."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -65,3 +66,18 @@ async def test_a_url_and_its_storage_options_reach_the_reader(
 
     assert result.success, result.error
     assert calls == [(url, storage_options)]
+
+
+@pytest.mark.asyncio
+async def test_metadata_the_schema_refuses_is_not_valid(test_input_file, tmp_path):
+    store = tmp_path / "image.ome.zarr"
+    await _convert(test_input_file, store, ome_zarr_version="0.5")
+    root = json.loads((store / "zarr.json").read_text())
+    root.pop("consolidated_metadata", None)
+    root["attributes"]["ome"]["multiscales"][0]["name"] = 5
+    (store / "zarr.json").write_text(json.dumps(root))
+
+    validation = await validate_ome_zarr(str(store))
+
+    assert not validation.valid
+    assert any("[schema]" in error for error in validation.errors), validation.errors

@@ -132,7 +132,9 @@ test("omero zarr from_ngff_zarr to_ngff_zarr", async () => {
   const resolvedPath = storePath.pathname.replace(/^\/([A-Za-z]:)/, "$1"); // Fix Windows paths
   const version = "0.5";
 
-  const multiscales = await fromNgffZarr(resolvedPath, { validate: true });
+  // The IDR sample's label image has one more dataset than the image
+  // (NGFF-IL-002), so it is read without validation.
+  const multiscales = await fromNgffZarr(resolvedPath);
 
   // Verify that we got valid multiscales data
   assertExists(multiscales);

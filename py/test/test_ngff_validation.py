@@ -104,13 +104,13 @@ def test_validate_v05_wrapped_instance(tmp_path):
     # attributes (``{"ome": {...}}``) validate; the unwrapped ``ome`` content
     # does not (it lacks the required top-level ``ome`` wrapper), proving the
     # vendored v0.5 schema -- not the v0.4 schema -- is what runs.
-    jsonschema = pytest.importorskip("jsonschema")
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_2d_store_v05(tmp_path / "v05.ome.zarr")
     root_attrs = zarr.open_group(store, mode="r").attrs.asdict()
 
     validate(root_attrs, version="0.5", model="image")
-    with pytest.raises(jsonschema.ValidationError):
+    with pytest.raises(ValidationError, match="'ome' is a required property"):
         validate(root_attrs["ome"], version="0.5", model="image")
 
 
@@ -177,19 +177,18 @@ def test_validate_v06_accepts_the_on_disk_version_string(tmp_path):
 
 
 @requires_zarr_v3
-def test_validate_v06_rejects_an_earlier_prerelease_tag(tmp_path):
-    # The bundled 0.6 schemas list the released tag and ``0.6rc0`` in
-    # ``_version.schema``, and the schema API checks a document as given, so
-    # an earlier draft's tag is refused by the enum. The reader is the
-    # lenient one: see the warning test below.
-    jsonschema = pytest.importorskip("jsonschema")
+def test_validate_v06_checks_an_earlier_prerelease_tag_as_0_6(tmp_path):
+    # Earlier releases wrote the 0.6 pre-release tag 0.6.dev4, which the
+    # bundled schemas no longer list. validate gives the reader's verdict: a
+    # warning, then the document checked as 0.6.
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_3d_store_v06(tmp_path / "image.ome.zarr")
     root_attrs = zarr.open_group(str(store), mode="r").attrs.asdict()
     root_attrs["ome"]["version"] = "0.6.dev4"
 
-    with pytest.raises(jsonschema.ValidationError, match="'0.6.dev4' is not one of"):
-        validate(root_attrs, version="0.6", model="image")
+    with pytest.warns(UserWarning, match="superseded 0.6 pre-release tag"):
+        validate(root_attrs)
 
 
 @requires_zarr_v3
@@ -374,13 +373,13 @@ def test_read_still_rejects_a_defect_behind_a_superseded_0_6_tag(tmp_path):
 def test_validate_v06_rejects_invalid_metadata(tmp_path):
     # Resolving the references must not turn validation into a no-op: dropping
     # a required property still fails.
-    jsonschema = pytest.importorskip("jsonschema")
+    pytest.importorskip("jsonschema")
 
     store = _write_valid_3d_store_v06(tmp_path / "v06.ome.zarr")
     root_attrs = zarr.open_group(store, mode="r").attrs.asdict()
     del root_attrs["ome"]["multiscales"][0]["coordinateSystems"]
 
-    with pytest.raises(jsonschema.ValidationError):
+    with pytest.raises(ValidationError, match="'coordinateSystems' is a required"):
         validate(root_attrs, version="0.6", model="image")
 
 
@@ -535,9 +534,7 @@ def test_a_transform_that_does_not_span_its_axes_is_refused(tmp_path, values):
     metadata = multiscales.metadata.to_version("0.4")
     metadata.coordinateTransformations = [ScaleV04(scale=list(values))]
 
-    with pytest.raises(
-        ValueError, match="does not span its axes|values for the 3 axes"
-    ):
+    with pytest.raises(ValueError, match="NGFF-CT-004.*values for 3 axes"):
         to_ome_zarr(
             tmp_path / "refused.ome.zarr",
             dataclasses.replace(multiscales, metadata=metadata),
@@ -591,10 +588,8 @@ def test_a_scale_nested_in_a_sequence_is_checked(tmp_path):
 
 @requires_zarr_v3
 def test_a_transform_spans_the_systems_it_names(tmp_path):
-    # From 0.6 a transform maps between the coordinate systems it names, whose
-    # arity need not be the intrinsic one: here a spatial system beside a
-    # channel axis, which is what a field transform declares. Measured against
-    # the intrinsic axes the scale is short by one and the store is refused.
+    # From 0.6 a transform maps from the intrinsic coordinate system to another
+    # one the entry declares, and its vector has one value per axis of each.
     import dataclasses
 
     from ngff_zarr.v06.zarr_metadata import (
@@ -605,38 +600,44 @@ def test_a_transform_spans_the_systems_it_names(tmp_path):
     )
 
     image = to_ngff_image(
-        np.zeros((2, 4, 5, 6), dtype=np.float32),
-        dims=["c", "z", "y", "x"],
-        scale={"c": 1.0, "z": 2.0, "y": 1.5, "x": 1.0},
-        translation={"c": 0.0, "z": 5.0, "y": -3.0, "x": 7.0},
+        np.zeros((4, 5, 6), dtype=np.float32),
+        dims=["z", "y", "x"],
+        scale={"z": 2.0, "y": 1.5, "x": 1.0},
+        translation={"z": 5.0, "y": -3.0, "x": 7.0},
     )
     multiscales = to_multiscales(image, scale_factors=[], cache=False)
     metadata = multiscales.metadata.to_version("0.6")
     spatial = [Axis(name=name, type="space", unit=None) for name in ("z", "y", "x")]
-    metadata = dataclasses.replace(
-        metadata,
-        coordinateSystems=[
-            *metadata.coordinateSystems,
-            CoordinateSystem(name="phys", axes=spatial),
-        ],
-        coordinateTransformations=[
-            Scale(
-                input=CoordinateSystemIdentifier(name="phys"),
-                output=CoordinateSystemIdentifier(name="phys"),
-                scale=[2.0, 2.0, 2.0],
-            )
-        ],
-    )
+
+    def with_scale(scale):
+        return dataclasses.replace(
+            multiscales,
+            metadata=dataclasses.replace(
+                metadata,
+                coordinateSystems=[
+                    *metadata.coordinateSystems,
+                    CoordinateSystem(name="phys", axes=spatial),
+                ],
+                coordinateTransformations=[
+                    Scale(
+                        input=CoordinateSystemIdentifier(name="intrinsic"),
+                        output=CoordinateSystemIdentifier(name="phys"),
+                        scale=scale,
+                    )
+                ],
+            ),
+        )
+
+    with pytest.raises(ValueError, match="NGFF-CT-015"):
+        to_ome_zarr(tmp_path / "short.ome.zarr", with_scale([2.0, 2.0]), version="0.6")
 
     store = tmp_path / "named.ome.zarr"
-    to_ome_zarr(
-        store, dataclasses.replace(multiscales, metadata=metadata), version="0.6"
-    )
+    to_ome_zarr(store, with_scale([2.0, 2.0, 2.0]), version="0.6")
 
-    back = from_ome_zarr(store)
+    back = from_ome_zarr(store, validate=True)
     entry = back.metadata.coordinateTransformations[0]
     assert entry.scale == [2.0, 2.0, 2.0]
-    assert (entry.input.name, entry.output.name) == ("phys", "phys")
+    assert (entry.input.name, entry.output.name) == ("intrinsic", "phys")
 
 
 @pytest.mark.parametrize(
@@ -648,3 +649,75 @@ def test_a_label_name_that_leaves_its_group_is_not_followed(name):
     from ngff_zarr.validate import _group
 
     assert _group(None, name) is None
+
+
+def test_a_validated_read_checks_the_array_headers(tmp_path):
+    """The rules read the shape and data type of each dataset's array."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.6")
+    root = json.loads((store / "zarr.json").read_text())
+    paths = [d["path"] for d in root["attributes"]["ome"]["multiscales"][0]["datasets"]]
+
+    array_json = store / paths[1] / "zarr.json"
+    array_doc = json.loads(array_json.read_text())
+    array_json.write_text(json.dumps({**array_doc, "data_type": "uint16"}))
+    with pytest.raises(ValidationError, match="NGFF-DS-008"):
+        from_ome_zarr(store, validate=True)
+
+    array_json.write_text(json.dumps(array_doc))
+    root["attributes"]["ome"]["multiscales"][0]["datasets"][1]["path"] = "missing"
+    root["attributes"]["ome"]["multiscales"][0]["datasets"][1][
+        "coordinateTransformations"
+    ][0]["input"]["path"] = "missing"
+    (store / "zarr.json").write_text(json.dumps(root))
+    with pytest.raises(ValidationError, match="NGFF-DS-004"):
+        from_ome_zarr(store, validate=True)
+
+
+def test_a_validated_0_5_read_checks_the_dimension_names(tmp_path):
+    """From 0.5 each array names its dimensions after the axes."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.5")
+    root = json.loads((store / "zarr.json").read_text())
+    path = root["attributes"]["ome"]["multiscales"][0]["datasets"][0]["path"]
+    array_json = store / path / "zarr.json"
+    array_doc = json.loads(array_json.read_text())
+    assert array_doc["dimension_names"] == ["y", "x"]
+    from_ome_zarr(store, validate=True)
+
+    for names, code in ((None, "NGFF-AX-007"), (["x", "y"], "NGFF-AX-008")):
+        array_json.write_text(json.dumps({**array_doc, "dimension_names": names}))
+        with pytest.raises(ValidationError, match=code):
+            from_ome_zarr(store, validate=True)
+
+
+def test_a_validated_read_checks_the_label_images_listed(tmp_path):
+    """A label image the labels group lists is there, with as many datasets
+    as the image."""
+    pytest.importorskip("jsonschema")
+    import json
+
+    image = to_ngff_image(np.zeros((16, 16), dtype=np.uint8), dims=["y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, to_multiscales(image, scale_factors=[2]), version="0.5")
+    labels = store / "labels"
+    labels.mkdir()
+    group = {"zarr_format": 3, "node_type": "group"}
+    attributes = {"ome": {"version": "0.5", "labels": ["cells"]}}
+    (labels / "zarr.json").write_text(json.dumps({**group, "attributes": attributes}))
+    with pytest.raises(ValidationError, match="NGFF-LB-002"):
+        from_ome_zarr(store, validate=True)
+
+    to_ome_zarr(
+        labels / "cells", to_multiscales(image, scale_factors=[]), version="0.5"
+    )
+    with pytest.raises(ValidationError, match="NGFF-IL-002"):
+        from_ome_zarr(store, validate=True)

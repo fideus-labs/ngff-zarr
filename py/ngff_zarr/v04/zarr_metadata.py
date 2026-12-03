@@ -437,7 +437,6 @@ class Metadata:
         cls,
         root_attrs: dict,
         store: StoreLike,
-        validate: bool = False,
         subpath: str | None = None,
     ) -> tuple["Metadata", list["NgffImage"]]:
         """Create Metadata instance from ome-zarr metadata dictionary.
@@ -448,15 +447,11 @@ class Metadata:
             The root attributes dictionary
         store : StoreLike
             The zarr store
-        validate : bool
-            Whether to validate the metadata
         subpath : str, optional
             Sub-path within the store for HCS well/image access (e.g., 'A/1/0')
         """
         import posixpath
         import sys
-
-        import packaging.version
 
         from .._zarrista_utils import open_lazy_array
         from ..ngff_image import NgffImage, non_default_axes_types
@@ -603,30 +598,6 @@ class Metadata:
             ),
             extra=extra,
         )
-
-        if validate:
-            # Strict structural validation of the parsed Metadata, layered after
-            # the schema pass above. The structural rules encode the v0.4+
-            # metadata model (typed axes and per-dataset coordinate
-            # transformations); the legacy v0.1-0.3 layouts predate it, so the
-            # rules are scoped to v0.4 and newer. Imported lazily so the
-            # default validate=False read path incurs no extra import cost.
-            # The declared version is passed through so the version-gated rules
-            # (the RFC-3 axis rules and the RFC 4 orientation checks) apply
-            # exactly the requirements of the store's own version.
-            from ..structural_validation import (
-                ValidateOptions,
-                ValidationLevel,
-                validate_structural,
-            )
-
-            spec_version = packaging.version.parse(str(metadata.version))
-            if spec_version >= packaging.version.parse("0.4"):
-                validate_structural(
-                    metadata,
-                    ValidateOptions(level=ValidationLevel.STRICT),
-                    version=metadata.version,
-                )
 
         return metadata, images
 

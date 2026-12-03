@@ -45,6 +45,7 @@ import {
 import { sceneFromOmeValue } from "../src/io/scene_common.ts";
 import type { Rotation } from "../src/types/zarr_metadata.ts";
 import { bytesOnlyCodecs } from "../src/utils/codecs.ts";
+import { writeMatrixArrays } from "../src/utils/matrix_transform_arrays.ts";
 
 const FIXTURES = new URL("../../py/test/fixtures/scene/", import.meta.url);
 
@@ -223,8 +224,12 @@ function tile0To(name: string, path?: string): Translation {
 const REFUSALS: Array<[string, V06Transform[], string]> = [
   ["no transformation", [], "at least one coordinate transformation"],
   ["unknown image", [toWorld("tile_9", [0, 0])], "does not contain"],
-  ["unknown scene system", [tile0To("universe")], "does not declare"],
-  ["unknown image system", [tile0To("physical", "tile_1")], "which declares"],
+  ["unknown scene system", [tile0To("universe")], "NGFF-SC-006"],
+  [
+    "unknown image system",
+    [tile0To("physical", "tile_1"), toWorld("tile_0", [0, 0])],
+    "which declares",
+  ],
   [
     "nameless reference",
     [
@@ -237,7 +242,7 @@ const REFUSALS: Array<[string, V06Transform[], string]> = [
     ],
     "must name a coordinate system",
   ],
-  ["disconnected graph", [toWorld("tile_0", [0, 0])], "unconnected groups"],
+  ["disconnected graph", [toWorld("tile_0", [0, 0])], "NGFF-CT-042"],
 ];
 
 for (const [label, transforms, message] of REFUSALS) {
@@ -259,7 +264,7 @@ test("write refuses duplicate or empty system names", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "non-empty and unique",
+      "NGFF-CS-003",
     );
   });
 });
@@ -301,6 +306,22 @@ test("scene axis model follows the version", async () => {
       read.coordinateSystems![0].axes.map((axis) => axis.name),
       [..."abcdef"],
     );
+    // Axis names stay unique within a system at every version.
+    const repeated = [..."xx"].map((name) => ({
+      name,
+      type: "space" as const,
+      unit: undefined,
+    }));
+    for (const system of scene.coordinateSystems!) system.axes = repeated;
+    (
+      scene.coordinateTransformations[0] as { translation: number[] }
+    ).translation = [0, 0];
+    await assertRejects(
+      () =>
+        toOmeZarr(`${dir}/repeated.ome.zarr`, scene, { version: "0.9.dev1" }),
+      Error,
+      "NGFF-AX-001",
+    );
   });
 });
 
@@ -311,7 +332,7 @@ test("write refuses vectors that do not span their systems", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "3 translation values for the 2 axes",
+      "translation gives 3 values for 2 axes",
     );
   });
 });
@@ -328,8 +349,98 @@ test("write refuses transforms the reader rejects", async () => {
     await assertRejects(
       () => toOmeZarr(`${dir}/tiles.ome.zarr`, scene),
       Error,
-      "cannot read back",
+      "NGFF-CT-017",
     );
+  });
+});
+
+/** The two tiles, the second reached from the first through a field. */
+async function warpedTiles(): Promise<NgffScene> {
+  const { scene } = await tilesScene();
+  scene.coordinateTransformations.push({
+    type: "displacements",
+    path: "dfield",
+    input: { path: "tile_0", name: "intrinsic" },
+    output: { path: "tile_1", name: "intrinsic" },
+  } as Displacements);
+  return scene;
+}
+
+async function writeField(
+  store: string,
+  shape: number[],
+  dims: string[],
+): Promise<void> {
+  // A field of another shape replaces the old one whole.
+  await remove(`${store}/dfield`, { recursive: true }).catch(() => undefined);
+  const field = await toNgffImage(
+    new Float32Array(shape.reduce((a, b) => a * b, 1)),
+    { dims, shape, axesTypes: { c: "displacement" } },
+  );
+  await toOmeZarr(
+    `${store}/dfield`,
+    await toMultiscales(field, { scaleFactors: [] }),
+    { version: "0.6" },
+  );
+}
+
+for (const [shape, dims, code] of [
+  // Three displacements for 2D tiles.
+  [[3, 16, 16], ["c", "y", "x"], "NGFF-CT-035"],
+  // A 3D field holds itself together, but the scene joins 2D tiles.
+  [[3, 4, 16, 16], ["c", "z", "y", "x"], "NGFF-CT-033"],
+] as [number[], string[], string][]) {
+  test(`a scene field is checked against the tiles it joins: ${code}`, async () => {
+    await withTempDir(async (dir) => {
+      const store = `${dir}/registered.ome.zarr`;
+      await writeField(store, shape, dims);
+      await assertRejects(
+        async () => toOmeZarr(store, await warpedTiles(), { overwrite: false }),
+        Error,
+        code,
+      );
+
+      // A field replaced after the scene was written is caught on a
+      // validated read.
+      await writeField(store, [2, 16, 16], ["c", "y", "x"]);
+      await toOmeZarr(store, await warpedTiles(), { overwrite: false });
+      await fromOmeZarr(store, { kind: "scene", validate: true });
+      await writeField(store, shape, dims);
+      await assertRejects(
+        () => fromOmeZarr(store, { kind: "scene", validate: true }),
+        Error,
+        code,
+      );
+    });
+  });
+}
+
+test("a scene with a transformation from a system to itself reads back", async () => {
+  await withTempDir(async (dir) => {
+    const { scene } = await tilesScene();
+    scene.coordinateTransformations.push({
+      type: "translation",
+      translation: [1, 1],
+      input: { name: "world" },
+      output: { name: "world" },
+    });
+    const store = `${dir}/tiles.ome.zarr`;
+    await toOmeZarr(store, scene);
+    await fromOmeZarr(store, { kind: "scene", validate: true });
+  });
+});
+
+test("an image that breaks a rule stops the scene before any write", async () => {
+  await withTempDir(async (dir) => {
+    const { scene } = await tilesScene();
+    scene.images.tile_1.metadata.omero = {
+      channels: [
+        { color: "xyz", window: { min: 0, max: 255, start: 0, end: 255 } },
+      ],
+    };
+    const store = `${dir}/tiles.ome.zarr`;
+    await assertRejects(() => toOmeZarr(store, scene), Error, "NGFF-OM-001");
+    await assertRejects(() => stat(store), Error, "ENOENT");
   });
 });
 
@@ -568,6 +679,20 @@ test("a requested version is checked against the stored one", async () => {
   });
 });
 
+test("a validated read reports a missing image", async () => {
+  await withTempDir(async (dir) => {
+    const { scene } = await tilesScene();
+    const store = `${dir}/tiles.ome.zarr`;
+    await toOmeZarr(store, scene);
+    await remove(`${store}/tile_1`, { recursive: true });
+    await assertRejects(
+      () => fromOmeZarr(store, { kind: "scene", validate: true }),
+      Error,
+      "NGFF-SC-007",
+    );
+  });
+});
+
 test("read validates references against the store", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
@@ -586,7 +711,7 @@ test("read validates references against the store", async () => {
     await assertRejects(
       () => fromOmeZarr(store, { kind: "scene", validate: true }),
       Error,
-      "does not declare",
+      "NGFF-SC-006",
     );
   });
 });
@@ -949,17 +1074,23 @@ test("the scene's own matrices are stored in arrays", async () => {
 test("a stored rotation of a scene is checked when validating", async () => {
   await withTempDir(async (dir) => {
     const { scene } = await tilesScene();
+    const stored = [
+      [2, 0],
+      [0, 1],
+    ];
     const rotation: Rotation = {
       type: "rotation",
-      rotation: [
-        [2, 0],
-        [0, 1],
-      ],
+      rotation: stored,
       input: { path: "tile_1", name: "intrinsic" },
       output: { name: "world" },
     };
     scene.coordinateTransformations[1] = rotation;
     const store = `${dir}/tiles.ome.zarr`;
+    await assertRejects(() => toOmeZarr(store, scene), Error, "NGFF-CT-027");
+    rotation.rotation = [
+      [1, 0],
+      [0, 1],
+    ];
     await toOmeZarr(store, scene);
     const document = await rootDocument(store);
     const ome = (document.attributes as Record<string, unknown>).ome as Record<
@@ -971,18 +1102,62 @@ test("a stored rotation of a scene is checked when validating", async () => {
         .coordinateTransformations as Record<string, unknown>[]
     )[1];
     assertEquals("rotation" in written, false);
-    assertEquals(typeof written.path, "string");
+    await writeMatrixArrays(
+      zarr.root(new FileSystemStore(store)),
+      new Map([
+        [
+          written.path as string,
+          {
+            shape: [2, 2] as [number, number],
+            data: Float64Array.from(stored.flat()),
+          },
+        ],
+      ]),
+    );
 
     const read = await fromOmeZarr(store, { kind: "scene" });
     assertEquals(
       (read.coordinateTransformations[1] as Rotation).rotation,
-      rotation.rotation,
+      stored,
     );
     await assertRejects(
       () => fromOmeZarr(store, { kind: "scene", validate: true }),
       Error,
       "NGFF-CT-027",
     );
+    // A write that names the stored matrix by path checks it as the read does.
+    rotation.rotation = [];
+    rotation.path = written.path as string;
+    await assertRejects(
+      () => toOmeZarr(store, scene, { overwrite: false }),
+      Error,
+      "NGFF-CT-027",
+    );
+    // It is measured against the two 2D image systems it joins.
+    rotation.output = { path: "tile_0", name: "intrinsic" };
+    const storeMatrix = (size: number) =>
+      writeMatrixArrays(
+        zarr.root(new FileSystemStore(store)),
+        new Map([
+          [
+            written.path as string,
+            {
+              shape: [size, size] as [number, number],
+              data: Float64Array.from({ length: size * size }, (_, i) =>
+                i % (size + 1) === 0 ? 1 : 0,
+              ),
+            },
+          ],
+        ]),
+      );
+    await storeMatrix(3);
+    await assertRejects(
+      () => toOmeZarr(store, scene, { overwrite: false }),
+      Error,
+      "NGFF-CT-030",
+    );
+    await storeMatrix(2);
+    await toOmeZarr(store, scene, { overwrite: false });
   });
 });
 
@@ -1077,7 +1252,6 @@ test("upstream stitching example", async () => {
   const ome = await upstream("scene_stitching.json");
   const { coordinateSystems, coordinateTransformations } = sceneFromOmeValue(
     ome.scene as Record<string, unknown>,
-    "0.6",
   );
   assertEquals(
     coordinateSystems!.map((system) => system.name),
@@ -1107,7 +1281,6 @@ test("upstream registration example", async () => {
   const ome = await upstream("scene_registration.json");
   const { coordinateSystems, coordinateTransformations } = sceneFromOmeValue(
     ome.scene as Record<string, unknown>,
-    "0.6",
   );
   assertEquals(coordinateSystems, undefined);
   assertEquals(coordinateTransformations.length, 1);

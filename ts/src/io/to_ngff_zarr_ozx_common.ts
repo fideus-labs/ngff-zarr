@@ -33,15 +33,12 @@ import {
 } from "../types/supported_versions.ts";
 import { detectVersion } from "../utils/parse_metadata.ts";
 import {
-  SpecRule,
   validateAxisCount,
-  validateAxisNamesUnique,
-  validateAxisOrder,
-  validateAxisType,
   validateSpatialAxisOrder,
   ValidationError,
 } from "../utils/structural_validation.ts";
 import { pyRepr, pyReprOptional } from "../utils/py_format.ts";
+import { checkRules } from "../utils/validate.ts";
 import {
   type ChunksPerShard,
   ensureRangeReads,
@@ -83,33 +80,42 @@ function axisViews(
 /**
  * Refuse to serialize an axis model the target `version` cannot express.
  *
- * Reuses the axis rules of the structural pass, but this is a second
- * dispatcher, not the same pass as {@link validateStructural}, and it differs
- * from it two ways:
+ * The JSON Schema of each version up to 0.6 allows 2 to 5 axes, 2 or 3 of them
+ * of type `space` (or, at 0.6, two or more of type `array`), in every
+ * coordinate system (see {@link axisViews}); the
+ * writers check the rule table, not the schema, so these counts are checked
+ * here. The other axis rules are in the table.
+ * ponytail: the counts duplicate the schema until the writers check it, as
+ * the Python writer would need jsonschema as a core dependency.
  *
- * 1. It runs only the five axis rules, not the full image cascade.
- * 2. Where the target version serializes coordinate systems, it checks *every*
- *    one of them (see {@link axisViews}), while the structural pass reduces the
- *    metadata to the intrinsic system's axes.
+ * From 0.6 a transform on the multiscales entry maps between two named
+ * coordinate systems, and the schema requires both `input` and `output` to
+ * name one, so a transform without them is refused here too.
  */
 function gateAxisModel(metadata: MetadataInterface, version: string): void {
   gateAxisViews(axisViews(metadata, version), version);
+  if (version !== "0.6" && version !== "0.9.dev1") return;
+  (metadata.coordinateTransformations ?? []).forEach((transform, index) => {
+    for (const side of ["input", "output"] as const) {
+      if (transform[side]?.name === undefined) {
+        throw new Error(
+          `multiscales coordinateTransformations[${index}] ` +
+            `(${transform.type}) names no ${side} coordinate system; ` +
+            "OME-Zarr 0.6 requires every multiscale-level transformation " +
+            "to name both its input and its output coordinate system",
+        );
+      }
+    }
+  });
 }
 
-/** Apply the axis rules of `version` to each `{ location, axes }` view. */
+/** Apply the axis counts of `version` to each `{ location, axes }` view. */
 export function gateAxisViews(
   views: Array<{ location: string; axes: Axis[] }>,
   version: string,
 ): void {
-  const rules = [
-    validateAxisCount,
-    validateAxisType,
-    validateAxisOrder,
-    validateSpatialAxisOrder,
-    validateAxisNamesUnique,
-  ];
   for (const view of views) {
-    for (const rule of rules) {
+    for (const rule of [validateAxisCount, validateSpatialAxisOrder]) {
       try {
         rule({ axes: view.axes }, version);
       } catch (error) {
@@ -119,13 +125,6 @@ export function gateAxisViews(
         const rendered = view.axes
           .map((ax) => `${pyRepr(ax.name)}(type=${pyReprOptional(ax.type)})`)
           .join(", ");
-        if (error.rule === SpecRule.AxisNamesUnique) {
-          // Required at every version, 0.9.dev1 included.
-          throw new Error(
-            `Cannot write OME-Zarr version="${version}": ${error.detail} ` +
-              `Axes at ${view.location}: [${rendered}].`,
-          );
-        }
         throw new Error(
           `Cannot write OME-Zarr version="${version}": this axis model violates ` +
             `that version's [${error.rule}] rule. ${error.detail} ` +
@@ -136,102 +135,6 @@ export function gateAxisViews(
         );
       }
     }
-  }
-}
-
-/**
- * Refuse a scale or translation whose vector does not span the axes it
- * applies to: `transform`'s own vectors, then those of its sequence members,
- * which span what the sequence spans. `systems` maps a coordinate system
- * name to its axis count, so a transform naming one spans that count;
- * otherwise it spans `inherited`. Mirrors the Python `_gate_spans`.
- */
-export function gateSpans(
-  transform: unknown,
-  where: string,
-  systems: Map<string, number>,
-  inherited: Set<number>,
-): void {
-  const record = transform as Record<string, unknown>;
-  const named = new Set<number>();
-  for (const side of ["input", "output"]) {
-    const reference = record[side] as { name?: unknown } | undefined;
-    const count =
-      typeof reference?.name === "string"
-        ? systems.get(reference.name)
-        : undefined;
-    if (count !== undefined) {
-      named.add(count);
-    }
-  }
-  const spans = named.size > 0 ? named : inherited;
-  for (const kind of ["scale", "translation"]) {
-    const vector = record[kind];
-    if (Array.isArray(vector) && !spans.has(vector.length)) {
-      const axes = [...spans].sort((a, b) => a - b).join(" or ");
-      throw new Error(
-        `${where} (${record.type}) gives ${vector.length} ${kind} values ` +
-          `for the ${axes} axes it applies to; a transform that does not ` +
-          "span its axes cannot be applied by a reader.",
-      );
-    }
-  }
-  const members = record.transformations;
-  if (Array.isArray(members)) {
-    members.forEach((member, position) =>
-      gateSpans(
-        member,
-        `${where}.transformations[${position}]`,
-        systems,
-        spans,
-      ),
-    );
-  }
-}
-
-/**
- * Refuse a scale or translation whose vector does not span the axes it
- * applies to, at the multiscales level and the dataset level alike. A
- * transform naming a coordinate system spans the axes the target `version`
- * writes for it (see {@link axisViews}: the first system is written from
- * `metadata.axes`, and a 0.4/0.5 target writes no system at all); any other
- * spans the intrinsic axes. Mirrors the Python `_gate_transform_arity`.
- */
-function gateTransformArity(
-  metadata: MetadataInterface,
-  version: string,
-): void {
-  const systems = new Map<string, number>();
-  if (version === "0.6" || version === NgffVersion.V09dev1) {
-    (metadata.coordinateSystems ?? []).forEach((system, index) => {
-      systems.set(
-        system.name,
-        index === 0 ? metadata.axes.length : system.axes.length,
-      );
-    });
-  }
-  const intrinsic = metadata.axes.length;
-  if (intrinsic === 0) {
-    return;
-  }
-  const levels: Array<[string, unknown[]]> = [
-    ["the multiscales", metadata.coordinateTransformations ?? []],
-  ];
-  for (const dataset of metadata.datasets) {
-    levels.push([
-      `dataset '${dataset.path}'`,
-      dataset.coordinateTransformations ?? [],
-    ]);
-  }
-  for (const [where, transforms] of levels) {
-    transforms.forEach((transform, index) =>
-      gateSpans(
-        transform,
-        `${where} coordinateTransformations[${index}]`,
-        systems,
-        new Set([intrinsic]),
-      ),
-    );
   }
 }
 
@@ -296,20 +199,33 @@ export interface RootDocument {
  *
  * Richer v0.6-only top-level transforms are reduced to the simple
  * scale/translation subset for 0.4/0.5 via {@link legacyTopLevelTransforms}.
+ * `gate` false skips the writers' axis count gate, which the deprecated
+ * `validateStructural` does not apply.
  */
 export function buildRootDocument(
   metadata: MetadataInterface,
   version: "0.4" | "0.5" | "0.6" | "0.9.dev1",
+  gate = true,
 ): RootDocument {
-  gateAxisModel(metadata, version);
-  gateTransformArity(metadata, version);
+  if (gate) gateAxisModel(metadata, version);
 
   // Process axes (orientation included when present).
   const processedAxes = processAxes(metadata.axes);
 
   if (version === "0.9.dev1") {
     // "0.9.dev1" is already the on-disk string.
-    const v09Entry = buildV06MultiscalesEntry(metadata, processedAxes, version);
+    const v09Entry = buildV06MultiscalesEntry(metadata, processedAxes);
+    // The rules read the matrices inline, before they move to arrays.
+    checkRules(
+      {
+        ome: {
+          version: NgffVersion.V09dev1,
+          multiscales: [v09Entry],
+          ...(metadata.omero && { omero: metadata.omero }),
+        },
+      },
+      version,
+    );
     const matrixArrays = externalizeMatrixTransforms(
       v09Entry.coordinateTransformations,
       metadata.datasets.map((dataset) => dataset.path),
@@ -327,7 +243,18 @@ export function buildRootDocument(
   }
 
   if (version === "0.6") {
-    const v06Entry = buildV06MultiscalesEntry(metadata, processedAxes, version);
+    const v06Entry = buildV06MultiscalesEntry(metadata, processedAxes);
+    // The rules read the matrices inline, before they move to arrays.
+    checkRules(
+      {
+        ome: {
+          version: V06_ONDISK_VERSION,
+          multiscales: [v06Entry],
+          ...(metadata.omero && { omero: metadata.omero }),
+        },
+      },
+      version,
+    );
     const matrixArrays = externalizeMatrixTransforms(
       v06Entry.coordinateTransformations,
       metadata.datasets.map((dataset) => dataset.path),
@@ -375,6 +302,7 @@ export function buildRootDocument(
           multiscales: [multiscalesMetadata],
           ...(metadata.omero && { omero: metadata.omero }),
         };
+  checkRules(attributes, version);
   return { attributes, matrixArrays: new Map() };
 }
 

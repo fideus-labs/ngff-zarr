@@ -75,10 +75,12 @@ every output axis is produced by exactly one item.
 
 `Bijection` pairs an explicit `forward` transformation with its `inverse`.
 Constraints that follow from a transform's parameters alone are enforced
-when it is constructed, so an invalid instance cannot exist; the ones that
-depend on the resolved input and output coordinate systems are checked on read, and by
-`ngff_zarr.v06.zarr_metadata.validate_transform` (or the transform's own
-`validate` method) for programmatically built transforms.
+when it is constructed, so an invalid instance cannot exist. The ones that
+depend on the input and output coordinate systems are rules of the rule table
+(see [Validation](validation/overview.md)): a validated read and the writers
+run them, and `ngff_zarr.v06.zarr_metadata.validate_transform` (or the
+transform's own `validate` method) runs them on one transform against the
+coordinate systems it is given.
 
 Every transform has an `input` and `output`, each a
 `CoordinateSystemIdentifier` naming a coordinate system (`name=`) or referencing
@@ -220,13 +222,12 @@ system = multiscales.metadata.intrinsic_coordinate_system
 system.axes[0].type = nz.AxisType.Displacement
 ```
 
-## A standalone field store, written region by region
+## A field written region by region
 
-A registration's artifact is often the field itself. `declare_field_transform`
-declares it on the field's own multiscales -- a spatial coordinate system
-derived from its axes, mapped onto itself -- and the declared store can then be
-created with `metadata_only=True` and filled through `open_array`, so a field
-larger than memory is never assembled:
+A registration's artifact is often the field itself. The field is an ordinary
+multiscale image, so its store can be created with `metadata_only=True` and
+filled through `open_array`, and a field larger than memory is never
+assembled:
 
 ```python
 import dask.array as da
@@ -240,9 +241,8 @@ field = nz.to_ngff_image(
 )
 field.axes_types = {"c": nz.AxisType.Displacement}
 multiscales = nz.to_multiscales(field, scale_factors=[])
-multiscales = nz.declare_field_transform(multiscales)
 
-store = "field.ome.zarr"
+store = "warped.ome.zarr/displacement_field"
 nz.to_ome_zarr(store, multiscales, version="0.6", metadata_only=True)
 array = nz.open_array(store, multiscales.metadata.datasets[0].path)
 for start in range(0, 512, 64):
@@ -255,9 +255,12 @@ The component order is the specification's: component *i* displaces the *i*-th
 spatial axis (`z`, `y`, `x` here). A producer holding ITK-ordered vectors
 (`x`, `y`, `z` components) reverses its component axis before assigning.
 
-The declaration requires OME-Zarr 0.6: earlier versions cannot carry
-multiscale-level transformations, and `to_ome_zarr` refuses to write one there
-rather than dropping the declaration silently.
+The field holds no transformation of its own. The `displacements` entry that
+applies it belongs to the image it moves, from that image's intrinsic
+coordinate system, as the next section shows; `declare_field_transform` builds
+it and refuses one that starts and ends elsewhere. It requires OME-Zarr 0.6:
+earlier versions cannot carry multiscale-level transformations, and
+`to_ome_zarr` refuses to write one there rather than dropping it silently.
 
 ## Write an image and its transformation into one store
 

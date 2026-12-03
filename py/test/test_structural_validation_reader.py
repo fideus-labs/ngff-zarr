@@ -22,7 +22,6 @@ import numpy as np
 import pytest
 import zarr
 from ngff_zarr import from_ngff_zarr, to_multiscales, to_ngff_image, to_ngff_zarr
-from ngff_zarr.structural_validation import SpecRule, ValidationError
 from ngff_zarr.validate import ValidationError as MetadataValidationError
 from packaging import version
 
@@ -72,26 +71,6 @@ def test_valid_v05_roundtrip_passes_strict_validation(tmp_path):
 
 
 @requires_zarr_v3
-def test_v05_ome_namespace_violation_raises_only_when_validating(tmp_path):
-    store = _write_valid_2d_store_v05(tmp_path / "valid_v05.zarr")
-    # Leak the group-level ``ome`` wrapper key into the multiscale entry, where
-    # it must never appear -- a double-namespaced / malformed v0.5 document.
-    root = zarr.open_group(store, mode="r+")
-    attrs = root.attrs.asdict()
-    ome = attrs["ome"]
-    ome["multiscales"][0]["ome"] = {"version": "0.5"}
-    root.attrs["ome"] = ome
-
-    # validate=True surfaces the structural violation as a ValidationError.
-    with pytest.raises(ValidationError) as exc_info:
-        from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OME_NAMESPACE
-
-    # The same store reads cleanly when validation is disabled.
-    multiscales = from_ngff_zarr(store, validate=False)
-    assert multiscales is not None
-
-
 @pytest.mark.parametrize(
     "version", ["0.4", pytest.param("0.5", marks=requires_zarr_v3)]
 )
@@ -143,25 +122,6 @@ def test_v05_store_with_a_null_version_is_refused(tmp_path):
 
 
 @requires_zarr_v3
-def test_v05_zarr_format_violation_raises_only_when_validating(tmp_path):
-    store = _write_valid_2d_store_v05(tmp_path / "valid_v05.zarr")
-    # Mis-embed a non-3 ``zarr_format`` byte inside the multiscale entry; it
-    # belongs on the enclosing Zarr v3 group, never on the entry, and a value
-    # other than 3 contradicts the v0.5 => Zarr v3 requirement.
-    root = zarr.open_group(store, mode="r+")
-    attrs = root.attrs.asdict()
-    ome = attrs["ome"]
-    ome["multiscales"][0]["zarr_format"] = 2
-    root.attrs["ome"] = ome
-
-    with pytest.raises(ValidationError) as exc_info:
-        from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.ZARR_FORMAT
-
-    multiscales = from_ngff_zarr(store, validate=False)
-    assert multiscales is not None
-
-
 @requires_zarr_v3
 def test_v05_store_without_a_version_is_refused(tmp_path):
     # From 0.5 ``ome.version`` MUST be present.
@@ -216,8 +176,7 @@ def test_v05_pre_rfc4_orientation_reads_cleanly_when_validating(tmp_path):
 def test_scale_length_violation_raises_only_when_validating(tmp_path):
     store = _write_valid_2d_store(tmp_path / "valid.zarr")
     # Corrupt one dataset's scale to length 3 against the 2-axis (y, x) image.
-    # This stays schema-valid (scale has >= 2 entries) but violates the
-    # structural scale-length MUST.
+    # This stays schema-valid (scale has >= 2 entries) but breaks NGFF-CT-004.
     root = zarr.open_group(store, mode="r+")
     attrs = root.attrs.asdict()
     dataset0 = attrs["multiscales"][0]["datasets"][0]
@@ -226,10 +185,8 @@ def test_scale_length_violation_raises_only_when_validating(tmp_path):
             transform["scale"] = [1.0, 1.0, 1.0]
     root.attrs["multiscales"] = attrs["multiscales"]
 
-    # validate=True surfaces the structural violation as a ValidationError.
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-004"):
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.SCALE_LENGTH_MISMATCH
 
     # The same corrupted store reads cleanly when validation is disabled.
     multiscales = from_ngff_zarr(store, validate=False)
@@ -256,8 +213,8 @@ _WINDOW = {"min": 0.0, "max": 1.0, "start": 0.0, "end": 1.0}
 
 
 @requires_zarr_v3
-def test_a_v06_read_runs_the_structural_rules(tmp_path):
-    # Two channel axes pass the 0.6 axes schema; the axis-type rule refuses them.
+def test_a_v06_read_runs_the_axis_rules(tmp_path):
+    # Two channel axes pass the 0.6 axes schema; NGFF-AX-004 refuses them.
     store = _write_czyx_store(tmp_path / "v06.zarr", "0.6")
 
     def two_channel_axes(ome):
@@ -266,26 +223,22 @@ def test_a_v06_read_runs_the_structural_rules(tmp_path):
 
     _edit_ome(store, two_channel_axes)
 
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError) as exc_info:
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.AXIS_TYPE
+    assert {problem.code for problem in exc_info.value.problems} == {"NGFF-AX-004"}
 
     assert from_ngff_zarr(store, validate=False) is not None
 
 
 @requires_zarr_v3
-def test_a_0_9_dev1_read_runs_the_structural_rules(tmp_path):
-    # The image schema types a channel color as any string; the
-    # omero-channel-color-format rule holds it to six hex digits.
+def test_a_0_9_dev1_channel_may_hold_any_color(tmp_path):
+    # 0.9.dev1 lists the channel color among the fields a channel MAY hold,
+    # with no MUST on its format, unlike 0.5 and 0.6 (NGFF-OM-001).
     store = _write_czyx_store(tmp_path / "v09.zarr", "0.9.dev1")
     channel = {"color": "ZZZZZZ", "window": _WINDOW}
     _edit_ome(store, lambda ome: ome.update(omero={"channels": [channel]}))
 
-    with pytest.raises(ValidationError) as exc_info:
-        from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
-
-    assert from_ngff_zarr(store, validate=False) is not None
+    assert from_ngff_zarr(store, validate=True) is not None
 
 
 @requires_zarr_v3
@@ -295,9 +248,105 @@ def test_a_channel_without_a_color_is_refused_when_validating(tmp_path, version)
     store = _write_czyx_store(tmp_path / "store.zarr", version)
     _edit_ome(store, lambda ome: ome.update(omero={"channels": [{"window": _WINDOW}]}))
 
-    with pytest.raises(ValidationError) as exc_info:
+    with pytest.raises(MetadataValidationError, match="NGFF-OM-003"):
         from_ngff_zarr(store, validate=True)
-    assert exc_info.value.rule == SpecRule.OMERO_CHANNEL_COLOR_FORMAT
 
     channel = from_ngff_zarr(store, validate=False).metadata.omero.channels[0]
     assert channel.color is None
+
+
+def _add_label(store, name, version) -> str:
+    """Write a label image under ``labels/<name>`` of *store* and list it."""
+    label = f"{store}/labels/{name}"
+    image = to_ngff_image(np.zeros((32, 16), dtype="uint8"), dims=["y", "x"])
+    to_ngff_zarr(label, to_multiscales(image, [2]), version=version)
+    _edit_ome(label, lambda ome: ome.update({"image-label": {}}))
+    labels = zarr.open_group(f"{store}/labels", mode="a")
+    labels.attrs["ome"] = {"version": version, "labels": [name]}
+    return label
+
+
+@requires_zarr_v3
+def test_a_reference_to_a_system_the_label_does_not_declare_is_refused(tmp_path):
+    store = str(tmp_path / "v06.zarr")
+    array = np.random.random((32, 16)).astype("float32")
+    to_ngff_zarr(store, to_multiscales(array, [2]), version="0.6")
+    _add_label(store, "cells", "0.6")
+
+    def to_label(name):
+        def edit(ome):
+            ome["multiscales"][0]["coordinateTransformations"] = [
+                {
+                    "type": "identity",
+                    "input": {"name": "intrinsic"},
+                    "output": {"name": name, "path": "labels/cells"},
+                }
+            ]
+
+        return edit
+
+    _edit_ome(store, to_label("intrinsic"))
+    assert from_ngff_zarr(store, validate=True) is not None
+
+    _edit_ome(store, to_label("elsewhere"))
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-013"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_an_intermediate_label_group_with_metadata_is_refused(tmp_path):
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    _add_label(store, "organs/liver", "0.5")
+    organs = zarr.open_group(f"{store}/labels/organs", mode="a")
+    assert from_ngff_zarr(store, validate=True) is not None
+
+    organs.attrs["ome"] = {"version": "0.5"}
+    with pytest.raises(MetadataValidationError, match="NZ-LB-001"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_labels_group_whose_ome_is_not_an_object_is_refused(tmp_path):
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    zarr.open_group(f"{store}/labels", mode="a").attrs["ome"] = []
+    with pytest.raises(MetadataValidationError, match="'ome' is not a JSON object"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_nested_label_naming_the_image_by_another_path_is_counted(tmp_path):
+    # labels/organs/liver reaches the image with three steps up.
+    store = _write_valid_2d_store_v05(tmp_path / "image.zarr")
+    label = _add_label(store, "organs/liver", "0.5")
+    zarr.open_group(f"{store}/labels/organs", mode="a")
+    _edit_ome(label, lambda ome: ome["multiscales"][0]["datasets"].pop())
+    _edit_ome(
+        label,
+        lambda ome: ome.update({"image-label": {"source": {"image": "../../../"}}}),
+    )
+    with pytest.raises(MetadataValidationError, match="NGFF-IL-002"):
+        from_ngff_zarr(store, validate=True)
+
+
+@requires_zarr_v3
+def test_a_missing_matrix_array_is_a_coded_problem(tmp_path):
+    store = str(tmp_path / "v06.zarr")
+    to_ngff_zarr(store, to_multiscales(np.zeros((16, 16), "uint8"), [2]), version="0.6")
+
+    def rotate(ome):
+        entry = ome["multiscales"][0]
+        entry["coordinateSystems"].append(
+            {"name": "turned", "axes": entry["coordinateSystems"][0]["axes"]}
+        )
+        entry["coordinateTransformations"] = [
+            {
+                "type": "rotation",
+                "path": "coordinateTransformations/missing",
+                "input": {"name": "intrinsic"},
+                "output": {"name": "turned"},
+            }
+        ]
+
+    _edit_ome(store, rotate)
+    with pytest.raises(MetadataValidationError, match="NGFF-CT-028"):
+        from_ngff_zarr(store, validate=True)

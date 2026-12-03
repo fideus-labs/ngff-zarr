@@ -359,6 +359,7 @@ def from_ome_zarr(
             version=version,
             storage_options=storage_options,
             array_store=store,
+            node=root,
         )
     if not subpath and _is_transformation_document(ome_initial):
         if kind != "transformation":
@@ -455,7 +456,7 @@ def from_ome_zarr(
         try:
             root = root[subpath]
         except KeyError:
-            raise ValueError(
+            raise _NoValidZarrGroupError(
                 f"Sub-path '{subpath}' not found in store. "
                 f"Ensure the path is correct (e.g., 'A/1/0' for well A1, field 0)."
             )
@@ -476,7 +477,7 @@ def from_ome_zarr(
     if validate:
         from .validate import ValidationError, store_problems
 
-        if problems := store_problems(root, version):
+        if problems := store_problems(root, version, store, subpath):
             raise ValidationError(problems)
 
     if version == "0.9.dev1" or version.startswith("0.6"):
@@ -488,13 +489,6 @@ def from_ome_zarr(
         metadata_obj, images = Metadata._from_zarr_attrs(
             root_attrs, store, subpath=subpath
         )
-        if validate:
-            # The v0.4 and v0.5 parsers run this pass themselves. The version
-            # lifts the axis caps at 0.9.dev1 and turns the RFC-4 orientation
-            # rules on there.
-            from .structural_validation import validate_structural
-
-            validate_structural(metadata_obj, version=version)
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["ome"]["multiscales"][0]
         )
@@ -530,7 +524,7 @@ def from_ome_zarr(
             raise ValueError(error_msg)
 
         metadata_obj, images = Metadata._from_zarr_attrs(
-            root_attrs, store, validate=validate, subpath=subpath
+            root_attrs, store, subpath=subpath
         )
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["ome"]["multiscales"][0]
@@ -541,7 +535,7 @@ def from_ome_zarr(
 
         # v0.4 metadata validation is handled by Metadata._from_zarr_attrs
         metadata_obj, images = Metadata._from_zarr_attrs(
-            root_attrs, store, validate=validate, subpath=subpath
+            root_attrs, store, subpath=subpath
         )
         method, method_type, method_metadata = _extract_method_metadata(
             root_attrs["multiscales"][0]

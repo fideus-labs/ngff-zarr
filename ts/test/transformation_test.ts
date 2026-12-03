@@ -14,7 +14,8 @@ import {
   writeTextFile,
 } from "./_fs.ts";
 import { assertEquals, assertInstanceOf, assertRejects } from "./_assert.ts";
-import { ZipFileStore } from "@zarrita/storage";
+import * as zarr from "zarrita";
+import { FileSystemStore, ZipFileStore } from "@zarrita/storage";
 import {
   type Affine,
   type Displacements,
@@ -31,6 +32,7 @@ import {
 import type { MemoryStore } from "../src/io/from_ngff_zarr.ts";
 import { fromOmeZarr as fromOmeZarrBrowser } from "../src/io/from_ngff_zarr-browser.ts";
 import type { Rotation } from "../src/types/zarr_metadata.ts";
+import { writeMatrixArrays } from "../src/utils/matrix_transform_arrays.ts";
 import { ValidationError } from "../src/utils/validate.ts";
 import {
   storeToZip as storeToZipBrowser,
@@ -229,32 +231,61 @@ test("a validated read applies the shared rules", async () => {
       Error,
       "NGFF-CT-015",
     );
-    assertInstanceOf(error.cause, ValidationError);
+    assertInstanceOf(error, ValidationError);
   });
 });
 
 test("a stored rotation is checked when validating", async () => {
   await withTempDir(async (dir) => {
     const store = `${dir}/rotation.ome.zarr`;
+    const stored = [
+      [2, 0],
+      [0, 1],
+    ];
     const rotation: Rotation = {
       type: "rotation",
-      rotation: [
-        [2, 0],
-        [0, 1],
-      ],
+      rotation: stored,
       input: { name: "a" },
       output: { name: "b" },
     };
+    await assertRejects(
+      () => toOmeZarr(store, rotation),
+      ValidationError,
+      "NGFF-CT-027",
+    );
+    rotation.rotation = [
+      [1, 0],
+      [0, 1],
+    ];
     await toOmeZarr(store, rotation);
     const document = JSON.parse(await readTextFile(`${store}/zarr.json`));
     const [written] = document.attributes.ome.coordinateTransformations;
     assertEquals("rotation" in written, false);
-    assertEquals(typeof written.path, "string");
+    await writeMatrixArrays(
+      zarr.root(new FileSystemStore(store)),
+      new Map([
+        [
+          written.path as string,
+          {
+            shape: [2, 2] as [number, number],
+            data: Float64Array.from(stored.flat()),
+          },
+        ],
+      ]),
+    );
 
     const read = await fromOmeZarr(store, { kind: "transformation" });
-    assertEquals((read as Rotation).rotation, rotation.rotation);
+    assertEquals((read as Rotation).rotation, stored);
     await assertRejects(
       () => fromOmeZarr(store, { kind: "transformation", validate: true }),
+      Error,
+      "NGFF-CT-027",
+    );
+    // A write that names the stored matrix by path checks it as the read does.
+    rotation.rotation = [];
+    rotation.path = written.path as string;
+    await assertRejects(
+      () => toOmeZarr(store, rotation, { overwrite: false }),
       Error,
       "NGFF-CT-027",
     );

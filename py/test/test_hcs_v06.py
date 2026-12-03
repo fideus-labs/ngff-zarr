@@ -300,9 +300,9 @@ def test_write_hcs_well_image_requires_an_acquisition_when_plate_declares_severa
 ):
     """A plate with several acquisitions refuses an image that names none.
 
-    The specification requires the reference then (the reader's
-    ``well-acquisition-missing`` rule); the writer refuses up front rather
-    than write a well document the reader would reject.
+    The specification requires the reference then (NGFF-WL-008, which a
+    validated read checks); the writer refuses up front rather than write a
+    well document the reader would reject.
     """
     store = tmp_path / "plate.ome.zarr"
     plate_metadata = _plate_metadata("0.6")
@@ -332,6 +332,19 @@ def test_write_hcs_well_image_requires_an_acquisition_when_plate_declares_severa
     write(1)
     well = from_hcs_zarr(str(store), validate=True).get_well("A", "1")
     assert [img.acquisition for img in well.images] == [1]
+
+    # A well read with validation is checked against its plate's acquisitions.
+    well_json = store / "A" / "1" / "zarr.json"
+    for image, code in (
+        ({"path": "0"}, "NGFF-WL-008"),
+        ({"path": "0", "acquisition": 7}, "NGFF-WL-009"),
+    ):
+        document = json.loads(well_json.read_text())
+        document["attributes"]["ome"]["well"]["images"] = [image]
+        well_json.write_text(json.dumps(document))
+        plate = from_hcs_zarr(str(store), validate=True)
+        with pytest.raises(ValidationError, match=code):
+            plate.get_well("A", "1")
 
 
 def test_hcs_writers_reject_a_version_the_plate_was_not_created_with(tmp_path):

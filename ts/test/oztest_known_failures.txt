@@ -1,6 +1,7 @@
-# oztest validate_zarr cases this port does not pass yet, with the status the
-# oztest runner gives each one. Format: <status> <slug>. Remove a line once
-# the case passes: the test fails on a listed case that passes.
+# oztest parse_attributes and validate_zarr cases this port does not pass yet,
+# with the status the oztest runner gives each one. Format: <status> <slug>.
+# Remove a line once the case passes: the test fails on a listed case that
+# passes.
 
 # A plate or well, which this port does not read.
 xfail validate_zarr/v0.4/core/valid/plate/minimal_acquisitions
@@ -18,3 +19,24 @@ xfail validate_zarr/v0.6/core/valid/plate/minimal_no_acquisitions
 xfail validate_zarr/v0.6/core/valid/plate/non_alphanumeric_row
 xfail validate_zarr/v0.6/core/valid/well/minimal_no_acquisition
 xfail validate_zarr/v0.6/core/valid/well/minimal_path_special_char
+
+# The case's dataset path "1" differs from its input path "s1"; the spec
+# example it copies, examples/multiscales_strict/multiscales_example.json,
+# has "s1" for both (NGFF-CT-006).
+fail parse_attributes/v0.6/strict/valid/image/multiscales_example
+
+# An 'ome' block with no metadata ngff-zarr recognises.
+fail parse_attributes/v0.6/core/invalid/scene/missing_scene
+
+# The strict profile: SHOULD rules, which ngff-zarr does not check.
+fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.4/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.4/strict/invalid/plate/missing_name
+fail parse_attributes/v0.4/strict/invalid/plate/missing_version
+fail parse_attributes/v0.4/strict/invalid/well/missing_version
+fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.5/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.5/strict/invalid/plate/missing_name
+fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_maximumfieldcount
+fail parse_attributes/v0.6/strict/invalid/plate/missing_acquisition_name
+fail parse_attributes/v0.6/strict/invalid/plate/missing_name

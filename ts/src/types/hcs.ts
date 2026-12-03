@@ -8,10 +8,9 @@ import type {
   PlateWell,
   WellImage,
 } from "../schemas/index.ts";
-import {
-  validateWell,
-  ValidationLevel,
-} from "../utils/structural_validation.ts";
+import * as zarr from "zarrita";
+import { isPathBelowRoot } from "../utils/store_below.ts";
+import { ValidationError, wellProblems } from "../utils/validate.ts";
 
 export interface LRUCacheOptions {
   maxSize: number;
@@ -135,6 +134,7 @@ export class HCSWell {
     }
 
     const imageMeta = this.metadata.images[fieldIndex];
+    checkBelow(imageMeta.path, "well group");
     const imagePath = `${this.path}/${imageMeta.path}`;
 
     // Check cache first
@@ -186,29 +186,97 @@ export class HCSWell {
     return this.getImage(actualIndex);
   }
 
-  static fromStore(
+  /**
+   * Load a well from a zarr store. With `plateAttributes`, the well's own
+   * metadata is checked first, with the plate's beside it.
+   */
+  static async fromStore(
     store: string | object,
     wellPath: string,
     wellMetadata: PlateWell,
     imageCacheSize?: number | undefined,
-  ): HCSWell {
-    // Simplified implementation - we'll improve this when implementing the IO functions
-    const wellGroupMetadata: WellMetadata = {
-      images: [
-        { path: "0", acquisition: 0 },
-        { path: "1", acquisition: 0 },
-      ],
-      version: "0.4",
-    };
+    plateAttributes?: Record<string, unknown> | undefined,
+  ): Promise<HCSWell> {
+    checkBelow(wellPath, "plate group");
+    const group = await zarr.open(
+      zarr.root(await readableStore(store)).resolve(wellPath),
+      { kind: "group" },
+    );
+    const attributes = group.attrs as Record<string, unknown>;
+    if (plateAttributes !== undefined) {
+      const problems = await wellProblems(
+        attributes,
+        plateAttributes,
+        String(
+          (isRecord(plateAttributes.ome)
+            ? plateAttributes.ome
+            : plateAttributes
+          ).version ?? "0.4",
+        ),
+        wellPath,
+      );
+      if (problems.length > 0) {
+        throw new ValidationError(problems);
+      }
+    }
+    const ome = isRecord(attributes.ome) ? attributes.ome : undefined;
+    const well = isRecord(ome?.well)
+      ? ome.well
+      : isRecord(attributes.well)
+        ? attributes.well
+        : {};
+    const images: WellImage[] = (Array.isArray(well.images) ? well.images : [])
+      .filter(
+        (image): image is Record<string, unknown> =>
+          isRecord(image) && typeof image.path === "string",
+      )
+      .map((image) => ({
+        path: image.path as string,
+        ...(Number.isInteger(image.acquisition)
+          ? { acquisition: image.acquisition as number }
+          : {}),
+      }));
+    // The version is at the ome level from 0.5, in the well dict in 0.4.
+    const version =
+      typeof ome?.version === "string"
+        ? ome.version
+        : typeof well.version === "string"
+          ? well.version
+          : "0.4";
 
     return new HCSWell({
       store,
       wellPath,
       plateMetadata: wellMetadata,
-      wellGroupMetadata,
+      wellGroupMetadata: { images, version },
       imageCacheSize,
     });
   }
+}
+
+/** Reject a path from the store's metadata that leaves its `parent` group. */
+function checkBelow(path: string, parent: string): void {
+  if (!isPathBelowRoot(path)) {
+    throw new Error(
+      `Image path '${path}' must be a relative path below the ${parent}.`,
+    );
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A zarrita store for `store`: a local path, an HTTP(S) URL, or a store. */
+async function readableStore(store: string | object): Promise<zarr.Readable> {
+  if (typeof store !== "string") {
+    return store as zarr.Readable;
+  }
+  if (/^https?:\/\//.test(store)) {
+    return new zarr.FetchStore(store);
+  }
+  const { FileSystemStore } = await import("@zarrita/storage");
+  return new FileSystemStore(store) as unknown as zarr.Readable;
 }
 
 export class HCSPlate {
@@ -264,7 +332,7 @@ export class HCSPlate {
     return this.metadata.field_count;
   }
 
-  getWell(rowName: string, columnName: string): HCSWell | null {
+  async getWell(rowName: string, columnName: string): Promise<HCSWell | null> {
     const wellPath = `${rowName}/${columnName}`;
 
     // Check if well exists in metadata
@@ -279,42 +347,45 @@ export class HCSPlate {
       return cached;
     }
 
-    // Load the well
+    // Load the well; with validation it is checked against the acquisitions
+    // of this plate where it is first loaded, and the plate's own rules are
+    // left to the check of the plate. A ValidationError propagates to the
+    // caller rather than being swallowed as a load failure.
     let well: HCSWell;
     try {
-      well = HCSWell.fromStore(
+      well = await HCSWell.fromStore(
         this.store,
         wellPath,
         wellMeta,
         this.imageCacheSize,
+        this._validate
+          ? {
+              plate: { acquisitions: this.metadata.acquisitions },
+              version: this.metadata.version,
+            }
+          : undefined,
       );
     } catch (error) {
+      if (error instanceof ValidationError) throw error;
       console.error(`Failed to load well at ${wellPath}:`, error);
       return null;
-    }
-
-    if (this._validate) {
-      // Strict structural validation of the well's own metadata in the context
-      // of this plate, performed where each well is first loaded (mirrors the
-      // schema/structural split in fromHcsZarr). A ValidationError propagates
-      // to the caller rather than being swallowed as a load failure.
-      validateWell(this.metadata, well.metadata, {
-        level: ValidationLevel.Strict,
-      });
     }
 
     this._wells.set(wellPath, well);
     return well;
   }
 
-  getWellByIndices(rowIndex: number, columnIndex: number): HCSWell | null {
+  getWellByIndices(
+    rowIndex: number,
+    columnIndex: number,
+  ): Promise<HCSWell | null> {
     if (
       rowIndex < 0 ||
       rowIndex >= this.metadata.rows.length ||
       columnIndex < 0 ||
       columnIndex >= this.metadata.columns.length
     ) {
-      return null;
+      return Promise.resolve(null);
     }
 
     const rowName = this.metadata.rows[rowIndex].name;

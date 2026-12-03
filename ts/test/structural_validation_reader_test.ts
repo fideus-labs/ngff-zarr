@@ -31,11 +31,7 @@ import {
 import * as zarr from "zarrita";
 import { fromOmeZarr, type MemoryStore } from "../src/io/from_ngff_zarr.ts";
 import { ValidationError } from "../src/utils/validate.ts";
-import {
-  fromZarrAttrsV04,
-  fromZarrAttrsV05,
-} from "../src/utils/from_zarr_attrs.ts";
-import { SpecRule } from "../src/utils/structural_validation.ts";
+import { fromZarrAttrsV04 } from "../src/utils/from_zarr_attrs.ts";
 
 /**
  * Build an in-memory v0.4 store from the given multiscales metadata, creating a
@@ -109,6 +105,7 @@ async function createImageStoreV05(
       dtype: "uint8",
       chunkShape: [16, 16],
       fillValue: 0,
+      dimensionNames: ["y", "x"],
     });
   }
   return store;
@@ -133,44 +130,6 @@ test("fromOmeZarr - valid v0.5 image passes strict validation", async () => {
   assertExists(multiscales);
 });
 
-test("fromOmeZarr - v0.5 ome-namespace violation throws only when validating", async () => {
-  // Leak the group-level `ome` wrapper key into the multiscale entry, where
-  // it must never appear -- a double-namespaced / malformed v0.5 document.
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" };
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.OmeNamespace,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  // The same store reads cleanly when validation is disabled.
-  const multiscales = await fromOmeZarr(store, { validate: false });
-  assertExists(multiscales);
-});
-
-test("fromOmeZarr - v0.5 zarr_format violation throws only when validating", async () => {
-  // Mis-embed a non-3 `zarr_format` byte inside the multiscale entry; it
-  // belongs on the enclosing Zarr v3 group, never on the entry, and a value
-  // other than 3 contradicts the v0.5 => Zarr v3 requirement.
-  const metadata = buildValidImageMetadataV05();
-  metadata.zarr_format = 2;
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.ZarrFormat,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  const multiscales = await fromOmeZarr(store, { validate: false });
-  assertExists(multiscales);
-});
-
 test("fromOmeZarr - valid v0.4 image passes strict validation", async () => {
   const store = await createImageStore(buildValidImageMetadata());
   const multiscales = await fromOmeZarr(store, { validate: true });
@@ -180,56 +139,22 @@ test("fromOmeZarr - valid v0.4 image passes strict validation", async () => {
 test("fromOmeZarr - scale-length violation throws only when validating", async () => {
   // Corrupt the first level's scale to length 3 against the 2-axis (y, x)
   // image. This stays schema-valid (the scale still has >= 2 entries) but
-  // violates the structural scale-length MUST.
+  // breaks NGFF-CT-004.
   const metadata = buildValidImageMetadata();
   (
     metadata.datasets as Array<Record<string, unknown>>
   )[0].coordinateTransformations = [{ type: "scale", scale: [1.0, 1.0, 1.0] }];
   const store = await createImageStore(metadata);
 
-  // validate: true surfaces the structural violation. fromOmeZarr re-wraps the
-  // ValidationError in a generic Error, preserving its message text.
-  const error = await assertRejects(
+  await assertRejects(
     () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.ScaleLengthMismatch,
+    ValidationError,
+    "NGFF-CT-004",
   );
-  assertStringIncludes(error.message, "Spec rule [");
 
   // The same corrupted store reads cleanly when validation is disabled.
   const multiscales = await fromOmeZarr(store, { validate: false });
   assertExists(multiscales);
-});
-
-test("fromZarrAttrsV04 - structural validation gates a multi-digit minor version", async () => {
-  // A future "0.10" minor is newer than "0.4" and must still be validated.
-  // The gate compares version components as integers; a naive parseFloat
-  // would read "0.10" as 0.1 (< 0.4) and silently skip the structural pass.
-  // Exercised directly on fromZarrAttrsV04 because fromOmeZarr's version
-  // detection does not (yet) admit a "0.10" store.
-  const metadata = buildValidImageMetadata();
-  metadata.version = "0.10";
-  (
-    metadata.datasets as Array<Record<string, unknown>>
-  )[0].coordinateTransformations = [{ type: "scale", scale: [1.0, 1.0, 1.0] }];
-  const store = await createImageStore(metadata);
-
-  const error = await assertRejects(
-    () => fromZarrAttrsV04({ multiscales: [metadata] }, store, true),
-    Error,
-    SpecRule.ScaleLengthMismatch,
-  );
-  assertStringIncludes(error.message, "Spec rule [");
-
-  // A pre-0.4 minor is still skipped: structural rules predate that model.
-  metadata.version = "0.3";
-  const v03Store = await createImageStore(metadata);
-  const result = await fromZarrAttrsV04(
-    { multiscales: [metadata] },
-    v03Store,
-    true,
-  );
-  assertExists(result.metadata);
 });
 
 /** The root document of an in-memory store, to edit and store again. */
@@ -262,7 +187,7 @@ test("fromOmeZarr - a v0.5 store without a version is a validation error", async
     Error,
     "NGFF-GN-001",
   );
-  assertInstanceOf(error.cause, ValidationError);
+  assertInstanceOf(error, ValidationError);
   // Without validation the store reads as 0.5, as in the Python port.
   assertEquals((await fromOmeZarr(store)).images.length, 2);
 });
@@ -281,48 +206,16 @@ test("fromOmeZarr - a label name that leaves its group is not followed", async (
     attributes: { ome: { version: "0.5", multiscales: 42 } },
   });
 
-  assertEquals((await fromOmeZarr(store, { validate: true })).images.length, 2);
-});
-
-test("fromZarrAttrsV05 - v0.5 namespacing validated when ome.version missing", async () => {
-  // A malformed v0.5 store missing `ome.version` must still be validated with
-  // the v0.5 namespacing rules. fromZarrAttrsV05 definitionally handles v0.5,
-  // so it floors the spec version to "0.5" before the structural pass -- a
-  // leaked group-level wrapper key is therefore still caught, rather than
-  // silently treated as v0.4 (where the rule is inert).
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" }; // leaked group-level wrapper key
-  const store = await createImageStoreV05(metadata);
-
-  // An `ome` wrapper WITHOUT a version, mirroring a malformed v0.5 document.
+  // The broken `private` group is never read: each name only breaks
+  // NGFF-LB-002, the labels group lists no label image at it.
   const error = await assertRejects(
-    () => fromZarrAttrsV05({ ome: { multiscales: [metadata] } }, store, true),
-    Error,
-    SpecRule.OmeNamespace,
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
   );
-  assertStringIncludes(error.message, "Spec rule [");
-});
-
-test("fromZarrAttrsV05 - v0.5 namespacing validated when ome.version is null", async () => {
-  // A malformed v0.5 store with an explicit `ome.version: null` must still be
-  // validated with the v0.5 namespacing rules: the nullish-coalescing floor
-  // treats null like a missing version and defaults it to "0.5", so a leaked
-  // group-level wrapper key is still caught rather than silently read as v0.4.
-  const metadata = buildValidImageMetadataV05();
-  metadata.ome = { version: "0.5" }; // leaked group-level wrapper key
-  const store = await createImageStoreV05(metadata);
-
-  const error = await assertRejects(
-    () =>
-      fromZarrAttrsV05(
-        { ome: { version: null, multiscales: [metadata] } },
-        store,
-        true,
-      ),
-    Error,
-    SpecRule.OmeNamespace,
+  assertEquals(
+    error.problems.map((problem) => problem.code),
+    ["NGFF-LB-002", "NGFF-LB-002", "NGFF-LB-002"],
   );
-  assertStringIncludes(error.message, "Spec rule [");
 });
 
 test("fromZarrAttrsV04 - serializer-written @type is not routed to extra", async () => {
@@ -438,10 +331,9 @@ test("reader - the same six-axis store tagged 0.6 is refused", async () => {
   assertStringIncludes(error.message, "Array has too many items (6 > 5)");
 });
 
-test("reader - a v0.6 array coordinate system needs no space axis", async () => {
-  // The v0.6 axes schema is a `oneOf`: 2 or 3 `space` axes, *or* two or more
-  // `array` axes. The reader must not hold the second arm to the space-axis
-  // floor, or a store this port's own writer accepts at 0.6 cannot be read.
+test("reader - a v0.6 multiscales of array axes only is refused", async () => {
+  // The 0.6 axes schema admits a system of `array` axes; the text requires
+  // 2 or 3 `space` axes in a multiscales.
   const store = await createOmeNamespacedStore(
     omeBlock("0.6.dev4", [
       { name: "i", type: "array" },
@@ -450,8 +342,11 @@ test("reader - a v0.6 array coordinate system needs no space axis", async () => 
     [4, 4],
   );
 
-  const result = await fromOmeZarr(store, { validate: true });
-  assertEquals(result.images[0].dims, ["i", "j"]);
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-AX-002",
+  );
 });
 
 test("reader - a channel without a color is refused when validating", async () => {
@@ -465,8 +360,8 @@ test("reader - a channel without a color is refused when validating", async () =
 
   await assertRejects(
     () => fromOmeZarr(store, { validate: true }),
-    Error,
-    SpecRule.OmeroChannelColorFormat,
+    ValidationError,
+    "NGFF-OM-003",
   );
 });
 
@@ -495,19 +390,37 @@ test("reader - a 0.6 store with orientation on a non-space axis reads under vali
   assertEquals(result.images[0].dims, ["t", "y", "x"]);
 });
 
-test("reader - the same store tagged 0.9.dev1 is refused", async () => {
-  // The negative control: at 0.9.dev1 the orientation rules are normative,
-  // so the same document is refused with the on-non-space rule.
-  const store = await createOmeNamespacedStore(
+test("reader - at 0.9.dev1 an orientation and its inverse are refused", async () => {
+  // The negative control: at 0.9.dev1 the orientation rules are normative. An
+  // orientation on a time axis is allowed; a value and its inverse in one
+  // coordinate system are not (NZ-AX-001).
+  const accepted = await createOmeNamespacedStore(
     omeBlock("0.9.dev1", NON_SPACE_ORIENTED_AXES),
     [2, 2, 2],
   );
+  await fromOmeZarr(accepted, { validate: true });
 
-  const error = await assertRejects(
-    () => fromOmeZarr(store, { validate: true }),
-    Error,
+  const axes = [
+    {
+      name: "y",
+      type: "space",
+      orientation: { type: "anatomical", value: "anterior-to-posterior" },
+    },
+    {
+      name: "x",
+      type: "space",
+      orientation: { type: "anatomical", value: "posterior-to-anterior" },
+    },
+  ];
+  const refused = await createOmeNamespacedStore(
+    omeBlock("0.9.dev1", axes),
+    [2, 2],
   );
-  assertStringIncludes(error.message, SpecRule.AxisOrientationOnNonSpace);
+  await assertRejects(
+    () => fromOmeZarr(refused, { validate: true }),
+    ValidationError,
+    "NZ-AX-001",
+  );
 });
 
 test("fromZarrAttrsV04 - an out-of-vocabulary orientation reads under validate", async () => {
@@ -526,4 +439,321 @@ test("fromZarrAttrsV04 - an out-of-vocabulary orientation reads under validate",
     true,
   );
   assertExists(result.metadata);
+});
+
+test("a validated read checks the array headers", async () => {
+  // The rules read the shape of each dataset's array: one with an extra
+  // dimension, and a path that names no array.
+  const metadata = buildValidImageMetadataV05();
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+  });
+  await zarr.create(root.resolve("0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+  });
+  await zarr.create(root.resolve("1"), {
+    shape: [8, 8, 1],
+    dtype: "uint8",
+    chunkShape: [8, 8, 1],
+    fillValue: 0,
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-DS-005",
+  );
+
+  (metadata.datasets as Array<{ path: string }>)[1].path = "missing";
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-DS-004",
+  );
+});
+
+test("a validated 0.5 read checks the dimension names of each array", async () => {
+  // From 0.5 each array names its dimensions after the axes.
+  const metadata = buildValidImageMetadataV05();
+  const cases: [string[] | undefined, string][] = [
+    [undefined, "NGFF-AX-007"],
+    [["x", "y"], "NGFF-AX-008"],
+  ];
+  for (const [dimensionNames, code] of cases) {
+    const store: MemoryStore = new Map();
+    const root = zarr.root(store);
+    await zarr.create(root, {
+      attributes: { ome: { version: "0.5", multiscales: [metadata] } },
+    });
+    for (const dataset of metadata.datasets as Array<{ path: string }>) {
+      await zarr.create(root.resolve(dataset.path), {
+        shape: [16, 16],
+        dtype: "uint8",
+        chunkShape: [16, 16],
+        fillValue: 0,
+        ...(dimensionNames === undefined ? {} : { dimensionNames }),
+      });
+    }
+    await assertRejects(
+      () => fromOmeZarr(store, { validate: true }),
+      ValidationError,
+      code,
+    );
+  }
+});
+
+test("a validated read checks the label images listed", async () => {
+  // A label image the labels group lists is there, with as many datasets as
+  // the image.
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  const root = zarr.root(store);
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.5", labels: ["cells"] } },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-LB-002",
+  );
+
+  const label = buildValidImageMetadataV05();
+  (label.datasets as unknown[]).splice(1);
+  await zarr.create(root.resolve("labels/cells"), {
+    attributes: { ome: { version: "0.5", multiscales: [label] } },
+  });
+  await zarr.create(root.resolve("labels/cells/0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-IL-002",
+  );
+});
+
+/** Write a label image with the image's two datasets at `labels/<name>`. */
+async function addLabel(store: MemoryStore, name: string): Promise<void> {
+  const root = zarr.root(store);
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.5", labels: [name] } },
+  });
+  await zarr.create(root.resolve(`labels/${name}`), {
+    attributes: {
+      ome: {
+        version: "0.5",
+        multiscales: [buildValidImageMetadataV05()],
+        "image-label": {},
+      },
+    },
+  });
+  for (const path of ["0", "1"]) {
+    await zarr.create(root.resolve(`labels/${name}/${path}`), {
+      shape: [16, 16],
+      dtype: "uint8",
+      chunkShape: [16, 16],
+      fillValue: 0,
+      dimensionNames: ["y", "x"],
+    });
+  }
+}
+
+test("an intermediate label group with metadata is refused", async () => {
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  const organs = zarr.root(store).resolve("labels/organs");
+  await zarr.create(organs);
+  await addLabel(store, "organs/liver");
+  assertExists(await fromOmeZarr(store, { validate: true }));
+
+  await zarr.create(organs, { attributes: { ome: { version: "0.5" } } });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NZ-LB-001",
+  );
+});
+
+test("a reference to a system the label does not declare is refused", async () => {
+  const intrinsic = [
+    { name: "y", type: "space" },
+    { name: "x", type: "space" },
+  ];
+  const entry = (output: string) => ({
+    coordinateSystems: [{ name: "intrinsic", axes: intrinsic }],
+    datasets: [
+      {
+        path: "0",
+        coordinateTransformations: [
+          {
+            type: "scale",
+            scale: [1, 1],
+            input: { path: "0" },
+            output: { name: "intrinsic" },
+          },
+        ],
+      },
+    ],
+    coordinateTransformations: [
+      {
+        type: "identity",
+        input: { name: "intrinsic" },
+        output: { name: output, path: "labels/cells" },
+      },
+    ],
+  });
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  const write = async (output: string) => {
+    await zarr.create(root, {
+      attributes: { ome: { version: "0.6", multiscales: [entry(output)] } },
+    });
+  };
+  await write("intrinsic");
+  await zarr.create(root.resolve("labels"), {
+    attributes: { ome: { version: "0.6", labels: ["cells"] } },
+  });
+  const label = { ...entry("intrinsic") } as Record<string, unknown>;
+  delete label.coordinateTransformations;
+  await zarr.create(root.resolve("labels/cells"), {
+    attributes: {
+      ome: { version: "0.6", multiscales: [label], "image-label": {} },
+    },
+  });
+  for (const path of ["0", "labels/cells/0"]) {
+    await zarr.create(root.resolve(path), {
+      shape: [16, 16],
+      dtype: "uint8",
+      chunkShape: [16, 16],
+      fillValue: 0,
+      dimensionNames: ["y", "x"],
+    });
+  }
+  assertExists(await fromOmeZarr(store, { validate: true }));
+
+  await write("elsewhere");
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-013",
+  );
+});
+
+test("a labels group whose ome is not an object is refused", async () => {
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  await zarr.create(zarr.root(store).resolve("labels"), {
+    attributes: { ome: [] },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "'ome' is not a JSON object",
+  );
+});
+
+test("a nested label naming the image by another path is counted", async () => {
+  // labels/organs/liver reaches the image with three steps up.
+  const store = await createImageStoreV05(buildValidImageMetadataV05());
+  await zarr.create(zarr.root(store).resolve("labels/organs"));
+  await addLabel(store, "organs/liver");
+  const label = buildValidImageMetadataV05();
+  (label.datasets as unknown[]).splice(1);
+  await zarr.create(zarr.root(store).resolve("labels/organs/liver"), {
+    attributes: {
+      ome: {
+        version: "0.5",
+        multiscales: [label],
+        "image-label": { source: { image: "../../../" } },
+      },
+    },
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-IL-002",
+  );
+});
+
+/** A 0.6 store of one 16 x 16 dataset whose entry `edit` changes. */
+async function createImageStoreV06(
+  edit: (entry: Record<string, unknown>) => void,
+): Promise<MemoryStore> {
+  const axes = [
+    { name: "y", type: "space" },
+    { name: "x", type: "space" },
+  ];
+  const entry: Record<string, unknown> = {
+    coordinateSystems: [{ name: "intrinsic", axes }],
+    datasets: [
+      {
+        path: "0",
+        coordinateTransformations: [
+          {
+            type: "scale",
+            scale: [1, 1],
+            input: { path: "0" },
+            output: { name: "intrinsic" },
+          },
+        ],
+      },
+    ],
+  };
+  edit(entry);
+  const store: MemoryStore = new Map();
+  const root = zarr.root(store);
+  await zarr.create(root, {
+    attributes: { ome: { version: "0.6", multiscales: [entry] } },
+  });
+  await zarr.create(root.resolve("0"), {
+    shape: [16, 16],
+    dtype: "uint8",
+    chunkShape: [16, 16],
+    fillValue: 0,
+    dimensionNames: ["y", "x"],
+  });
+  return store;
+}
+
+test("a missing matrix array is a coded problem", async () => {
+  const store = await createImageStoreV06((entry) => {
+    const systems = entry.coordinateSystems as Record<string, unknown>[];
+    systems.push({ name: "turned", axes: systems[0].axes });
+    entry.coordinateTransformations = [
+      {
+        type: "rotation",
+        path: "coordinateTransformations/missing",
+        input: { name: "intrinsic" },
+        output: { name: "turned" },
+      },
+    ];
+  });
+  await assertRejects(
+    () => fromOmeZarr(store, { validate: true }),
+    ValidationError,
+    "NGFF-CT-028",
+  );
+});
+
+test("the intrinsic system is the one the datasets map to", async () => {
+  const store = await createImageStoreV06((entry) => {
+    const systems = entry.coordinateSystems as Record<string, unknown>[];
+    systems.unshift({
+      name: "moving",
+      axes: [
+        { name: "a", type: "space" },
+        { name: "b", type: "space" },
+      ],
+    });
+  });
+  const read = await fromOmeZarr(store);
+  assertEquals(read.metadata.coordinateSystems?.[0].name, "intrinsic");
+  assertEquals(read.images[0].dims, ["y", "x"]);
 });

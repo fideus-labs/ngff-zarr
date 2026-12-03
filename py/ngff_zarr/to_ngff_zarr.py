@@ -53,6 +53,7 @@ from .transformation import _write_transformation
 from .v04.zarr_metadata import Metadata as Metadata_v04
 from .v05.zarr_metadata import Metadata as Metadata_v05
 from .v06.zarr_metadata import BaseTransform, Transform
+from .validate import check_rules
 
 ScaleStrategy = Literal["pad", "exact"]
 
@@ -93,6 +94,16 @@ def _pop_metadata_optionals(metadata_dict: dict) -> dict:
     metadata_dict.pop("extra", None)
 
     return _remove_none_values(metadata_dict)
+
+
+def _multiscales_entry(metadata, version: str) -> dict:
+    """The multiscales entry written for ``metadata``, refused when it breaks
+    a rule of ``version``, so what is written is what the validated reader
+    accepts. The rules read the matrices inline, before they move to arrays."""
+    entry = _pop_metadata_optionals(asdict(metadata))
+    entry["@type"] = "ngff:Image"
+    check_rules(_root_ome_attrs(copy.deepcopy(entry), version), version)
+    return entry
 
 
 def _prep_for_write(arr: dask.array.Array) -> dask.array.Array:
@@ -271,78 +282,6 @@ def _validate_ngff_parameters(
         )
 
 
-def _gate_transform_arity(metadata) -> None:
-    """Refuse a scale or translation whose vector does not span the axes it applies to.
-
-    A ``scale`` of two values over three axes is metadata no consumer can
-    apply, and nothing caught it: the 0.4 and 0.5 models carry no validation of
-    their own, from 0.6 ``Scale`` and ``Translation`` inherit a ``validate``
-    that checks nothing, and the bundled schemas constrain what these vectors
-    hold rather than how many. Such a store was written and read back as valid
-    at every version, at the multiscales level and the dataset level alike.
-
-    Which axes a vector spans is the transform's own question. From 0.6 a
-    transform maps between the coordinate systems it names, whose arity need
-    not be the intrinsic one: a spatial system beside a channel axis is what a
-    field transform declares. So the count comes from the systems a transform
-    references, when they resolve, and from the intrinsic axes otherwise --
-    which is every 0.4 and 0.5 transform, none of which names a system.
-    """
-    systems = {
-        system.name: len(system.axes)
-        for system in getattr(metadata, "coordinateSystems", None) or ()
-    }
-    intrinsic = len(getattr(metadata, "axes", None) or ())
-    if not intrinsic:
-        return
-    levels = [
-        ("the multiscales", getattr(metadata, "coordinateTransformations", None) or ())
-    ]
-    levels += [
-        (f"dataset '{dataset.path}'", dataset.coordinateTransformations or ())
-        for dataset in getattr(metadata, "datasets", None) or ()
-    ]
-    for where, transforms in levels:
-        for index, transform in enumerate(transforms):
-            _gate_spans(
-                transform,
-                f"{where} coordinateTransformations[{index}]",
-                systems,
-                {intrinsic},
-            )
-
-
-def _gate_spans(
-    transform, where: str, systems: dict[str, int], inherited: set[int]
-) -> None:
-    """``transform``'s own vectors, then those of its sequence members.
-
-    A member names no system of its own -- at 0.6 a dataset's scale and
-    translation sit inside one sequence -- so it spans what the sequence spans.
-    """
-    named = {
-        systems[reference.name]
-        for reference in (
-            getattr(transform, "input", None),
-            getattr(transform, "output", None),
-        )
-        if reference is not None and reference.name in systems
-    }
-    spans = named or inherited
-    for kind in ("scale", "translation"):
-        vector = getattr(transform, kind, None)
-        if vector is not None and len(vector) not in spans:
-            axes = " or ".join(str(count) for count in sorted(spans))
-            raise ValueError(
-                f"{where} ({transform.type}) gives {len(vector)} {kind} values "
-                f"for the {axes} axes it applies to; a transform that does not "
-                "span its axes cannot be applied by a reader."
-            )
-    members = getattr(transform, "transformations", None) or ()
-    for position, member in enumerate(members):
-        _gate_spans(member, f"{where}.transformations[{position}]", systems, spans)
-
-
 def _gate_top_level_transforms(source, metadata, version: str) -> None:
     """Refuse a multiscale-level transform the target version would drop or reject.
 
@@ -360,9 +299,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
 
     0.9.dev1 is the 0.6 model with the axis restrictions relaxed, so its
     inter-system transforms carry the same requirement and the gate covers it.
-
-    Each transform then runs the reader's ``validate_transform`` against the
-    systems it names, so a store this writes is one it can read back.
     """
     declared = getattr(source, "coordinateTransformations", None) or []
     transforms = getattr(metadata, "coordinateTransformations", None) or []
@@ -375,9 +311,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
         )
     if not transforms or version not in ("0.6", NgffVersion.V09dev1.value):
         return
-    from .v06.zarr_metadata import validate_transform
-
-    systems = getattr(metadata, "coordinateSystems", None)
     for index, transform in enumerate(metadata.coordinateTransformations):
         for side in ("input", "output"):
             reference = getattr(transform, side, None)
@@ -388,14 +321,6 @@ def _gate_top_level_transforms(source, metadata, version: str) -> None:
                     "OME-Zarr 0.6 requires every multiscale-level transformation "
                     "to name both its input and its output coordinate system"
                 )
-        try:
-            validate_transform(transform, systems, version)
-        except ValueError as invalid:
-            raise ValueError(
-                f"multiscales coordinateTransformations[{index}] "
-                f"({transform.type}) would be written as a transform this "
-                f"package cannot read back: {invalid}"
-            ) from invalid
 
 
 @dataclass(frozen=True)
@@ -435,13 +360,13 @@ def _axis_views(metadata) -> list[tuple[str, _AxisView]]:
 def _gate_axis_model(metadata, version) -> None:
     """Refuse to serialize an axis model the target ``version`` cannot express.
 
-    Reuses the axis rules of :mod:`ngff_zarr.structural_validation`, but this
-    is a second dispatcher, not the same pass as
-    :func:`ngff_zarr.validate_structural`, and it differs from it two ways:
-
-    1. It runs only the five axis rules, not the full image cascade.
-    2. It checks **every** coordinate system (see :func:`_axis_views`), while
-       ``validate_structural`` reads a single flat ``axes`` list.
+    The JSON Schema of each version up to 0.6 allows 2 to 5 axes, 2 or 3 of
+    them of type ``space`` (or, at 0.6, two or more of type ``array``), in
+    every coordinate system (see
+    :func:`_axis_views`); the writers check the rule table, not the schema, so
+    these counts are checked here. The other axis rules are in the table.
+    ponytail: the counts duplicate the schema until the writers check it,
+    which needs jsonschema as a core dependency.
 
     Called after ``to_version``: the converted object is what ``asdict``
     serializes, and for a 0.4/0.5 target it exposes the axes that survive the
@@ -454,38 +379,21 @@ def _gate_axis_model(metadata, version) -> None:
 
 
 def _gate_axis_views(views: list[tuple[str, _AxisView]], version) -> None:
-    """Apply the axis rules of ``version`` to each ``(location, view)`` pair."""
+    """Apply the axis counts of ``version`` to each ``(location, view)`` pair."""
     from .structural_validation import (
-        SpecRule,
         ValidationError,
         validate_axis_count,
-        validate_axis_names_unique,
-        validate_axis_order,
-        validate_axis_type,
         validate_spatial_axis_order,
     )
 
-    rules = (
-        validate_axis_count,
-        validate_axis_type,
-        validate_axis_order,
-        validate_spatial_axis_order,
-        validate_axis_names_unique,
-    )
     for location, view in views:
-        for rule in rules:
+        for rule in (validate_axis_count, validate_spatial_axis_order):
             try:
                 rule(view, version)
             except ValidationError as exc:
                 rendered = ", ".join(
                     f"{ax.name!r}(type={ax.type!r})" for ax in view.axes
                 )
-                if exc.rule is SpecRule.AXIS_NAMES_UNIQUE:
-                    # Required at every version, 0.9.dev1 included.
-                    raise ValueError(
-                        f'Cannot write OME-Zarr version="{version}": {exc.message} '
-                        f"Axes at {location}: [{rendered}]."
-                    ) from exc
                 raise ValueError(
                     f'Cannot write OME-Zarr version="{version}": this axis model '
                     f"violates that version's [{exc.rule.value}] rule. "
@@ -1786,14 +1694,11 @@ def _to_ngff_zarr_impl(
     root_attributes = _check_root_attributes(multiscales.root_attributes)
     metadata, dimension_names, _ = _prepare_metadata(multiscales, version)
     _gate_top_level_transforms(multiscales.metadata, metadata, version)
-    _gate_transform_arity(metadata)
     if start_level:
         _guard_rewrite_of_read_levels(
             multiscales, store_path, metadata.datasets, start_level
         )
-    metadata_dict = asdict(metadata)
-    metadata_dict = _pop_metadata_optionals(metadata_dict)
-    metadata_dict["@type"] = "ngff:Image"
+    metadata_dict = _multiscales_entry(metadata, version)
     matrix_arrays = externalize_matrix_transforms(
         metadata_dict.get("coordinateTransformations"),
         reserved=[dataset["path"] for dataset in metadata_dict["datasets"]],

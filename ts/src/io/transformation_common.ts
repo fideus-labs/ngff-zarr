@@ -27,10 +27,7 @@ import {
   namedMatrixPaths,
   writeMatrixArrays,
 } from "../utils/matrix_transform_arrays.ts";
-import {
-  serializeV06Transform,
-  validateV06Transform,
-} from "../utils/v06_metadata.ts";
+import { serializeV06Transform } from "../utils/v06_metadata.ts";
 import {
   checkImagePath,
   externalizeMatrices,
@@ -45,6 +42,7 @@ import {
 import { memoryStoreToZip } from "./rfc9_zip.ts";
 import { gateOzxVersion, type OzxVersion } from "./to_ngff_zarr_ozx_common.ts";
 import {
+  checkRules,
   ruleProblems,
   schemaProblems,
   ValidationError,
@@ -113,8 +111,8 @@ export async function writeTransformation(
         `'${version}'.`,
     );
   }
-  validateV06Transform(transform, [], version);
   const serialized = [serializeV06Transform(transform)];
+  checkRules({ coordinateTransformations: serialized }, version);
   const { matrixArrays, fields } = externalizeMatrices([transform], serialized);
   for (const path of [...fields, ...matrixArrays.keys()]) {
     checkImagePath(path);
@@ -135,6 +133,14 @@ export async function writeTransformation(
           "the transformation with overwrite: false.",
       );
     }
+  }
+  if (fields.length > 0) {
+    // A matrix named by path is read from the store, as a validated read
+    // reads it.
+    const stored = {
+      coordinateTransformations: [serializeV06Transform(transform)],
+    };
+    checkRules(await resolveMatrices(stored, store), version);
   }
   const root = zarr.root(store);
   let attributes: Record<string, unknown> = {};
@@ -237,7 +243,7 @@ export async function readTransformation(
       throw new ValidationError(problems);
     }
   }
-  const { coordinateTransformations } = sceneFromOmeValue(ome, version);
+  const { coordinateTransformations } = sceneFromOmeValue(ome);
   if (coordinateTransformations.length !== 1) {
     throw new Error(
       "A transformation store holds one coordinateTransformations entry; " +

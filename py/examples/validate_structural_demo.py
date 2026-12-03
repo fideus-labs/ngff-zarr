@@ -17,8 +17,7 @@ caught rule identifier, location, and message for each.
 
 Out of this demo's scope: the two RFC 4 anatomical-orientation rules (which
 additionally pull in the optional ``jsonschema`` dependency) and the two HCS
-plate/well rules (enforced through the separate ``validate_plate`` /
-``validate_well`` orchestrators).
+plate/well rules (in the rule table, checked by a validated HCS read).
 
 Run from the ``py/`` directory:
 

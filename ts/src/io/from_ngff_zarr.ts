@@ -294,6 +294,9 @@ export async function fromOmeZarr(
       chunks: undefined,
     });
   } catch (error) {
+    if (error instanceof ValidationError) {
+      throw error;
+    }
     throw new Error(
       `Failed to read OME-Zarr: ${
         error instanceof Error ? error.message : String(error)

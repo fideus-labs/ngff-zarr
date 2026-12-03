@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: MIT
 """The oztest dingus (https://github.com/German-BioImaging/oztest).
 
-``ngff-zarr-oztest <path>`` reads the OME-Zarr hierarchy at ``path`` with
-validation on and prints ``{"validity": "valid" | "invalid", ...}``. A crash
-exits with a nonzero status, which oztest reports as an error.
+``ngff-zarr-oztest <path>`` answers a ``parse_attributes`` case when ``path``
+is a file of group attributes, and a ``validate_zarr`` case when it is an
+OME-Zarr hierarchy, read with validation on. It prints
+``{"validity": "valid" | "invalid", ...}``. A crash exits with a nonzero
+status, which oztest reports as an error.
 """
 
 import json
@@ -15,10 +17,7 @@ from pathlib import Path
 
 def validate_zarr(path) -> dict:
     """The oztest answer for the hierarchy at ``path``."""
-    from jsonschema import ValidationError as SchemaError
-
     from . import from_hcs_zarr, from_ome_zarr
-    from .structural_validation import ValidationError as StructuralError
 
     store = Path(path)
     if (store / "zarr.json").exists():
@@ -41,10 +40,26 @@ def validate_zarr(path) -> dict:
             else:
                 kind = "scene" if "scene" in ome else "multiscales"
                 from_ome_zarr(store, validate=True, kind=kind)
-    except (ValueError, SchemaError, StructuralError) as error:
+    except ValueError as error:
+        return {"validity": "invalid", "message": str(error)}
+    return {"validity": "valid"}
+
+
+def parse_attributes(path) -> dict:
+    """The oztest answer for the group attributes in the file at ``path``."""
+    from .validate import validate
+
+    attributes = json.loads(Path(path).read_text())
+    if not isinstance(attributes, dict):
+        return {"validity": "invalid", "message": "the attributes are not an object"}
+    try:
+        validate(attributes)
+    except ValueError as error:
         return {"validity": "invalid", "message": str(error)}
     return {"validity": "valid"}
 
 
 def main() -> None:
-    print(json.dumps(validate_zarr(sys.argv[-1])))
+    path = Path(sys.argv[-1])
+    answer = parse_attributes(path) if path.is_file() else validate_zarr(path)
+    print(json.dumps(answer))

@@ -107,9 +107,9 @@ export {
   validatePlate,
   validateStructural,
   validateWell,
-  ValidationError,
   ValidationLevel,
 } from "./utils/structural_validation.ts";
+export { validate, ValidationError } from "./utils/validate.ts";
 export {
   isValidDimension,
   isValidUnit,

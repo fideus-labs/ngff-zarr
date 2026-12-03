@@ -89,7 +89,6 @@ from .scene import NgffScene
 from .structural_validation import (
     SpecRule,
     ValidateOptions,
-    ValidationError,
     ValidationLevel,
     validate_plate,
     validate_structural,
@@ -141,7 +140,7 @@ from .v06.zarr_metadata import (
     CoordinateSystemIdentifier,
     Displacements,
 )
-from .validate import validate
+from .validate import ValidationError, validate
 
 __all__ = [
     "v04",

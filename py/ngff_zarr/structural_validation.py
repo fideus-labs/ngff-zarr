@@ -1,35 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
-"""Structural validation for OME-Zarr v0.4 image/multiscales metadata.
+"""What is left of the structural validation: the two axis counts the
+writers check because they do not run the JSON Schema.
 
-This module implements the OME-Zarr v0.4 specification MUSTs that a JSON
-Schema cannot express, layered conceptually on top of the schema validation
-performed by :mod:`ngff_zarr.validate` (which checks the raw attribute dict).
-Where schema validation answers "is this shaped like OME-Zarr?", the rules
-here answer "does this obey the spec's structural invariants?" -- e.g. axis
-counts, axis ordering, coordinate-transformation arity, finest-to-coarsest
-dataset ordering, and OMERO channel color format.
-
-The rules are pure Python (standard library only) and operate on already
-parsed metadata, so they run without the optional ``[validate]`` extra
-(``jsonschema``) installed. One rule is the exception:
-:func:`validate_axis_orientation` delegates to
-:func:`~ngff_zarr.rfc4_validation.validate_rfc4_orientation`, which imports
-``jsonschema``, so a document where some axis carries a non-empty
-``orientation`` raises :class:`ImportError` without the extra. Every other
-document, and every other rule, is unaffected.
-
-Both metadata models are accepted: the flat
-:class:`~ngff_zarr.v04.zarr_metadata.Metadata` of v0.4/v0.5 directly, and the
-``coordinateSystems`` model of v0.6 through the reduction in
-:func:`_flat_model` -- which matters because ``from_ome_zarr`` and
-``to_multiscales`` hand back the v0.6 model whatever the store's version.
-
-Each rule is identified by a stable, kebab-case :class:`SpecRule` value that
-is part of the observable surface (reused verbatim in logs, tests, and the
-TypeScript port). Rules fail fast: the orchestrator
-(:func:`validate_structural`) raises a :class:`ValidationError` on the first
-violation, in canonical spec-MUST order.
+Every rule is checked on the document by :func:`ngff_zarr.validate`: the
+official JSON Schema, then the rule table (:mod:`ngff_zarr.rules`).
+:func:`validate_structural`, :func:`validate_plate` and :func:`validate_well`
+are deprecated: they check the rule table on a model object.
+:class:`SpecRule`, :class:`ValidationLevel` and :class:`ValidateOptions` stay,
+unchanged in signature, until the structural API is removed.
 """
 
 # Canonical rule table (maintainers: keep in sync with SpecRule and the
@@ -84,14 +63,19 @@ violation, in canonical spec-MUST order.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+import warnings
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from ._supported_versions import NgffVersion, is_v06_version
+from ._supported_versions import NgffVersion
+from .validate import Problem
+from .validate import ValidationError as _ProblemsError
 
 if TYPE_CHECKING:
-    from .v04.zarr_metadata import Axis, Dataset, Metadata, Plate, Transform, Well
+    from .v04.zarr_metadata import Metadata, Plate, Well
 
 
 class SpecRule(StrEnum):
@@ -121,13 +105,11 @@ class SpecRule(StrEnum):
 
 
 class ValidationLevel(StrEnum):
-    """How much validation :func:`validate_structural` performs.
-
-    ``STRICT`` is the default and runs every structural image/multiscales rule
-    in this module. ``SCHEMA_ONLY`` skips them (schema validation is handled
-    separately by :mod:`ngff_zarr.validate` on the raw attribute dict). Deep,
-    store-reading checks (e.g. confirming each dataset array exists with the
-    expected shape) are intentionally out of scope for both levels.
+    """How much the deprecated :func:`validate_structural`,
+    :func:`validate_plate` and :func:`validate_well` check. ``STRICT``, the
+    default, checks the rule table; ``SCHEMA_ONLY`` checks nothing. New code
+    validates group attributes with :func:`ngff_zarr.validate`, the JSON
+    Schema then the rule table.
     """
 
     SCHEMA_ONLY = "schema_only"
@@ -151,235 +133,103 @@ class ValidateOptions:
     allow_unknown_fields: bool = True
 
 
-class ValidationError(Exception):
+#: The structural rule each code of the rule table carries on, where one does.
+_RULE_OF_CODE = {
+    "axis-count": SpecRule.AXIS_COUNT,
+    "axis-order": SpecRule.AXIS_ORDER,
+    "NGFF-AX-001": SpecRule.AXIS_NAMES_UNIQUE,
+    "NGFF-AX-002": SpecRule.AXIS_ORDER,
+    "NGFF-AX-003": SpecRule.AXIS_TYPE,
+    "NGFF-AX-004": SpecRule.AXIS_TYPE,
+    "NGFF-AX-005": SpecRule.AXIS_ORDER,
+    "NGFF-CT-003": SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
+    "NGFF-CT-004": SpecRule.SCALE_LENGTH_MISMATCH,
+    "NGFF-CT-015": SpecRule.SCALE_LENGTH_MISMATCH,
+    "NGFF-DS-001": SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST,
+    "NGFF-OM-001": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
+    "NGFF-OM-003": SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
+    "NZ-AX-001": SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS,
+    "NGFF-PL-004": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-005": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-006": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-PL-032": SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
+    "NGFF-WL-008": SpecRule.WELL_ACQUISITION_MISSING,
+    "NGFF-WL-009": SpecRule.WELL_ACQUISITION_MISSING,
+}
+
+
+class ValidationError(_ProblemsError):
     """Raised when a structural spec rule is violated.
 
     Carries the offending :class:`SpecRule`, a human-readable ``message``, and
     an optional ``location`` identifying the offending metadata node in
     dotted-segment (JSON-Pointer-style) form, e.g.
-    ``multiscales[0].datasets[2].coordinateTransformations[0]``.
+    ``multiscales[0].datasets[2].coordinateTransformations[0]``. Raised by
+    the deprecated validators, it lists every rule of the table broken in
+    ``problems``; ``rule`` is then the structural rule of the first of them
+    that has one, or None.
     """
 
     def __init__(
-        self, rule: SpecRule, message: str, location: str | None = None
+        self,
+        rule: SpecRule | None,
+        message: str,
+        location: str | None = None,
+        problems: list[Problem] | None = None,
     ) -> None:
         self.rule = rule
         self.message = message
         self.location = location
-        super().__init__(message)
+        where = f"{location}: " if location else ""
+        code = getattr(rule, "value", str(rule))
+        super().__init__(problems or [Problem(code, where + message)])
+
+    @classmethod
+    def _of(cls, problems: list[Problem]) -> ValidationError:
+        # ``rule`` and ``location`` come from the first problem with a
+        # structural rule; each problem's message starts with the location of
+        # its node.
+        first = next((p for p in problems if p.code in _RULE_OF_CODE), None)
+        found = first and re.match(r"(\S+): ", first.message)
+        message = "\n".join(str(problem) for problem in problems)
+        return cls(
+            first and _RULE_OF_CODE[first.code],
+            message,
+            found[1] if found else None,
+            problems,
+        )
 
     def __str__(self) -> str:
+        if self.rule is None:
+            return self.message
         return f"Spec rule [{self.rule.value}] violated: {self.message}"
 
 
-def _transform_len_mismatch(
-    transform: Transform, axes_len: int
-) -> tuple[str, int] | None:
-    """Check one coordinate transform's vector length against the axis count.
-
-    Centralizes the length invariant shared by the global and per-dataset
-    coordinate-transformation checks (see
-    :attr:`SpecRule.SCALE_LENGTH_MISMATCH`), so the rule lives in one place.
-
-    Returns ``("scale", actual_len)`` or ``("translation", actual_len)`` when
-    the transform's vector length disagrees with ``axes_len``; otherwise
-    returns ``None``. Transforms that carry no length-bearing vector (e.g.
-    ``identity``) are ignored and return ``None``.
-    """
-    if transform.type == "scale":
-        actual_len = len(transform.scale)
-        if actual_len != axes_len:
-            return ("scale", actual_len)
-    elif transform.type == "translation":
-        actual_len = len(transform.translation)
-        if actual_len != axes_len:
-            return ("translation", actual_len)
-    return None
-
-
-def _first_scale_vector(dataset: Dataset) -> list[float] | None:
-    """Return the first ``scale`` vector in a dataset, or ``None`` if absent.
-
-    Used by :func:`validate_dataset_order` to compare adjacent multiscale
-    levels without re-deriving the per-dataset ``scale`` lookup.
-    """
-    for transform in dataset.coordinateTransformations:
-        if transform.type == "scale":
-            return transform.scale
-    return None
-
-
-@dataclass(frozen=True)
-class _MetadataView:
-    """A ``coordinateSystems`` metadata rendered in the flat v0.4 shape.
-
-    Exposes exactly the attributes the rules read, and nothing more: it is a
-    view for validation, never written back or serialized. A real
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata` is not the carrier because
-    its ``version`` defaults to ``"0.4"``, which would state a version the
-    v0.6 model deliberately does not carry -- from v0.5 on the spec version
-    lives in the group-level ``ome`` namespace, not in the multiscale entry.
-    Here ``version`` is ``None``, which is what leaves ``zarr-format`` and
-    ``ome-namespace`` inert on a v0.6 document.
-    """
-
-    axes: list[Axis]
-    datasets: list[Dataset]
-    coordinateTransformations: list[Transform] | None
-    omero: Any
-    version: str | None
-    extra: dict
-
-
-def _dataset_transforms(dataset: Any, axes_len: int) -> list:
-    """Render one RFC-5 dataset's transform in the flat v0.4 shape.
-
-    From 0.6 a dataset carries a single transformation mapping its array to the
-    intrinsic coordinate system: an ``identity``, a ``scale``, or a ``sequence``
-    of a ``scale`` and a ``translation``. Only an ``identity`` is synthesized,
-    into the unit scale and zero translation it stands for. Every other form is
-    rendered in source order, one entry per ``scale`` or ``translation`` found,
-    so a dataset carrying no scale, two scales, or a translation ahead of its
-    scale still reaches :func:`validate_per_dataset_scale_count` and
-    :func:`validate_transform_order`.
-
-    Vectors are taken verbatim, never padded or truncated, so a wrong-length
-    one still reaches :func:`validate_scale_length`.
-    """
-    from .v04.zarr_metadata import Scale, Translation
-
-    def render(transform: Any) -> list:
-        kind = getattr(transform, "type", None)
-        if kind == "scale":
-            return [Scale(scale=transform.scale)]
-        if kind == "translation":
-            return [Translation(translation=transform.translation)]
-        if kind == "identity":
-            return [
-                Scale(scale=[1.0] * axes_len),
-                Translation(translation=[0.0] * axes_len),
-            ]
-        if kind == "sequence":
-            rendered = []
-            for sub_transform in transform.transformations:
-                rendered.extend(render(sub_transform))
-            return rendered
-        return []
-
-    rendered = []
-    for transform in dataset.coordinateTransformations:
-        rendered.extend(render(transform))
-    return rendered
-
-
-def _flat_model(metadata: Any) -> Any:
-    """Return ``metadata`` in the flat v0.4 shape the rules are written against.
-
-    v0.4 and v0.5 metadata already carry a flat ``axes`` list and per-dataset
-    ``scale``/``translation`` transforms, and are returned unchanged -- so this
-    is a no-op for them, and idempotent for a view it built itself.
-
-    At v0.6 (RFC-5) the axes live in ``coordinateSystems`` and each dataset
-    carries one transform mapping its array to the intrinsic system. That
-    transform is rendered as the flat list of ``scale`` and ``translation``
-    entries it contains, in source order (see :func:`_dataset_transforms`), so
-    the per-dataset rules read what the document actually declares.
-
-    The TypeScript port reaches its structural pass differently: its v0.6
-    reader replaces each dataset's transform with the single
-    ``[scale, translation]`` pair ``extractScaleTranslation`` composes, so the
-    per-dataset shape rules cannot fire there. This port is the stricter of the
-    two at v0.6. The parity contract in ``docs/validation/parity.md`` covers
-    the rule identifiers, levels, and evaluation order, all unchanged.
-
-    The presence of ``coordinateSystems`` is what marks the v0.6 model: it also
-    exposes ``axes``, as a property returning the intrinsic system's axes.
-
-    The multiscale-level ``coordinateTransformations`` are dropped from the
-    view. At v0.6 they map between *named* coordinate systems whose axis counts
-    need not match the intrinsic system's, so the global-transform arm of
-    :func:`validate_scale_length` -- which measures every vector against the
-    intrinsic axis count -- does not apply to them.
-    """
-    if not getattr(metadata, "coordinateSystems", None):
-        return metadata
-
-    from .v04.zarr_metadata import Dataset
-
-    axes = metadata.axes
-    datasets = [
-        Dataset(
-            path=dataset.path,
-            coordinateTransformations=_dataset_transforms(dataset, len(axes)),
-        )
-        for dataset in metadata.datasets
-    ]
-    return _MetadataView(
-        axes=axes,
-        datasets=datasets,
-        coordinateTransformations=None,
-        omero=metadata.omero,
-        version=getattr(metadata, "version", None),
-        extra=getattr(metadata, "extra", {}),
-    )
-
-
-# Class-ordering rank for axis types: a ``time`` axis must precede a
-# ``channel`` axis, which must precede any ``space`` axis. Lower rank must
-# never follow higher rank (see ``validate_axis_order``).
-_AXIS_TYPE_RANK = {"time": 0, "channel": 1, "space": 2}
-
-# A null or custom axis type takes the place of a channel axis.
-_CUSTOM_RANK = _AXIS_TYPE_RANK["channel"]
-
-#: The v0.6 ``axes`` schema is a ``oneOf``: either 2 or 3 ``space`` axes, or
-#: two or more ``array`` axes. An RFC-5 array coordinate system takes the
-#: second branch and declares no ``space`` axis at all (see
-#: ``_takes_array_schema_branch``).
-_MIN_ARRAY_AXES = 2
-
-
-def _takes_array_schema_branch(axes: list, version: object | None) -> bool:
-    """Whether ``axes`` satisfies the ``array`` arm of the v0.6 axes schema.
-
-    Only v0.6 has that arm; the v0.4 and v0.5 schemas require 2 or 3 ``space``
-    axes unconditionally, so the space-axis floor is not relaxed for them.
-    """
-    if not is_v06_version(version):
-        return False
-    return sum(1 for ax in axes if ax.type == "array") >= _MIN_ARRAY_AXES
+@contextmanager
+def _structural_errors():
+    """Raise the problems of the rule table as this module's
+    :class:`ValidationError`, which callers of the deprecated validators
+    catch."""
+    try:
+        yield
+    except ValidationError:
+        raise
+    except _ProblemsError as error:
+        raise ValidationError._of(error.problems) from error
 
 
 def is_rfc3_axis_model_allowed(version: object | None = None) -> bool:
     """Whether ``version`` adopts the RFC-3 free-form axis model.
 
     Only OME-Zarr ``0.9.dev1`` does: the bundled 0.4, 0.5 and 0.6 ``axes``
-    schemas all cap the axis count at 5, and require 2 or 3 ``space`` axes
-    (0.6 excepted for an ``array`` coordinate system, see
-    :func:`_takes_array_schema_branch`). ``None`` applies the restrictions.
+    schemas all cap the axis count at 5, and the 0.4, 0.5 and 0.6 texts
+    require 2 or 3 ``space`` axes. ``None`` applies the restrictions.
 
     Compared by string equality: a dev release precedes its release, so
     ``packaging.version.parse("0.9.dev1")`` sorts below ``0.9`` and a ``>=``
     test against ``"0.9"`` is ``False``.
     """
     return version is not None and version == NgffVersion.V09dev1
-
-
-def is_rfc4_orientation_enforced(version: object | None = None) -> bool:
-    """Whether ``version`` makes the RFC-4 orientation rules normative.
-
-    Only OME-Zarr ``0.9.dev1`` does (``ome/ngff-spec#190`` folds RFC-4 into
-    it): the released 0.4, 0.5 and 0.6 specs give ``orientation`` no normative
-    status, so when the caller declares one of those versions the orientation
-    rules are inert. ``None`` keeps them on: with no declared version,
-    enforcement is a strictness choice (see docs/validation/rule-reference.md).
-
-    The gate points the opposite way from :func:`is_rfc3_axis_model_allowed`:
-    at 0.9.dev1 RFC-3 *lifts* the axis restrictions while RFC-4 *adds* the
-    orientation requirements, so the rules exit early below 0.9.dev1 rather
-    than at it.
-    """
-    return version is None or version == NgffVersion.V09dev1
 
 
 def validate_axis_count(metadata: Metadata, version: object | None = None) -> None:
@@ -407,79 +257,6 @@ def validate_axis_count(metadata: Metadata, version: object | None = None) -> No
         )
 
 
-def validate_axis_type(metadata: Metadata, version: object | None = None) -> None:
-    """Validate axis-type multiplicity.
-
-    At most one ``time`` axis may be present, and at most one axis that is a
-    ``channel`` axis or of a null or custom type. The ``array`` axes of a v0.6
-    array coordinate system are not counted (see
-    :func:`_takes_array_schema_branch`). Inert when ``version`` adopts RFC-3
-    (see :func:`is_rfc3_axis_model_allowed`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_TYPE` when more than one ``time`` axis, or
-        more than one ``channel`` or custom axis, is present; location
-        ``multiscales[0].axes``.
-    """
-    if is_rfc3_axis_model_allowed(version):
-        return
-    time_count = sum(1 for ax in metadata.axes if ax.type == "time")
-    if time_count > 1:
-        raise ValidationError(
-            SpecRule.AXIS_TYPE,
-            f"At most one 'time' axis is permitted; found {time_count}.",
-            "multiscales[0].axes",
-        )
-    exempt = ("space", "time")
-    if _takes_array_schema_branch(metadata.axes, version):
-        exempt = (*exempt, "array")
-    other_count = sum(1 for ax in metadata.axes if ax.type not in exempt)
-    if other_count > 1:
-        raise ValidationError(
-            SpecRule.AXIS_TYPE,
-            f"At most one 'channel' or custom axis is permitted; found {other_count}.",
-            "multiscales[0].axes",
-        )
-
-
-def validate_axis_order(metadata: Metadata, version: object | None = None) -> None:
-    """Validate the class ordering of axes.
-
-    Axes are ranked by type (``time`` < ``channel`` or custom < ``space``) and
-    must be listed in non-decreasing rank order: the ``time`` axis precedes the
-    ``channel`` or custom axis, which precedes every ``space`` axis. An axis
-    with no type ranks as a custom one. The first adjacent pair that inverts
-    this ranking is reported. A v0.6 ``array`` coordinate system is exempt.
-    Inert when ``version`` adopts RFC-3 (see
-    :func:`is_rfc3_axis_model_allowed`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_ORDER` for the first adjacent pair where a
-        lower-ranked axis type follows a higher-ranked one; location
-        ``multiscales[0].axes[i+1]``.
-    """
-    axes = metadata.axes
-    if is_rfc3_axis_model_allowed(version) or _takes_array_schema_branch(axes, version):
-        return
-    for i in range(len(axes) - 1):
-        current = axes[i]
-        following = axes[i + 1]
-        current_rank = _AXIS_TYPE_RANK.get(current.type, _CUSTOM_RANK)
-        following_rank = _AXIS_TYPE_RANK.get(following.type, _CUSTOM_RANK)
-        if following_rank < current_rank:
-            raise ValidationError(
-                SpecRule.AXIS_ORDER,
-                f"Axis '{following.name}' of type '{following.type}' must not "
-                f"follow axis '{current.name}' of type '{current.type}'; axes "
-                f"must be ordered time, then channel or custom, then space.",
-                f"multiscales[0].axes[{i + 1}]",
-            )
-
-
 def validate_spatial_axis_order(
     metadata: Metadata, version: object | None = None
 ) -> None:
@@ -488,10 +265,6 @@ def validate_spatial_axis_order(
     The spec requires 2 or 3 ``space`` axes. Their names are free: the spec
     only recommends ordering them ``zyx``. Inert when ``version`` adopts RFC-3
     (see :func:`is_rfc3_axis_model_allowed`).
-
-    At v0.6 the space-axis floor does not apply to an RFC-5 *array* coordinate
-    system, which the schema's ``oneOf`` admits with no ``space`` axis at all
-    (see :func:`_takes_array_schema_branch`).
 
     Raises
     ------
@@ -510,7 +283,7 @@ def validate_spatial_axis_order(
             f" found {count}.",
             "multiscales[0].axes",
         )
-    if count < 2 and not _takes_array_schema_branch(metadata.axes, version):
+    if count < 2:
         raise ValidationError(
             SpecRule.AXIS_ORDER,
             f"OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; found {count}.",
@@ -518,504 +291,14 @@ def validate_spatial_axis_order(
         )
 
 
-def validate_axis_names_unique(
-    metadata: Metadata, version: object | None = None
-) -> None:
-    """Validate that axis names are unique within the dataset.
-
-    This rule is **never** inert. Every version states it: at 0.4 and 0.5 the
-    values of the ``name`` fields MUST be unique across the axes, and from 0.6
-    they MUST be unique within the same coordinate system. No bundled schema
-    encodes it (the 0.6 and 0.9.dev1 ``axes`` schemas say so only in the
-    ``description`` of ``axis.name``), so this rule carries it.
-
-    RFC-3 rule 5 adds that names SHOULD NOT differ only by case. That is a
-    SHOULD and is not enforced.
-
-    ``version`` is accepted so callers can invoke every axis rule uniformly.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_NAMES_UNIQUE` for the first axis whose
-        ``name`` duplicates an earlier one; location ``multiscales[0].axes[i]``.
-    """
-    seen: set[str] = set()
-    for i, axis in enumerate(metadata.axes):
-        if axis.name in seen:
-            raise ValidationError(
-                SpecRule.AXIS_NAMES_UNIQUE,
-                f"Axis name '{axis.name}' is repeated; axis names must be unique "
-                f"within a dataset.",
-                f"multiscales[0].axes[{i}]",
-            )
-        seen.add(axis.name)
-
-
-def validate_per_dataset_scale_count(metadata: Metadata) -> None:
-    """Validate that each dataset defines exactly one ``scale`` transform.
-
-    Every dataset's ``coordinateTransformations`` must contain exactly one
-    ``scale`` (the per-level voxel size). v0.6 metadata is reduced first (see
-    :func:`_flat_model`), so a dataset whose transform is an ``identity`` reads
-    as the unit scale that identity implies. This shares the per-dataset
-    coordinate-transform-shape rule identifier
-    (:attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL`); there is no
-    dedicated identifier for the scale count.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL` when a
-        dataset has zero or more than one ``scale`` transform; location
-        ``multiscales[0].datasets[i].coordinateTransformations``.
-    """
-    metadata = _flat_model(metadata)
-    for i, dataset in enumerate(metadata.datasets):
-        scale_count = sum(
-            1 for t in dataset.coordinateTransformations if t.type == "scale"
-        )
-        if scale_count != 1:
-            raise ValidationError(
-                SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-                f"Each dataset must define exactly one 'scale' coordinate "
-                f"transformation; dataset {i} has {scale_count}.",
-                f"multiscales[0].datasets[{i}].coordinateTransformations",
-            )
-
-
-def validate_scale_length(metadata: Metadata) -> None:
-    """Validate coordinate-transform vector lengths against the axis count.
-
-    Every ``scale`` and ``translation`` vector -- in the global
-    ``coordinateTransformations`` (if present) and in each dataset -- must have
-    exactly one entry per axis. The first mismatch, scanned global-then-
-    per-dataset, is reported. The length invariant itself lives in
-    :func:`_transform_len_mismatch`.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.SCALE_LENGTH_MISMATCH` for the first transform
-        whose vector length disagrees with ``len(metadata.axes)``; location
-        identifies the offending transform.
-    """
-    metadata = _flat_model(metadata)
-    axes_len = len(metadata.axes)
-    if metadata.coordinateTransformations:
-        for j, transform in enumerate(metadata.coordinateTransformations):
-            mismatch = _transform_len_mismatch(transform, axes_len)
-            if mismatch is not None:
-                kind, actual_len = mismatch
-                raise ValidationError(
-                    SpecRule.SCALE_LENGTH_MISMATCH,
-                    f"Global '{kind}' transform has length {actual_len}, but "
-                    f"there are {axes_len} axes; lengths must match.",
-                    f"multiscales[0].coordinateTransformations[{j}]",
-                )
-    for i, dataset in enumerate(metadata.datasets):
-        for j, transform in enumerate(dataset.coordinateTransformations):
-            mismatch = _transform_len_mismatch(transform, axes_len)
-            if mismatch is not None:
-                kind, actual_len = mismatch
-                raise ValidationError(
-                    SpecRule.SCALE_LENGTH_MISMATCH,
-                    f"Dataset {i} '{kind}' transform has length {actual_len}, "
-                    f"but there are {axes_len} axes; lengths must match.",
-                    f"multiscales[0].datasets[{i}].coordinateTransformations[{j}]",
-                )
-
-
-def validate_transform_order(metadata: Metadata) -> None:
-    """Validate coordinate-transform ordering within each dataset.
-
-    Within a dataset's ``coordinateTransformations``, a ``translation`` (if
-    present) must follow its ``scale`` -- a ``scale`` must never appear after a
-    ``translation``.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL` for the
-        first dataset where a ``scale`` follows a ``translation``; location
-        identifies the offending ``scale``.
-    """
-    metadata = _flat_model(metadata)
-    for i, dataset in enumerate(metadata.datasets):
-        seen_translation = False
-        for j, transform in enumerate(dataset.coordinateTransformations):
-            if transform.type == "translation":
-                seen_translation = True
-            elif transform.type == "scale" and seen_translation:
-                raise ValidationError(
-                    SpecRule.GLOBAL_COORD_TRANSFORM_AFTER_PER_LEVEL,
-                    f"In dataset {i}, a 'scale' transform must not follow a "
-                    f"'translation'; a translation must follow its scale.",
-                    f"multiscales[0].datasets[{i}].coordinateTransformations[{j}]",
-                )
-
-
-def validate_dataset_order(metadata: Metadata) -> None:
-    """Validate that datasets are ordered finest to coarsest.
-
-    Multiscale datasets must be listed from highest resolution (finest, i.e.
-    smallest spatial ``scale``) to lowest (coarsest). For each adjacent pair,
-    the later level's ``scale`` must not be smaller than the earlier level's on
-    any ``space`` axis. Pairs whose ``scale`` vectors are missing or too short
-    to index a spatial axis are skipped -- those shapes are the concern of
-    :func:`validate_per_dataset_scale_count` and :func:`validate_scale_length`
-    -- so this rule never raises ``IndexError``.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST` for the first
-        adjacent pair whose later (coarser) level has a smaller spatial scale;
-        location ``multiscales[0].datasets[i+1]``.
-    """
-    metadata = _flat_model(metadata)
-    space_indices = [i for i, ax in enumerate(metadata.axes) if ax.type == "space"]
-    datasets = metadata.datasets
-    for i in range(len(datasets) - 1):
-        finer = _first_scale_vector(datasets[i])
-        coarser = _first_scale_vector(datasets[i + 1])
-        if finer is None or coarser is None:
-            continue
-        for axis_index in space_indices:
-            if axis_index >= len(finer) or axis_index >= len(coarser):
-                # Scale too short to compare this axis: another rule's
-                # concern. Skip so we never raise IndexError here.
-                continue
-            if coarser[axis_index] < finer[axis_index]:
-                axis_name = metadata.axes[axis_index].name
-                raise ValidationError(
-                    SpecRule.DATASET_ORDER_HIGHEST_TO_LOWEST,
-                    f"Datasets must be ordered finest to coarsest; dataset "
-                    f"{i + 1} has spatial scale {coarser[axis_index]} on axis "
-                    f"'{axis_name}', smaller than dataset {i}'s "
-                    f"{finer[axis_index]}.",
-                    f"multiscales[0].datasets[{i + 1}]",
-                )
-
-
-def validate_omero_color_hex(metadata: Metadata) -> None:
-    """Validate the color format of each OMERO channel.
-
-    When OMERO rendering metadata is present, every channel ``color`` must be
-    exactly six hexadecimal digits (RGB). This reuses the existing
-    :meth:`~ngff_zarr.v04.zarr_metadata.OmeroChannel.validate_color` predicate
-    rather than re-implementing the format check.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.OMERO_CHANNEL_COLOR_FORMAT` for the first channel
-        whose ``color`` is not six hex digits; location
-        ``multiscales[0].omero.channels[i].color``.
-    """
-    if metadata.omero is None:
-        return
-    for i, channel in enumerate(metadata.omero.channels):
-        try:
-            channel.validate_color()
-        except ValueError as exc:
-            raise ValidationError(
-                SpecRule.OMERO_CHANNEL_COLOR_FORMAT,
-                str(exc),
-                f"multiscales[0].omero.channels[{i}].color",
-            ) from exc
-
-
-def _axis_to_validation_dict(axis: Axis) -> dict[str, Any]:
-    """Render a parsed :class:`Axis` back to the dict form RFC 4 consumes.
-
-    Emits only the fields the RFC 4 helpers inspect -- ``name``, ``type``, and
-    (for a spatial axis that declares it) ``orientation`` as a
-    ``{"type", "value"}`` dict. A stored ``orientation`` may be a raw dict (the
-    image read path builds axes via ``Axis(**axis_dict)``, so no coercion
-    happens) or an :class:`~ngff_zarr.rfc4.AnatomicalOrientation` dataclass; an
-    enum ``value`` is reduced to its string, mirroring the package's
-    ``hasattr(..., "value")`` convention.
-    """
-    axis_dict: dict[str, Any] = {"name": axis.name, "type": axis.type}
-    orientation = axis.orientation
-    if orientation is not None:
-        if isinstance(orientation, dict):
-            # An empty orientation object is undefined under RFC 4, exactly like
-            # an absent one, so it must not be rendered as a populated
-            # {type, value} dict -- that would read back as a real orientation.
-            if not orientation:
-                return axis_dict
-            orientation_type = orientation.get("type")
-            orientation_value = orientation.get("value")
-        else:
-            orientation_type = getattr(orientation, "type", None)
-            orientation_value = getattr(orientation, "value", None)
-        if hasattr(orientation_value, "value"):
-            orientation_value = orientation_value.value
-        axis_dict["orientation"] = {
-            "type": orientation_type,
-            "value": orientation_value,
-        }
-    return axis_dict
-
-
-def validate_axis_orientation(
-    metadata: Metadata, version: object | None = None
-) -> None:
-    """Validate RFC 4 anatomical-orientation metadata on the spatial axes.
-
-    This rule does not reimplement RFC 4; it wraps the package's existing logic
-    -- :func:`~ngff_zarr.rfc4_validation.has_any_rfc4_orientation` and
-    :func:`~ngff_zarr.rfc4_validation.validate_rfc4_orientation` -- and surfaces
-    its failures through the unified :class:`ValidationError` channel. The parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Axis` objects are first rendered back to
-    the axis-dict form those helpers expect (see :func:`_axis_to_validation_dict`).
-
-    Orientation is optional in RFC 4, so when no axis carries one the rule is a
-    no-op and the comparatively heavy ``jsonschema`` import inside
-    :func:`validate_rfc4_orientation` is never triggered.
-
-    Inert when ``version`` declares a release below 0.9.dev1, where RFC-4 has
-    no normative status; ``None`` keeps the checks on (see
-    :func:`is_rfc4_orientation_enforced`).
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE` when an orientation
-        ``type`` is not ``"anatomical"``,
-        :attr:`SpecRule.AXIS_ORIENTATION_ON_NON_SPACE` when orientation is declared
-        on a non-spatial axis, or :attr:`SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS`
-        when two spatial axes describe the same anatomical axis; location
-        ``multiscales[0].axes``. The original RFC 4 message text is preserved.
-    jsonschema.exceptions.ValidationError
-        Propagated unchanged when an orientation value is outside the RFC 4
-        vocabulary -- a schema-level concern with no dedicated structural rule.
-    """
-    if not is_rfc4_orientation_enforced(version):
-        return
-    from .rfc4_validation import (
-        has_any_rfc4_orientation,
-        validate_rfc4_orientation,
+def _deprecated(name: str, replacement: str) -> None:
+    warnings.warn(
+        f"{name} is deprecated; {replacement}", DeprecationWarning, stacklevel=3
     )
 
-    axes_dicts = [_axis_to_validation_dict(axis) for axis in metadata.axes]
-    # Gated on *any* orientation, not just a spatial one: an orientation on a
-    # non-spatial axis is itself the violation, so a spatial-only check would
-    # skip exactly the document that needs reporting.
-    if not has_any_rfc4_orientation(axes_dicts):
-        return
-    try:
-        validate_rfc4_orientation(axes_dicts)
-    except ValueError as exc:
-        # validate_rfc4_orientation raises three mappable ValueErrors: an
-        # orientation type that is not "anatomical", orientation on "non-space
-        # axes", and two axes on the "same anatomical axis". jsonschema's
-        # ValidationError (raised for an out-of-vocabulary orientation value) is
-        # not a ValueError, so it -- like ImportError when jsonschema is absent --
-        # propagates untouched; no structural rule covers those schema-level
-        # concerns.
-        #
-        # The marker substrings below ("must be anatomical", "non-space axes",
-        # "same anatomical axis") are a load-bearing contract
-        # with validate_rfc4_orientation's message text: an unrecognized
-        # ValueError falls through to the bare ``raise`` and is surfaced as a
-        # plain ValueError rather than a ValidationError. The message-stability
-        # test test_rfc4_orientation_messages_carry_mapping_markers pins the
-        # markers so editing that wording fails CI loudly instead of silently
-        # breaking this mapping.
-        message = str(exc)
-        if "must be anatomical" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_ANATOMICAL_TYPE,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        if "non-space axes" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_ON_NON_SPACE,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        if "same anatomical axis" in message:
-            raise ValidationError(
-                SpecRule.AXIS_ORIENTATION_UNIQUE_AXIS,
-                message,
-                "multiscales[0].axes",
-            ) from exc
-        raise
 
-
-def validate_zarr_format_for_version(metadata: Metadata) -> None:
-    """Validate that a v0.5 multiscales entry implies a Zarr v3 store.
-
-    OME-Zarr v0.5 metadata MUST be backed by a Zarr v3 store
-    (``zarr_format == 3``). A v0.4 dataset is always Zarr v2 and carries no
-    ``zarr_format``, so this rule is inert below v0.5. The parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata` does not surface the group's
-    ``zarr_format`` byte -- its authoritative on-disk verification is a
-    store-backed concern -- but a ``zarr_format`` mis-embedded *inside* the
-    multiscale entry (captured in :attr:`~ngff_zarr.v04.zarr_metadata.Metadata.extra`)
-    is reachable here: it belongs on the enclosing Zarr v3 group, never on the
-    entry, and any value other than ``3`` is incompatible with v0.5.
-
-    The version is read defensively: only the v0.4 model carries a ``version``
-    field, so from v0.5 on -- where the spec version lives in the group-level
-    ``ome`` namespace rather than in the entry -- there is nothing to gate on
-    and the rule is inert.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.ZARR_FORMAT` when v0.5 metadata carries a
-        ``zarr_format`` other than ``3`` in its ``extra`` passthrough; location
-        ``multiscales[0]``.
-    """
-    if getattr(metadata, "version", None) != "0.5":
-        return
-    zarr_format = metadata.extra.get("zarr_format")
-    if zarr_format is not None and zarr_format != 3:
-        raise ValidationError(
-            SpecRule.ZARR_FORMAT,
-            f"OME-Zarr v0.5 requires a Zarr v3 store (zarr_format == 3), but "
-            f"the entry declares zarr_format = {zarr_format}.",
-            "multiscales[0]",
-        )
-
-
-def validate_ome_namespace(metadata: Metadata) -> None:
-    """Validate that a v0.5 multiscales entry is not double-namespaced.
-
-    At v0.5 the multiscales metadata lives under the top-level ``ome`` namespace
-    key of the group's ``zarr.json`` attributes, with the spec ``version``
-    hoisted to ``ome.version``. The reader unwraps that namespace into this
-    :class:`~ngff_zarr.v04.zarr_metadata.Metadata`, so the group-level wrapper
-    keys -- ``ome`` itself and the ``multiscales`` array -- must never reappear
-    *inside* a multiscale entry. A surviving wrapper key (captured in
-    :attr:`~ngff_zarr.v04.zarr_metadata.Metadata.extra`) means the document is
-    double-namespaced, was not unwrapped, or is otherwise malformed with respect
-    to the v0.5 ``ome`` namespacing. A v0.4 store keeps multiscales at the
-    ``.zattrs`` top level with no ``ome`` wrapper, so this rule is inert below
-    v0.5.
-
-    The version is read defensively, exactly as in
-    :func:`validate_zarr_format_for_version`: a model with no ``version`` field
-    leaves the rule inert.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.OME_NAMESPACE` when v0.5 metadata retains a
-        group-level ``ome`` or ``multiscales`` key in its ``extra`` passthrough;
-        location ``multiscales[0]``.
-    """
-    if getattr(metadata, "version", None) != "0.5":
-        return
-    for wrapper_key in ("ome", "multiscales"):
-        if wrapper_key in metadata.extra:
-            raise ValidationError(
-                SpecRule.OME_NAMESPACE,
-                f"v0.5 metadata entry retains the group-level '{wrapper_key}' "
-                f"key; the 'ome' namespace wraps the group attributes, not each "
-                f"multiscale entry.",
-                "multiscales[0]",
-            )
-
-
-def validate_plate_well_index_consistency(plate: Plate) -> None:
-    """Validate each plate well's recorded indices against its ``path``.
-
-    Every :class:`~ngff_zarr.v04.zarr_metadata.PlateWell` records a ``path`` of
-    the form ``"<row>/<column>"`` (e.g. ``"B/03"``) alongside numeric
-    ``rowIndex`` and ``columnIndex`` fields. OME-Zarr v0.4 requires these to
-    agree: the row segment must name an entry in ``plate.rows`` whose position
-    equals ``rowIndex``, and the column segment must name an entry in
-    ``plate.columns`` whose position equals ``columnIndex``. The first
-    offending well, scanned in order, is reported.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.PLATE_ROW_INDEX_CONSISTENCY` for the first well
-        whose ``path`` is not ``"<row>/<column>"``, whose row/column segment is
-        absent from ``plate.rows``/``plate.columns``, or whose recorded
-        ``rowIndex``/``columnIndex`` disagrees with that segment's position;
-        location ``plate.wells[i]``.
-    """
-    row_index_by_name = {row.name: i for i, row in enumerate(plate.rows)}
-    column_index_by_name = {col.name: i for i, col in enumerate(plate.columns)}
-    for i, well in enumerate(plate.wells):
-        location = f"plate.wells[{i}]"
-        parts = well.path.split("/")
-        if len(parts) != 2:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} must have the form '<row>/<column>'.",
-                location,
-            )
-        row_name, column_name = parts
-        if row_name not in row_index_by_name:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} names row {row_name!r}, which is not "
-                f"declared in plate.rows.",
-                location,
-            )
-        if column_name not in column_index_by_name:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well path {well.path!r} names column {column_name!r}, which is "
-                f"not declared in plate.columns.",
-                location,
-            )
-        expected_row = row_index_by_name[row_name]
-        if well.rowIndex != expected_row:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well {well.path!r} has rowIndex {well.rowIndex}, but row "
-                f"{row_name!r} is at index {expected_row} in plate.rows.",
-                location,
-            )
-        expected_column = column_index_by_name[column_name]
-        if well.columnIndex != expected_column:
-            raise ValidationError(
-                SpecRule.PLATE_ROW_INDEX_CONSISTENCY,
-                f"Well {well.path!r} has columnIndex {well.columnIndex}, but "
-                f"column {column_name!r} is at index {expected_column} in "
-                f"plate.columns.",
-                location,
-            )
-
-
-def validate_well_acquisition(plate: Plate, well: Well) -> None:
-    """Validate that well images reference an acquisition when required.
-
-    When a plate declares more than one acquisition, every image in each of its
-    wells must carry an ``acquisition`` reference so the field can be attributed
-    to a specific acquisition. Plates with zero or one acquisition impose no
-    such requirement, so this rule is a no-op for them. The first image missing
-    its reference, scanned in order, is reported.
-
-    Raises
-    ------
-    ValidationError
-        With :attr:`SpecRule.WELL_ACQUISITION_MISSING` for the first
-        :class:`~ngff_zarr.v04.zarr_metadata.WellImage` whose ``acquisition`` is
-        ``None`` while the plate declares multiple acquisitions; location
-        ``well.images[i].acquisition``.
-    """
-    acquisitions = plate.acquisitions
-    if acquisitions is None or len(acquisitions) <= 1:
-        return
-    for i, image in enumerate(well.images):
-        if image.acquisition is None:
-            raise ValidationError(
-                SpecRule.WELL_ACQUISITION_MISSING,
-                f"Plate declares {len(acquisitions)} acquisitions, so well "
-                f"image {i} must reference one via 'acquisition'.",
-                f"well.images[{i}].acquisition",
-            )
+def _checks_nothing(options: ValidateOptions | None) -> bool:
+    return options is not None and options.level == ValidationLevel.SCHEMA_ONLY
 
 
 def validate_structural(
@@ -1023,172 +306,84 @@ def validate_structural(
     options: ValidateOptions | None = None,
     version: object | None = None,
 ) -> None:
-    """Run the structural image/multiscales rules in canonical spec order.
+    """Check ``metadata`` against the rule table (:mod:`ngff_zarr.rules`), as a
+    writer does before writing it; ``SCHEMA_ONLY`` checks nothing.
 
-    Orchestrates the per-rule ``validate_*`` functions in this module. It is
-    fail-fast: the rules run in canonical spec-MUST order and the first
-    :class:`ValidationError` raised propagates to the caller -- later rules do
-    not run.
+    Deprecated: validate the group's attributes with :func:`ngff_zarr.validate`.
 
-    The rules run in this order:
-
-    1. :func:`validate_axis_count`
-    2. :func:`validate_axis_type`
-    3. :func:`validate_axis_order`
-    4. :func:`validate_spatial_axis_order`
-    5. :func:`validate_axis_names_unique`
-    6. :func:`validate_per_dataset_scale_count`
-    7. :func:`validate_scale_length`
-    8. :func:`validate_transform_order`
-    9. :func:`validate_dataset_order`
-    10. :func:`validate_omero_color_hex`
-    11. :func:`validate_axis_orientation`
-    12. :func:`validate_zarr_format_for_version`
-    13. :func:`validate_ome_namespace`
-
-    Rules 12 and 13 are the OME-Zarr v0.5 namespacing checks; they fire only for
-    v0.5 metadata and are inert (a no-op) for v0.4.
-
-    Parameters
-    ----------
-    metadata:
-        The parsed OME-Zarr v0.4+ multiscales metadata to validate, in either
-        model: the flat ``axes`` metadata of v0.4/v0.5, or the
-        ``coordinateSystems`` metadata of v0.6, which is reduced to the flat
-        shape once here (see :func:`_flat_model`) and passed to every rule.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-    version:
-        The OME-Zarr version the metadata declares. Rules 1-3 are inert for the
-        versions that adopt the RFC-3 axis model, so omitting it holds every
-        store to the v0.4 axis caps. The RFC 4 orientation checks
-        (:func:`validate_axis_orientation`) gate the opposite way: they are
-        normative from 0.9.dev1, inert when an earlier version is declared,
-        and kept on when the version is omitted.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
-
-    Notes
-    -----
-    This orchestrator covers the image/multiscales rules, including the RFC 4
-    anatomical-orientation checks (:func:`validate_axis_orientation`, a no-op
-    when no axis declares orientation and inert when ``version`` declares a
-    release below 0.9.dev1). The HCS plate/well structural rules
-    operate on separate metadata objects and are dispatched by the companion
-    :func:`validate_plate` and :func:`validate_well` entry points.
+    :raises ValidationError: listing the rules it breaks.
     """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
+    _deprecated("validate_structural", "validate the attributes with validate()")
+    if _checks_nothing(options):
         return
-    metadata = _flat_model(metadata)
-    validate_axis_count(metadata, version)
-    validate_axis_type(metadata, version)
-    validate_axis_order(metadata, version)
-    validate_spatial_axis_order(metadata, version)
-    validate_axis_names_unique(metadata, version)
-    validate_per_dataset_scale_count(metadata)
-    validate_scale_length(metadata)
-    validate_transform_order(metadata)
-    validate_dataset_order(metadata)
-    validate_omero_color_hex(metadata)
-    validate_axis_orientation(metadata, version)
-    validate_zarr_format_for_version(metadata)
-    validate_ome_namespace(metadata)
+    from ._supported_versions import is_v06_version
+    from .to_ngff_zarr import _multiscales_entry
+
+    tag = getattr(version, "value", version) or getattr(metadata, "version", None)
+    tag = "0.6" if is_v06_version(tag) else str(tag or NgffVersion.V04.value)
+    # The axis counts the schema checks on read, then the rule table, in one
+    # error.
+    problems = []
+    for check in (validate_axis_count, validate_spatial_axis_order):
+        try:
+            check(metadata, tag)
+        except ValidationError as error:
+            problems += error.problems
+    try:
+        _multiscales_entry(metadata, tag)
+    except _ProblemsError as error:
+        problems += error.problems
+    if problems:
+        raise ValidationError._of(problems)
 
 
 def validate_plate(plate: Plate, options: ValidateOptions | None = None) -> None:
-    """Run the structural HCS plate rules in canonical spec order.
+    """Check ``plate`` against the plate rules of the rule table;
+    ``SCHEMA_ONLY`` checks nothing.
 
-    The plate-level counterpart to :func:`validate_structural`: it orchestrates
-    the structural rules that operate on a parsed
-    :class:`~ngff_zarr.v04.zarr_metadata.Plate`. Like its image/multiscales
-    sibling it is fail-fast -- the first :class:`ValidationError` propagates to
-    the caller and later rules do not run.
+    Deprecated: validate the plate group's attributes with
+    :func:`ngff_zarr.validate`.
 
-    The rules run in this order:
-
-    1. :func:`validate_plate_well_index_consistency`
-
-    Per-well image rules (e.g. acquisition references) are the separate concern
-    of :func:`validate_well`, which is called where each well's own metadata is
-    loaded.
-
-    Parameters
-    ----------
-    plate:
-        The parsed OME-Zarr v0.4 plate metadata to validate.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural plate rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
+    :raises ValidationError: listing the rules it breaks.
     """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
+    _deprecated("validate_plate", "validate the attributes with validate()")
+    if _checks_nothing(options):
         return
-    validate_plate_well_index_consistency(plate)
+    from .to_ngff_zarr import _remove_none_values
+    from .validate import check_rules
+
+    version = plate.version or NgffVersion.V04.value
+    with _structural_errors():
+        check_rules({"plate": _remove_none_values(asdict(plate))}, version)
 
 
 def validate_well(
     plate: Plate, well: Well, options: ValidateOptions | None = None
 ) -> None:
-    """Run the structural HCS well rules in canonical spec order.
+    """Check ``well`` against the acquisitions of ``plate`` in the rule table;
+    the plate's own rules are left to :func:`validate_plate`. ``SCHEMA_ONLY``
+    checks nothing.
 
-    Validates a single :class:`~ngff_zarr.v04.zarr_metadata.Well` in the context
-    of its parent :class:`~ngff_zarr.v04.zarr_metadata.Plate` -- the plate's
-    acquisition declarations govern whether each well image must reference an
-    acquisition. Fail-fast, like :func:`validate_structural` and
-    :func:`validate_plate`.
+    Deprecated: a validated read checks each well against its plate.
 
-    The rules run in this order:
-
-    1. :func:`validate_well_acquisition`
-
-    Parameters
-    ----------
-    plate:
-        The parsed plate metadata that owns ``well``; supplies the acquisition
-        context the well rules consult.
-    well:
-        The parsed well metadata to validate.
-    options:
-        Validation options. Defaults to :class:`ValidateOptions`, i.e.
-        :attr:`ValidationLevel.STRICT`. Under
-        :attr:`ValidationLevel.SCHEMA_ONLY` this function returns immediately
-        without running any structural rule -- shape/schema validation is the
-        separate concern of :mod:`ngff_zarr.validate`, which checks the raw
-        attribute dict.
-
-    Raises
-    ------
-    ValidationError
-        For the first structural well rule violated, carrying the offending
-        :class:`SpecRule` and ``location``. Never raised under
-        :attr:`ValidationLevel.SCHEMA_ONLY`, which runs no structural rule.
+    :raises ValidationError: listing the rules it breaks.
     """
-    if options is None:
-        options = ValidateOptions()
-    if options.level == ValidationLevel.SCHEMA_ONLY:
+    _deprecated("validate_well", "a validated read checks each well")
+    if _checks_nothing(options):
         return
-    validate_well_acquisition(plate, well)
+    from .to_ngff_zarr import _remove_none_values
+    from .validate import rule_problems
+
+    acquisitions = [asdict(a) for a in plate.acquisitions or []]
+    document = {
+        "plate": {"acquisitions": acquisitions},
+        "well": _remove_none_values(asdict(well)),
+    }
+    version = plate.version or NgffVersion.V04.value
+    problems = [
+        problem
+        for problem in rule_problems(document, version)
+        if not problem.code.startswith("NGFF-PL-")
+    ]
+    if problems:
+        raise ValidationError._of(problems)

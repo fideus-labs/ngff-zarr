@@ -1,48 +1,30 @@
 // SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 // SPDX-License-Identifier: MIT
 /**
- * Structural validation for OME-Zarr v0.4 image/multiscales metadata.
+ * What is left of the structural validation: the two axis counts the writers
+ * check because they do not run the JSON Schema.
  *
- * Where the Zod schema validation in {@link validateMetadata} answers "is this
- * shaped like OME-Zarr?", the rules in this module answer "does this obey the
- * specification's structural invariants?" -- axis counts, axis ordering,
- * coordinate-transformation arity, finest-to-coarsest dataset ordering, and
- * OMERO channel color format. These are spec MUSTs that a JSON Schema cannot
- * express.
- *
- * Each rule is identified by a stable, kebab-case {@link SpecRule} value that is
- * part of the observable surface: the identifiers, their evaluation order, and
- * the dotted-segment location strings are kept byte-for-byte identical to the
- * package's Python implementation so the two stay in lockstep (a property the
- * cross-language parity tests assert). Rules fail fast -- the orchestrator
- * throws a {@link ValidationError} on the first violation, in canonical
- * specification order.
- *
- * This module provides the image/multiscales rule surface -- including the
- * RFC 4 anatomical-orientation checks -- plus the HCS plate/well rules, which
- * operate on separate metadata objects and are dispatched by the companion
- * {@link validatePlate} and {@link validateWell} entry points.
+ * Every rule is checked on the document by {@link validate}
+ * (`utils/validate.ts`): the official JSON Schema, then the rule table
+ * (`rules.ts`). {@link validateStructural}, {@link validatePlate} and
+ * {@link validateWell} are deprecated: they check the rule table on a model
+ * object. {@link SpecRule}, {@link ValidationLevel} and `ValidateOptions`
+ * stay, unchanged in signature, until the structural API is removed. Mirrors
+ * `py/ngff_zarr/structural_validation.py`.
  */
 
-import {
-  type Axis,
-  type Dataset,
-  type Metadata,
-  type Transform,
-  type V06Transform,
-  validateColor,
-} from "../types/zarr_metadata.ts";
+import type { Metadata } from "../types/zarr_metadata.ts";
 import type { PlateMetadata, WellMetadata } from "../types/hcs.ts";
+import { buildRootDocument } from "../io/to_ngff_zarr_ozx_common.ts";
 import {
-  hasRfc4OrientationMetadata,
-  validateRfc4Orientation,
-} from "./rfc4_validation.ts";
-import { pyRepr } from "./py_format.ts";
+  checkRules,
+  type Problem,
+  ValidationError as ProblemsError,
+  ruleProblems,
+} from "./validate.ts";
 import {
   isRfc3AxisModelAllowed,
-  isRfc4OrientationEnforced,
   isV06Version,
-  NgffVersion,
 } from "../types/supported_versions.ts";
 
 /**
@@ -90,16 +72,16 @@ export const SpecRule = {
 export type SpecRule = (typeof SpecRule)[keyof typeof SpecRule];
 
 /**
- * How much validation {@link validateStructural} performs.
- *
- * `"strict"` is the default and runs every structural image/multiscales rule.
- * `"schema_only"` skips them -- schema validation is the separate concern of
- * {@link validateMetadata}, which checks the raw attributes via Zod.
+ * How much the deprecated {@link validateStructural}, {@link validatePlate}
+ * and {@link validateWell} check. `"strict"`, the default, checks the rule
+ * table; `"schema_only"` checks nothing. New code validates group attributes
+ * with {@link validate} (`utils/validate.ts`), the JSON Schema then the rule
+ * table.
  */
 export const ValidationLevel = {
-  /** Skip structural rules; rely on Zod schema validation only. */
+  /** Check nothing. */
   SchemaOnly: "schema_only",
-  /** Run every structural image/multiscales rule (the default). */
+  /** Check the rule table (the default). */
   Strict: "strict",
 } as const;
 
@@ -131,9 +113,13 @@ export interface ValidateOptions {
  * `multiscales[0].datasets[2].coordinateTransformations[0]`. The `message` is
  * formatted as `Spec rule [<rule>] violated: <message>`.
  */
-export class ValidationError extends Error {
-  /** The structural rule that was violated. */
-  readonly rule: SpecRule;
+export class ValidationError extends ProblemsError {
+  /**
+   * The structural rule that was violated. Thrown by the deprecated
+   * validators, the error lists every rule of the table broken in `problems`,
+   * and this is the structural rule of the first of them that has one.
+   */
+  readonly rule: SpecRule | undefined;
   /** Dotted-segment location of the offending metadata node, if known. */
   readonly location?: string;
   /**
@@ -144,8 +130,18 @@ export class ValidationError extends Error {
    */
   readonly detail: string;
 
-  constructor(rule: SpecRule, message: string, location?: string) {
-    super(`Spec rule [${rule}] violated: ${message}`);
+  constructor(
+    rule: SpecRule | undefined,
+    message: string,
+    location?: string,
+    problems?: Problem[],
+  ) {
+    const where = location ? `${location}: ` : "";
+    super(
+      problems ?? [{ code: String(rule), message: where + message, path: "" }],
+    );
+    this.message =
+      rule === undefined ? message : `Spec rule [${rule}] violated: ${message}`;
     this.detail = message;
     this.name = "ValidationError";
     this.rule = rule;
@@ -155,102 +151,56 @@ export class ValidationError extends Error {
   }
 }
 
+/** The structural rule each code of the rule table carries on, where one does. */
+const RULE_OF_CODE: Record<string, SpecRule> = {
+  "axis-count": SpecRule.AxisCount,
+  "axis-order": SpecRule.AxisOrder,
+  "NGFF-AX-001": SpecRule.AxisNamesUnique,
+  "NGFF-AX-002": SpecRule.AxisOrder,
+  "NGFF-AX-003": SpecRule.AxisType,
+  "NGFF-AX-004": SpecRule.AxisType,
+  "NGFF-AX-005": SpecRule.AxisOrder,
+  "NGFF-CT-003": SpecRule.GlobalCoordTransformAfterPerLevel,
+  "NGFF-CT-004": SpecRule.ScaleLengthMismatch,
+  "NGFF-CT-015": SpecRule.ScaleLengthMismatch,
+  "NGFF-DS-001": SpecRule.DatasetOrderHighestToLowest,
+  "NGFF-OM-001": SpecRule.OmeroChannelColorFormat,
+  "NGFF-OM-003": SpecRule.OmeroChannelColorFormat,
+  "NZ-AX-001": SpecRule.AxisOrientationUniqueAxis,
+  "NGFF-PL-004": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-005": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-006": SpecRule.PlateRowIndexConsistency,
+  "NGFF-PL-032": SpecRule.PlateRowIndexConsistency,
+  "NGFF-WL-008": SpecRule.WellAcquisitionMissing,
+  "NGFF-WL-009": SpecRule.WellAcquisitionMissing,
+};
+
 /**
- * Check one coordinate transform's vector length against the axis count.
- *
- * Centralizes the length invariant shared by the global and per-dataset
- * coordinate-transformation checks (see {@link SpecRule.ScaleLengthMismatch}),
- * so the rule lives in one place. Transforms that carry no length-bearing
- * vector are ignored.
- *
- * @param transform - The coordinate transform to inspect.
- * @param axesLen - The expected vector length (the axis count).
- * @returns `["scale", actual]` or `["translation", actual]` when the
- * transform's vector length disagrees with `axesLen`; otherwise `null`.
+ * Run `check`, throwing the problems of the rule table as this module's
+ * {@link ValidationError}, which callers of the deprecated validators catch.
  */
-function transformLenMismatch(
-  transform: Transform | V06Transform,
-  axesLen: number,
-): [kind: string, actual: number] | null {
-  if (transform.type === "scale") {
-    const actual = transform.scale.length;
-    if (actual !== axesLen) {
-      return ["scale", actual];
+function structuralErrors(check: () => void): void {
+  try {
+    check();
+  } catch (error) {
+    if (error instanceof ValidationError || !(error instanceof ProblemsError)) {
+      throw error;
     }
-  } else if (transform.type === "translation") {
-    const actual = transform.translation.length;
-    if (actual !== axesLen) {
-      return ["translation", actual];
-    }
+    throw fromProblems(error.problems);
   }
-  return null;
 }
 
-/**
- * Return the first `scale` vector in a dataset, or `null` if none is present.
- *
- * Lets {@link validateDatasetOrder} compare adjacent multiscale levels without
- * re-deriving the per-dataset `scale` lookup.
- *
- * @param dataset - The dataset whose coordinate transforms are scanned.
- * @returns The first `scale` transform's vector, or `null` when the dataset
- * declares no `scale` transform.
- */
-function firstScaleVector(dataset: Dataset): number[] | null {
-  for (const transform of dataset.coordinateTransformations) {
-    if (transform.type === "scale") {
-      return transform.scale;
-    }
-  }
-  return null;
-}
-
-/**
- * Class-ordering rank for axis types: a `time` axis must precede a `channel`
- * axis, which must precede any `space` axis. Lower rank must never follow
- * higher rank (see {@link validateAxisOrder}). A null or custom axis type,
- * absent from this map, takes the rank of a channel axis.
- */
-const AXIS_TYPE_RANK = new Map([
-  ["time", 0],
-  ["channel", 1],
-  ["space", 2],
-]);
-
-/**
- * The v0.6 `axes` schema is a `oneOf`: either 2 or 3 `space` axes, or two or
- * more `array` axes. An RFC-5 array coordinate system takes the second branch
- * and declares no `space` axis at all.
- */
-const MIN_ARRAY_AXES = 2;
-
-/**
- * Whether `axes` satisfies the `array` arm of the v0.6 axes schema.
- *
- * Only v0.6 has that arm; the v0.4 and v0.5 schemas require 2 or 3 `space`
- * axes unconditionally, so the space-axis floor is not relaxed for them.
- */
-function takesArraySchemaBranch(
-  axes: Pick<Axis, "type">[],
-  version?: string,
-): boolean {
-  if (version === undefined || !isV06Version(version)) {
-    return false;
-  }
-  return axes.filter((ax) => ax.type === "array").length >= MIN_ARRAY_AXES;
-}
-
-/**
- * Render a number the way Python's `str()`/f-string renders a `float`: a
- * whole-number value keeps a trailing `.0` (e.g. `2` -> `"2.0"`), matching the
- * `list[float]` scale vectors the Python port interpolates into the
- * dataset-order message. Non-integer scale ratios (e.g. `1.5`) already render
- * identically across both languages, so they pass through unchanged. This keeps
- * the message byte-for-byte identical to Python for the whole-number
- * downsampling ratios OME-Zarr writers (including this package) emit to disk.
- */
-function pyFloat(value: number): string {
-  return Number.isInteger(value) ? `${value}.0` : `${value}`;
+function fromProblems(problems: Problem[]): ValidationError {
+  // `.rule` and `.location` come from the first problem with a structural
+  // rule; each problem's message starts with the location of its node.
+  const first = problems.find((problem) => problem.code in RULE_OF_CODE);
+  const { message } = new ProblemsError(problems);
+  return new ValidationError(
+    first && RULE_OF_CODE[first.code],
+    message,
+    first?.message.match(/^(\S+): /)?.[1],
+    problems,
+  );
 }
 
 /**
@@ -277,93 +227,6 @@ export function validateAxisCount(
         `inclusive; found ${count}.`,
       "multiscales[0].axes",
     );
-  }
-}
-
-/**
- * Validate axis-type multiplicity.
- *
- * At most one `time` axis may be present, and at most one axis that is a
- * `channel` axis or of a null or custom type. The `array` axes of a v0.6 array
- * coordinate system are not counted.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisType} when more than one
- * `time` axis, or more than one `channel` or custom axis, is present; location
- * `multiscales[0].axes`.
- */
-export function validateAxisType(
-  metadata: Pick<Metadata, "axes">,
-  version?: string,
-): void {
-  if (isRfc3AxisModelAllowed(version)) {
-    return;
-  }
-  const timeCount = metadata.axes.filter((ax) => ax.type === "time").length;
-  if (timeCount > 1) {
-    throw new ValidationError(
-      SpecRule.AxisType,
-      `At most one 'time' axis is permitted; found ${timeCount}.`,
-      "multiscales[0].axes",
-    );
-  }
-  const exempt = takesArraySchemaBranch(metadata.axes, version)
-    ? ["space", "time", "array"]
-    : ["space", "time"];
-  const otherCount = metadata.axes.filter(
-    (ax) => !exempt.includes(ax.type as string),
-  ).length;
-  if (otherCount > 1) {
-    throw new ValidationError(
-      SpecRule.AxisType,
-      `At most one 'channel' or custom axis is permitted; found ${otherCount}.`,
-      "multiscales[0].axes",
-    );
-  }
-}
-
-/**
- * Validate the class ordering of axes.
- *
- * Axes are ranked by type (`time` < `channel` or custom < `space`) and must be
- * listed in non-decreasing rank order: the `time` axis precedes the `channel`
- * or custom axis, which precedes every `space` axis. An axis with no type ranks
- * as a custom one. The first adjacent pair that inverts this ranking is
- * reported. A v0.6 `array` coordinate system is exempt.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisOrder} for the first
- * adjacent pair where a lower-ranked axis type follows a higher-ranked one;
- * location `multiscales[0].axes[i+1]`.
- */
-export function validateAxisOrder(
-  metadata: Pick<Metadata, "axes">,
-  version?: string,
-): void {
-  const axes = metadata.axes;
-  if (
-    isRfc3AxisModelAllowed(version) ||
-    takesArraySchemaBranch(axes, version)
-  ) {
-    return;
-  }
-  // A null or custom axis type takes the place of a channel axis.
-  const rank = (type: string | undefined): number =>
-    AXIS_TYPE_RANK.get(type ?? "") ?? AXIS_TYPE_RANK.get("channel")!;
-  for (let i = 0; i < axes.length - 1; i++) {
-    const current = axes[i];
-    const following = axes[i + 1];
-    const currentRank = rank(current.type);
-    const followingRank = rank(following.type);
-    if (followingRank < currentRank) {
-      throw new ValidationError(
-        SpecRule.AxisOrder,
-        `Axis '${following.name}' of type '${following.type}' must not ` +
-          `follow axis '${current.name}' of type '${current.type}'; axes ` +
-          `must be ordered time, then channel or custom, then space.`,
-        `multiscales[0].axes[${i + 1}]`,
-      );
-    }
   }
 }
 
@@ -399,7 +262,7 @@ export function validateSpatialAxisOrder(
       "multiscales[0].axes",
     );
   }
-  if (count < 2 && !takesArraySchemaBranch(metadata.axes, version)) {
+  if (count < 2) {
     throw new ValidationError(
       SpecRule.AxisOrder,
       `OME-Zarr v0.4, v0.5 and v0.6 require 2 or 3 'space' axes; ` +
@@ -410,708 +273,88 @@ export function validateSpatialAxisOrder(
 }
 
 /**
- * Validate that axis names are unique within the dataset.
+ * Check `metadata` against the rule table, as a writer does before writing
+ * it; {@link ValidationLevel.SchemaOnly} checks nothing.
  *
- * Never inert. Every version states it: at 0.4 and 0.5 the values of the
- * `name` fields MUST be unique across the axes, and from 0.6 they MUST be
- * unique within the same coordinate system. No bundled schema encodes it (the
- * 0.6 and 0.9.dev1 `axes` schemas say so only in the `description` of
- * `axis.name`), so this rule carries it. RFC-3 rule 5 adds that names SHOULD
- * NOT differ only by case. That is a SHOULD and is not enforced.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.AxisNamesUnique} for the first
- * axis whose `name` duplicates an earlier one; location
- * `multiscales[0].axes[i]`.
- */
-export function validateAxisNamesUnique(
-  metadata: Pick<Metadata, "axes">,
-  _version?: string,
-): void {
-  const seen = new Set<string>();
-  for (let i = 0; i < metadata.axes.length; i++) {
-    const name = metadata.axes[i].name;
-    if (seen.has(name)) {
-      throw new ValidationError(
-        SpecRule.AxisNamesUnique,
-        `Axis name '${name}' is repeated; axis names must be unique ` +
-          `within a dataset.`,
-        `multiscales[0].axes[${i}]`,
-      );
-    }
-    seen.add(name);
-  }
-}
-
-/**
- * Validate that each dataset defines exactly one `scale` transform.
- *
- * Every dataset's `coordinateTransformations` must contain exactly one `scale`
- * (the per-level voxel size). This shares the per-dataset
- * coordinate-transform-shape rule identifier
- * ({@link SpecRule.GlobalCoordTransformAfterPerLevel}); there is no dedicated
- * identifier for the scale count.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With
- * {@link SpecRule.GlobalCoordTransformAfterPerLevel} when a dataset has zero or
- * more than one `scale` transform; location
- * `multiscales[0].datasets[i].coordinateTransformations`.
- */
-export function validatePerDatasetScaleCount(metadata: Metadata): void {
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    const scaleCount = dataset.coordinateTransformations.filter(
-      (t) => t.type === "scale",
-    ).length;
-    if (scaleCount !== 1) {
-      throw new ValidationError(
-        SpecRule.GlobalCoordTransformAfterPerLevel,
-        `Each dataset must define exactly one 'scale' coordinate ` +
-          `transformation; dataset ${i} has ${scaleCount}.`,
-        `multiscales[0].datasets[${i}].coordinateTransformations`,
-      );
-    }
-  }
-}
-
-/**
- * Validate coordinate-transform vector lengths against the axis count.
- *
- * Every `scale` and `translation` vector -- in the global
- * `coordinateTransformations` (if present) and in each dataset -- must have
- * exactly one entry per axis. The first mismatch, scanned
- * global-then-per-dataset, is reported. The length invariant itself lives in
- * {@link transformLenMismatch}.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.ScaleLengthMismatch} for the
- * first transform whose vector length disagrees with `metadata.axes.length`;
- * location identifies the offending transform.
- */
-export function validateScaleLength(
-  metadata: Metadata,
-  version?: string,
-): void {
-  const axesLen = metadata.axes.length;
-  // From 0.6 on, a multiscale-level transform acts between the coordinate
-  // systems it names, which need not have the image's axis count.
-  const globalTransforms =
-    version !== undefined &&
-    (isV06Version(version) || version === NgffVersion.V09dev1)
-      ? undefined
-      : metadata.coordinateTransformations;
-  if (globalTransforms) {
-    for (let j = 0; j < globalTransforms.length; j++) {
-      const mismatch = transformLenMismatch(globalTransforms[j], axesLen);
-      if (mismatch !== null) {
-        const [kind, actualLen] = mismatch;
-        throw new ValidationError(
-          SpecRule.ScaleLengthMismatch,
-          `Global '${kind}' transform has length ${actualLen}, but ` +
-            `there are ${axesLen} axes; lengths must match.`,
-          `multiscales[0].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    for (let j = 0; j < dataset.coordinateTransformations.length; j++) {
-      const mismatch = transformLenMismatch(
-        dataset.coordinateTransformations[j],
-        axesLen,
-      );
-      if (mismatch !== null) {
-        const [kind, actualLen] = mismatch;
-        throw new ValidationError(
-          SpecRule.ScaleLengthMismatch,
-          `Dataset ${i} '${kind}' transform has length ${actualLen}, ` +
-            `but there are ${axesLen} axes; lengths must match.`,
-          `multiscales[0].datasets[${i}].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Validate coordinate-transform ordering within each dataset.
- *
- * Within a dataset's `coordinateTransformations`, a `translation` (if present)
- * must follow its `scale` -- a `scale` must never appear after a `translation`.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With
- * {@link SpecRule.GlobalCoordTransformAfterPerLevel} for the first dataset
- * where a `scale` follows a `translation`; location identifies the offending
- * `scale`.
- */
-export function validateTransformOrder(metadata: Metadata): void {
-  for (let i = 0; i < metadata.datasets.length; i++) {
-    const dataset = metadata.datasets[i];
-    let seenTranslation = false;
-    for (let j = 0; j < dataset.coordinateTransformations.length; j++) {
-      const transform = dataset.coordinateTransformations[j];
-      if (transform.type === "translation") {
-        seenTranslation = true;
-      } else if (transform.type === "scale" && seenTranslation) {
-        throw new ValidationError(
-          SpecRule.GlobalCoordTransformAfterPerLevel,
-          `In dataset ${i}, a 'scale' transform must not follow a ` +
-            `'translation'; a translation must follow its scale.`,
-          `multiscales[0].datasets[${i}].coordinateTransformations[${j}]`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Validate that datasets are ordered finest to coarsest.
- *
- * Multiscale datasets must be listed from highest resolution (finest, i.e.
- * smallest spatial `scale`) to lowest (coarsest). For each adjacent pair, the
- * later level's `scale` must not be smaller than the earlier level's on any
- * `space` axis. Pairs whose `scale` vectors are missing or too short to index a
- * spatial axis are skipped -- those shapes are the concern of
- * {@link validatePerDatasetScaleCount} and {@link validateScaleLength} -- so
- * this rule never indexes out of bounds.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.DatasetOrderHighestToLowest}
- * for the first adjacent pair whose later (coarser) level has a smaller spatial
- * scale; location `multiscales[0].datasets[i+1]`.
- */
-export function validateDatasetOrder(metadata: Metadata): void {
-  const spaceIndices: number[] = [];
-  metadata.axes.forEach((ax, i) => {
-    if (ax.type === "space") {
-      spaceIndices.push(i);
-    }
-  });
-  const datasets = metadata.datasets;
-  for (let i = 0; i < datasets.length - 1; i++) {
-    const finer = firstScaleVector(datasets[i]);
-    const coarser = firstScaleVector(datasets[i + 1]);
-    if (finer === null || coarser === null) {
-      continue;
-    }
-    for (const axisIndex of spaceIndices) {
-      if (axisIndex >= finer.length || axisIndex >= coarser.length) {
-        // Scale too short to compare this axis: another rule's concern.
-        // Skip so we never index out of bounds here.
-        continue;
-      }
-      if (coarser[axisIndex] < finer[axisIndex]) {
-        const axisName = metadata.axes[axisIndex].name;
-        throw new ValidationError(
-          SpecRule.DatasetOrderHighestToLowest,
-          `Datasets must be ordered finest to coarsest; dataset ` +
-            `${i + 1} has spatial scale ${pyFloat(coarser[axisIndex])} ` +
-            `on axis '${axisName}', smaller than dataset ${i}'s ` +
-            `${pyFloat(finer[axisIndex])}.`,
-          `multiscales[0].datasets[${i + 1}]`,
-        );
-      }
-    }
-  }
-}
-
-/**
- * Validate the color format of each OMERO channel.
- *
- * When OMERO rendering metadata is present, every channel `color` must be
- * exactly six hexadecimal digits (RGB). This reuses the package's existing
- * {@link validateColor} predicate rather than re-implementing the format check,
- * surfacing its failure message through the unified {@link ValidationError}
- * channel.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.OmeroChannelColorFormat} for
- * the first channel whose `color` is not six hex digits; location
- * `multiscales[0].omero.channels[i].color`.
- */
-export function validateOmeroColorHex(metadata: Metadata): void {
-  const omero = metadata.omero;
-  if (omero === undefined) {
-    return;
-  }
-  for (let i = 0; i < omero.channels.length; i++) {
-    try {
-      validateColor(omero.channels[i].color);
-    } catch (error) {
-      throw new ValidationError(
-        SpecRule.OmeroChannelColorFormat,
-        error instanceof Error ? error.message : String(error),
-        `multiscales[0].omero.channels[${i}].color`,
-      );
-    }
-  }
-}
-
-/**
- * Render a parsed {@link Axis} back to the record form the RFC 4 helpers
- * consume.
- *
- * Emits only the fields the RFC 4 helpers inspect -- `name`, `type`, and (for a
- * spatial axis that declares it) `orientation` as a `{ type, value }` record. A
- * stored `orientation` may be the serialized {@link AxisOrientation} form or
- * an {@link AnatomicalOrientation}; both already expose a string `type` and
- * `value`, so the record is built directly without further coercion.
- *
- * @param axis - The parsed axis to render.
- * @returns A plain record carrying `name`, `type`, and, when present,
- * `orientation`.
- */
-function axisToValidationRecord(axis: Axis): Record<string, unknown> {
-  const record: Record<string, unknown> = {
-    name: axis.name,
-    type: axis.type,
-  };
-  const orientation = axis.orientation;
-  // An empty orientation object is undefined under RFC 4, exactly like an absent
-  // one, so it must not be rendered as a populated { type, value } object -- that
-  // would read back as a real orientation.
-  if (
-    orientation !== undefined &&
-    orientation !== null &&
-    Object.keys(orientation).length > 0
-  ) {
-    record.orientation = {
-      type: orientation.type,
-      value: orientation.value,
-    };
-  }
-  return record;
-}
-
-/**
- * Validate RFC 4 anatomical-orientation metadata on the spatial axes.
- *
- * This rule does not reimplement RFC 4; it wraps the package's existing
- * logic -- {@link hasRfc4OrientationMetadata} and
- * {@link validateRfc4Orientation} -- and surfaces its failures through the
- * unified {@link ValidationError} channel. The parsed {@link Axis} objects are
- * first rendered back to the record form those helpers expect (see
- * {@link axisToValidationRecord}).
- *
- * Orientation is optional in RFC 4, so when no spatial axis carries it the rule
- * is a no-op.
- *
- * Inert when `version` declares a release below 0.9.dev1, where RFC-4 has no
- * normative status; `undefined` keeps the checks on (see
- * {@link isRfc4OrientationEnforced}).
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @param version - The OME-Zarr version the metadata declares.
- * @throws {ValidationError} With {@link SpecRule.AxisOrientationAnatomicalType}
- * when an orientation `type` is not `"anatomical"`,
- * {@link SpecRule.AxisOrientationOnNonSpace} when
- * orientation is declared on a non-spatial axis, or
- * {@link SpecRule.AxisOrientationUniqueAxis} when two spatial axes describe the
- * same anatomical axis; location `multiscales[0].axes`. The original
- * RFC 4 message text is preserved. Any other failure from
- * {@link validateRfc4Orientation} -- e.g. an orientation value outside the
- * RFC 4 vocabulary, a schema-level concern with no dedicated structural rule
- * -- propagates unchanged.
- */
-export function validateAxisOrientation(
-  metadata: Metadata,
-  version?: string,
-): void {
-  if (!isRfc4OrientationEnforced(version)) {
-    return;
-  }
-  const axesRecords = metadata.axes.map(axisToValidationRecord);
-  // A stray orientation on a non-spatial axis carries no spatial-axis
-  // orientation, so hasRfc4OrientationMetadata alone would skip it; check for any
-  // real (non-empty) orientation so the non-space rule is reachable. A null or
-  // empty orientation is undefined under RFC 4 and so is not a violation.
-  const nonSpaceOrientation = axesRecords.some(
-    (axisRecord) =>
-      typeof axisRecord === "object" &&
-      axisRecord !== null &&
-      axisRecord.type !== "space" &&
-      typeof axisRecord.orientation === "object" &&
-      axisRecord.orientation !== null &&
-      Object.keys(axisRecord.orientation as Record<string, unknown>).length > 0,
-  );
-  if (!hasRfc4OrientationMetadata(axesRecords) && !nonSpaceOrientation) {
-    return;
-  }
-  try {
-    validateRfc4Orientation(axesRecords);
-  } catch (error) {
-    // validateRfc4Orientation throws three messages this rule maps: an
-    // orientation type that is not "anatomical", orientation on "non-space
-    // axes", and two axes on the "same anatomical axis". An out-of-vocabulary
-    // orientation value -- a schema-level concern with no dedicated structural
-    // rule -- carries none of these markers and so propagates unchanged,
-    // matching the package's Python implementation.
-    //
-    // The marker substrings below ("must be anatomical", "non-space axes",
-    // "same anatomical axis") are a load-bearing contract with
-    // validateRfc4Orientation's message text: an unrecognized error falls
-    // through to the final `throw` and surfaces as a plain Error rather than a
-    // ValidationError. The message-stability test in
-    // structural_validation_orientation_test.ts pins the markers so editing that
-    // wording fails CI loudly instead of silently breaking this mapping.
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("must be anatomical")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationAnatomicalType,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    if (message.includes("non-space axes")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationOnNonSpace,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    if (message.includes("same anatomical axis")) {
-      throw new ValidationError(
-        SpecRule.AxisOrientationUniqueAxis,
-        message,
-        "multiscales[0].axes",
-      );
-    }
-    throw error;
-  }
-}
-
-/**
- * Validate that a v0.5 multiscales entry implies a Zarr v3 store.
- *
- * OME-Zarr v0.5 metadata MUST be backed by a Zarr v3 store
- * (`zarr_format === 3`). A v0.4 dataset is always Zarr v2 and carries no
- * `zarr_format`, so this rule is inert below v0.5. The parsed {@link Metadata}
- * does not surface the group's `zarr_format` byte -- its authoritative on-disk
- * verification is a store-backed concern -- but a `zarr_format` mis-embedded
- * *inside* the multiscale entry (captured in {@link Metadata.extra}) is
- * reachable here: it belongs on the enclosing Zarr v3 group, never on the entry,
- * and any value other than `3` is incompatible with v0.5.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.ZarrFormat} when v0.5 metadata
- * carries a `zarr_format` other than `3` in its `extra` passthrough; location
- * `multiscales[0]`.
- */
-export function validateZarrFormatForVersion(metadata: Metadata): void {
-  if (metadata.version !== "0.5") {
-    return;
-  }
-  const zarrFormat = metadata.extra?.zarr_format;
-  if (zarrFormat !== undefined && zarrFormat !== 3) {
-    throw new ValidationError(
-      SpecRule.ZarrFormat,
-      `OME-Zarr v0.5 requires a Zarr v3 store (zarr_format == 3), but ` +
-        `the entry declares zarr_format = ${String(zarrFormat)}.`,
-      "multiscales[0]",
-    );
-  }
-}
-
-/**
- * Validate that a v0.5 multiscales entry is not double-namespaced.
- *
- * At v0.5 the multiscales metadata lives under the top-level `ome` namespace key
- * of the group's `zarr.json` attributes, with the spec `version` hoisted to
- * `ome.version`. The reader unwraps that namespace into this {@link Metadata}, so
- * the group-level wrapper keys -- `ome` itself and the `multiscales` array --
- * must never reappear *inside* a multiscale entry. A surviving wrapper key
- * (captured in {@link Metadata.extra}) means the document is double-namespaced,
- * was not unwrapped, or is otherwise malformed with respect to the v0.5 `ome`
- * namespacing. A v0.4 store keeps multiscales at the `.zattrs` top level with no
- * `ome` wrapper, so this rule is inert below v0.5.
- *
- * @param metadata - The parsed multiscales metadata to validate.
- * @throws {ValidationError} With {@link SpecRule.OmeNamespace} when v0.5 metadata
- * retains a group-level `ome` or `multiscales` key in its `extra` passthrough;
- * location `multiscales[0]`.
- */
-export function validateOmeNamespace(metadata: Metadata): void {
-  if (metadata.version !== "0.5") {
-    return;
-  }
-  const extra = metadata.extra ?? {};
-  for (const wrapperKey of ["ome", "multiscales"]) {
-    if (wrapperKey in extra) {
-      throw new ValidationError(
-        SpecRule.OmeNamespace,
-        `v0.5 metadata entry retains the group-level '${wrapperKey}' ` +
-          `key; the 'ome' namespace wraps the group attributes, not each ` +
-          `multiscale entry.`,
-        "multiscales[0]",
-      );
-    }
-  }
-}
-
-/**
- * Validate each plate well's recorded indices against its `path`.
- *
- * Every `PlateWell` records a `path` of the form `"<row>/<column>"` (e.g.
- * `"B/03"`) alongside numeric `rowIndex` and `columnIndex` fields. OME-Zarr v0.4
- * requires these to agree: the row segment must name an entry in `plate.rows`
- * whose position equals `rowIndex`, and the column segment must name an entry in
- * `plate.columns` whose position equals `columnIndex`. The first offending well,
- * scanned in order, is reported.
- *
- * @param plate - The plate metadata whose wells are validated.
- * @throws {ValidationError} With {@link SpecRule.PlateRowIndexConsistency} for
- * the first well whose `path` is not `"<row>/<column>"`, whose row/column
- * segment is absent from `plate.rows`/`plate.columns`, or whose recorded
- * `rowIndex`/`columnIndex` disagrees with that segment's position; location
- * `plate.wells[i]`.
- */
-export function validatePlateWellIndexConsistency(plate: PlateMetadata): void {
-  const rowIndexByName = new Map<string, number>();
-  plate.rows.forEach((row, i) => rowIndexByName.set(row.name, i));
-  const columnIndexByName = new Map<string, number>();
-  plate.columns.forEach((column, i) => columnIndexByName.set(column.name, i));
-  for (let i = 0; i < plate.wells.length; i++) {
-    const well = plate.wells[i];
-    const location = `plate.wells[${i}]`;
-    const parts = well.path.split("/");
-    if (parts.length !== 2) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} must have the form '<row>/<column>'.`,
-        location,
-      );
-    }
-    const [rowName, columnName] = parts;
-    const expectedRow = rowIndexByName.get(rowName);
-    if (expectedRow === undefined) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} names row ${pyRepr(rowName)}, which ` +
-          `is not declared in plate.rows.`,
-        location,
-      );
-    }
-    const expectedColumn = columnIndexByName.get(columnName);
-    if (expectedColumn === undefined) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well path ${pyRepr(well.path)} names column ${pyRepr(columnName)}, ` +
-          `which is not declared in plate.columns.`,
-        location,
-      );
-    }
-    if (well.rowIndex !== expectedRow) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well ${pyRepr(well.path)} has rowIndex ${well.rowIndex}, but row ` +
-          `${pyRepr(rowName)} is at index ${expectedRow} in plate.rows.`,
-        location,
-      );
-    }
-    if (well.columnIndex !== expectedColumn) {
-      throw new ValidationError(
-        SpecRule.PlateRowIndexConsistency,
-        `Well ${pyRepr(well.path)} has columnIndex ${well.columnIndex}, but ` +
-          `column ${pyRepr(columnName)} is at index ${expectedColumn} in ` +
-          `plate.columns.`,
-        location,
-      );
-    }
-  }
-}
-
-/**
- * Validate that well images reference an acquisition when required.
- *
- * When a plate declares more than one acquisition, every image in each of its
- * wells must carry an `acquisition` reference so the field can be attributed to
- * a specific acquisition. Plates with zero or one acquisition impose no such
- * requirement, so this rule is a no-op for them. The first image missing its
- * reference, scanned in order, is reported.
- *
- * @param plate - The plate metadata declaring the acquisitions.
- * @param well - The well metadata whose images are validated.
- * @throws {ValidationError} With {@link SpecRule.WellAcquisitionMissing} for the
- * first `WellImage` whose `acquisition` is absent while the plate declares
- * multiple acquisitions; location `well.images[i].acquisition`.
- */
-export function validateWellAcquisition(
-  plate: PlateMetadata,
-  well: WellMetadata,
-): void {
-  const acquisitions = plate.acquisitions;
-  if (acquisitions === undefined || acquisitions.length <= 1) {
-    return;
-  }
-  for (let i = 0; i < well.images.length; i++) {
-    const image = well.images[i];
-    if (image.acquisition === undefined || image.acquisition === null) {
-      throw new ValidationError(
-        SpecRule.WellAcquisitionMissing,
-        `Plate declares ${acquisitions.length} acquisitions, so well ` +
-          `image ${i} must reference one via 'acquisition'.`,
-        `well.images[${i}].acquisition`,
-      );
-    }
-  }
-}
-
-/**
- * Run the structural image/multiscales rules in canonical specification order.
- *
- * Orchestrates the per-rule `validate*` functions in this module. It is
- * fail-fast: the rules run in canonical specification-MUST order and the first
- * {@link ValidationError} thrown propagates to the caller -- later rules do not
- * run. The rules run in this order:
- *
- * 1. {@link validateAxisCount}
- * 2. {@link validateAxisType}
- * 3. {@link validateAxisOrder}
- * 4. {@link validateSpatialAxisOrder}
- * 5. {@link validateAxisNamesUnique}
- * 6. {@link validatePerDatasetScaleCount}
- * 7. {@link validateScaleLength}
- * 8. {@link validateTransformOrder}
- * 9. {@link validateDatasetOrder}
- * 10. {@link validateOmeroColorHex}
- * 11. {@link validateAxisOrientation}
- * 12. {@link validateZarrFormatForVersion}
- * 13. {@link validateOmeNamespace}
- *
- * Rules 12 and 13 are the OME-Zarr v0.5 namespacing checks; they fire only for
- * v0.5 metadata and are inert (a no-op) for v0.4.
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw
- * attributes via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * This orchestrator covers the image/multiscales rules, including the RFC 4
- * anatomical-orientation checks ({@link validateAxisOrientation}, a no-op when
- * no axis declares orientation and inert when `version` declares a release
- * below 0.9.dev1). The HCS plate/well structural rules operate on
- * separate metadata objects and are dispatched by the companion
- * {@link validatePlate} and {@link validateWell} entry points.
- *
- * @param metadata - The parsed OME-Zarr v0.4 multiscales metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @param version - The OME-Zarr version the metadata declares. Rules 1-3 are
- * inert for the versions that adopt the RFC-3 axis model, so omitting it holds
- * every store to the v0.4 axis caps. The RFC 4 orientation checks
- * ({@link validateAxisOrientation}) gate the opposite way: they are normative
- * from 0.9.dev1, inert when an earlier version is declared, and kept on when
- * the version is omitted.
- * @throws {ValidationError} For the first structural rule violated, carrying
- * the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * @deprecated Validate the group's attributes with {@link validate}
+ * (`utils/validate.ts`).
+ * @throws {ValidationError} Listing the rules `metadata` breaks.
  */
 export function validateStructural(
   metadata: Metadata,
   options?: ValidateOptions,
   version?: string,
 ): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  const tag = version ?? metadata.version ?? "0.4";
+  const target = (isV06Version(tag) ? "0.6" : tag) as
+    | "0.4"
+    | "0.5"
+    | "0.6"
+    | "0.9.dev1";
+  // The axis counts the schema checks on read, then the rule table, in one
+  // error.
+  const problems: Problem[] = [];
+  for (const check of [
+    () => validateAxisCount(metadata, target),
+    () => validateSpatialAxisOrder(metadata, target),
+    () => buildRootDocument(metadata, target, false),
+  ]) {
+    try {
+      check();
+    } catch (error) {
+      if (error instanceof ProblemsError) {
+        problems.push(...error.problems);
+      } else if (error instanceof Error && error.constructor === Error) {
+        // A transform that breaks its own constraints, such as a mapAxis that
+        // is no permutation, cannot be serialized; the schema refuses it on
+        // read, and the Python models on construction.
+        problems.push({ code: "schema", message: error.message, path: "" });
+      } else {
+        throw error;
+      }
+    }
   }
-  validateAxisCount(metadata, version);
-  validateAxisType(metadata, version);
-  validateAxisOrder(metadata, version);
-  validateSpatialAxisOrder(metadata, version);
-  validateAxisNamesUnique(metadata, version);
-  validatePerDatasetScaleCount(metadata);
-  validateScaleLength(metadata, version);
-  validateTransformOrder(metadata);
-  validateDatasetOrder(metadata);
-  validateOmeroColorHex(metadata);
-  validateAxisOrientation(metadata, version);
-  validateZarrFormatForVersion(metadata);
-  validateOmeNamespace(metadata);
+  if (problems.length > 0) throw fromProblems(problems);
 }
 
 /**
- * Run the structural HCS plate rules in canonical specification order.
+ * Check `plate` against the plate rules of the rule table;
+ * {@link ValidationLevel.SchemaOnly} checks nothing.
  *
- * The plate-level counterpart to {@link validateStructural}: it orchestrates
- * the structural rules that operate on a parsed {@link PlateMetadata}. Like its
- * image/multiscales sibling it is fail-fast -- the first {@link ValidationError}
- * thrown propagates to the caller and later rules do not run. The rules run in
- * this order:
- *
- * 1. {@link validatePlateWellIndexConsistency}
- *
- * Per-well image rules (e.g. acquisition references) are the separate concern
- * of {@link validateWell}, called where each well's own metadata is loaded.
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw attributes
- * via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * @param plate - The parsed OME-Zarr v0.4 plate metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @throws {ValidationError} For the first structural plate rule violated,
- * carrying the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * @deprecated Validate the plate group's attributes with {@link validate}
+ * (`utils/validate.ts`).
+ * @throws {ValidationError} Listing the rules `plate` breaks.
  */
 export function validatePlate(
   plate: PlateMetadata,
   options?: ValidateOptions,
 ): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
-  }
-  validatePlateWellIndexConsistency(plate);
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  structuralErrors(() =>
+    checkRules({ plate: JSON.parse(JSON.stringify(plate)) }, plate.version),
+  );
 }
 
 /**
- * Run the structural HCS well rules in canonical specification order.
+ * Check `well` against the acquisitions of `plate` in the rule table; the
+ * plate's own rules are left to {@link validatePlate}.
+ * {@link ValidationLevel.SchemaOnly} checks nothing.
  *
- * Validates a single {@link WellMetadata} in the context of its parent
- * {@link PlateMetadata} -- the plate's acquisition declarations govern whether
- * each well image must reference an acquisition. Fail-fast, like
- * {@link validateStructural} and {@link validatePlate}. The rules run in this
- * order:
- *
- * 1. {@link validateWellAcquisition}
- *
- * Under {@link ValidationLevel.SchemaOnly} this function returns immediately
- * without running any structural rule -- shape/schema validation is the
- * separate concern of {@link validateMetadata}, which checks the raw attributes
- * via Zod. The default level is {@link ValidationLevel.Strict}.
- *
- * @param plate - The parsed plate metadata that owns `well`; supplies the
- * acquisition context the well rules consult.
- * @param well - The parsed well metadata to validate.
- * @param options - Validation options; defaults to
- * `{ level: "strict", allowUnknownFields: true }`.
- * @throws {ValidationError} For the first structural well rule violated,
- * carrying the offending {@link SpecRule} and `location`. Never thrown under
- * {@link ValidationLevel.SchemaOnly}, which runs no structural rule.
+ * @deprecated A validated read checks each well against its plate.
+ * @throws {ValidationError} Listing the rules `well` breaks.
  */
 export function validateWell(
   plate: PlateMetadata,
   well: WellMetadata,
   options?: ValidateOptions,
 ): void {
-  const resolved: Required<ValidateOptions> = {
-    level: options?.level ?? ValidationLevel.Strict,
-    allowUnknownFields: options?.allowUnknownFields ?? true,
-  };
-  if (resolved.level === ValidationLevel.SchemaOnly) {
-    return;
-  }
-  validateWellAcquisition(plate, well);
+  if (options?.level === ValidationLevel.SchemaOnly) return;
+  const problems = ruleProblems(
+    JSON.parse(
+      JSON.stringify({ plate: { acquisitions: plate.acquisitions }, well }),
+    ),
+    plate.version,
+  ).filter((problem) => !problem.code.startsWith("NGFF-PL-"));
+  if (problems.length > 0) throw fromProblems(problems);
 }
