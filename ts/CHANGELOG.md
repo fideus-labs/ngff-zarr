@@ -1,3 +1,58 @@
+## ts-v0.43.0 (2026-12-03)
+
+### BREAKING CHANGE
+
+- declare_field_transform / declareFieldTransform require
+  path, input and output systems, one of them the intrinsic system; the
+  standalone mode is gone. HCSPlate.getWell and getWellByIndices are async. ([43fef88](https://github.com/fideus-labs/ngff-zarr/commit/43fef88d7b586518d31b9105b434cbc2394cc283))
+- a validated read raises ngff_zarr.validate.ValidationError,
+  a ValueError listing every problem, instead of jsonschema.ValidationError.
+  In TypeScript, the error fromOmeZarr throws carries a ValidationError as
+  its cause. ([8b977a3](https://github.com/fideus-labs/ngff-zarr/commit/8b977a32078fdd0d610ddb1afe797f47cd226c84))
+
+### ♻️ Refactoring
+
+- **py,ts**: move the well acquisition rule to the rule table ([d042ec7](https://github.com/fideus-labs/ngff-zarr/commit/d042ec70e2c1bbd922c014e16ecad62c53e29160))
+- **py,ts**: move the transformation rules to the rule table ([5989198](https://github.com/fideus-labs/ngff-zarr/commit/59891981a754dcad09cb2d5854a7d96295b74bbe))
+- **py,ts**: move the plate rules to the rule table ([632a3df](https://github.com/fideus-labs/ngff-zarr/commit/632a3df057c0143b065f3519707db1ff6d1c9cc5))
+- **py,ts**: move the RFC-4 orientation rules to the table ([5457ee8](https://github.com/fideus-labs/ngff-zarr/commit/5457ee81b797c33233f029ab116f32cccef75bb7))
+- **py,ts**: drop the two v0.5 namespacing rules ([935c04c](https://github.com/fideus-labs/ngff-zarr/commit/935c04cbfb9151505cda2d19dc37ed178d626c55))
+- **py,ts**: move the OMERO color rule to the rule table ([457614e](https://github.com/fideus-labs/ngff-zarr/commit/457614e802ef1ff81128cb76e4569c850e422a2a))
+- **py,ts**: move the dataset rules to the rule table ([524512d](https://github.com/fideus-labs/ngff-zarr/commit/524512d20dd7cd49fad3e2e9bdc748bd4e9ebfc8))
+- **py,ts**: move the axis rules to the rule table ([d92eae0](https://github.com/fideus-labs/ngff-zarr/commit/d92eae0fdbbafd7e32dc480b191cb79adc0eb3f6))
+- **py,ts**: check validation through one entry point and one error ([09252f9](https://github.com/fideus-labs/ngff-zarr/commit/09252f91c3b571b704cccc1fc28e0a7cc8a1de50))
+
+### ✨ Features
+
+- **py,ts**: check the label images a labels group lists ([21e8f0b](https://github.com/fideus-labs/ngff-zarr/commit/21e8f0bdc0145883659861dd1bfa9d511e01e533))
+- **py,ts**: check the unique fields of plates and wells ([c5593c5](https://github.com/fideus-labs/ngff-zarr/commit/c5593c5734832a6336c0f06d480903b1f6184f84))
+- **py,ts**: check the array of each dataset against the metadata ([9dbb77d](https://github.com/fideus-labs/ngff-zarr/commit/9dbb77de095c63ecebd991ea4a5f5ff7deca5882))
+- **py,ts**: check coordinate system names and multiscale transformations ([43409e7](https://github.com/fideus-labs/ngff-zarr/commit/43409e7cb19d844c117c7185c09e5027aceca3ad))
+- **py,ts**: check the transformation rules from one shared table ([e89a2dd](https://github.com/fideus-labs/ngff-zarr/commit/e89a2dd3aeb76055bb6c6db4c5fef7c6a6720a92))
+
+### 🐛 Bug Fixes
+
+- **ts**: report a transform that breaks its own constraints with the rules ([c18a5cd](https://github.com/fideus-labs/ngff-zarr/commit/c18a5cdd7286aae220a93256e68c42fd9b0e6530))
+- **py,ts**: keep the deprecated validators' rule, location and axis checks ([48f0c83](https://github.com/fideus-labs/ngff-zarr/commit/48f0c83a2b19083eb34d5fe13645580cb556f437))
+- **py,ts**: check stored scene matrices against image systems ([da3e7b0](https://github.com/fideus-labs/ngff-zarr/commit/da3e7b0f7b11717a7bceac0df61fd7590d2e07b1))
+- address the CodeRabbit review of the rule table ([0a6da3e](https://github.com/fideus-labs/ngff-zarr/commit/0a6da3eb736cdd0a0ce0101dbeec17567628149d))
+- **py,ts**: require space axes in 0.6 multiscales and order referenced fields ([0b9b8a8](https://github.com/fideus-labs/ngff-zarr/commit/0b9b8a8c2251ee137d2790d9ccedee6e8a75191a))
+- **py,ts**: address the review of the validation refactor ([594fdfa](https://github.com/fideus-labs/ngff-zarr/commit/594fdfa285f50e0a28ac0537dbe3df6723b623a6))
+- **py,ts**: close gaps found by comparing the ports and by review ([198dfec](https://github.com/fideus-labs/ngff-zarr/commit/198dfeccfb83c0c3c619a0bd8fa06638238b543f))
+- **py,ts**: follow the published 0.4.1 text and the registry on three rules ([ef9ff00](https://github.com/fideus-labs/ngff-zarr/commit/ef9ff00ec8e36cdd9693040518b3888558bb50ea))
+- **py,ts**: check the multiscales transformation, label and field rules ([43fef88](https://github.com/fideus-labs/ngff-zarr/commit/43fef88d7b586518d31b9105b434cbc2394cc283))
+- **py,ts**: bring the rule table in line with the spec text ([ef5edbe](https://github.com/fideus-labs/ngff-zarr/commit/ef5edbeb7edf097d12026d5cbd4baa43d972edaa))
+- **py,ts**: report an unresolved scene image reference as NGFF-SC-007 ([b193cd9](https://github.com/fideus-labs/ngff-zarr/commit/b193cd9f91ad2428cc64d537aa1f4733a3aaa6e7))
+- **ts**: write dimension_names on every array ([e3829b8](https://github.com/fideus-labs/ngff-zarr/commit/e3829b8a3c1676f1e6d5b63af31ff51dacffeee0))
+- **py,ts**: check the schema before loading a stored matrix ([951792d](https://github.com/fideus-labs/ngff-zarr/commit/951792dc85850ae583038173090bd15c49e210dc))
+- **py,ts**: run the structural rules on every validated read ([ce08f4c](https://github.com/fideus-labs/ngff-zarr/commit/ce08f4c80113575b8f77c67571f31ba12d6e2b35))
+- **py,ts**: check stored matrices and standalone transformations ([14e15df](https://github.com/fideus-labs/ngff-zarr/commit/14e15dfd56cadb9155e5f86a6bb012a44ab93eb2))
+- **py,ts**: follow nested sequences and standalone transformations ([db7ce6f](https://github.com/fideus-labs/ngff-zarr/commit/db7ce6f7ba09bc08600b08abe9c2b2efaa56e7cc))
+- **py,ts**: check an image root and a well against their schemas ([24368b2](https://github.com/fideus-labs/ngff-zarr/commit/24368b2161c8741e5773225e746c55da96c69416))
+- **py,ts**: check the schema a group is read as, and byDimension items ([09b60d7](https://github.com/fideus-labs/ngff-zarr/commit/09b60d73108f4cbf8495ff694cd970a564130bdb))
+- **py,ts**: apply the axis type rules as the specification states them ([7f435ef](https://github.com/fideus-labs/ngff-zarr/commit/7f435efd12bd29f57b4114b3bfca96f12c9d438f))
+- **py,ts**: check every group of a validated read against its JSON Schema ([8b977a3](https://github.com/fideus-labs/ngff-zarr/commit/8b977a32078fdd0d610ddb1afe797f47cd226c84))
+
 ## ts-v0.42.0 (2026-11-13)
 
 ### 🐛 Bug Fixes
