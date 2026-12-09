@@ -1350,7 +1350,7 @@ def _prepare_next_scale(
                 original_size = original_image.data.shape[dim_index]
                 # Handle both int and dict scale_factor
                 dim_scale_factor = (
-                    next_absolute_factor[dim]
+                    next_absolute_factor.get(dim, 1)
                     if isinstance(next_absolute_factor, dict)
                     else next_absolute_factor
                 )
