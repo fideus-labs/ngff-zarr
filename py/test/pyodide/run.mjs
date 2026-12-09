@@ -6,9 +6,9 @@
 //
 // Needs Node >= 25 (JSPI on by default); Node 24 needs --experimental-wasm-jspi.
 //
-// With NGFF_ZARR_POOL=<path to python-wasm-parallelism's dist/index.js> the
-// downsampling runs on a pyodide-pool worker pool of NGFF_ZARR_POOL_SIZE
-// (default 4) workers, registered for Python as `js_pyodide_pool`.
+// With NGFF_ZARR_POOL=1 the downsampling runs on a pyodide-pool worker pool of
+// NGFF_ZARR_POOL_SIZE (default 4) workers, registered for Python as
+// `js_pyodide_pool`. The pool is the JS bundle inside the pyodide-pool wheel.
 import {
   copyFileSync,
   createReadStream,
@@ -71,11 +71,22 @@ const httpBase = `http://127.0.0.1:${server.address().port}`;
 
 // A pyodide-pool PyodidePool whose workers hold the driver's packages and
 // the itkwasm shim, plus a count of the tasks Python sent it.
-async function createPool(wheelUrl) {
-  const indexUrl = pathToFileURL(resolve(process.env.NGFF_ZARR_POOL)).href;
-  const { PyodidePool } = await import(indexUrl);
+async function createPool(pyodide, wheelUrl) {
+  const bundle = pyodide.runPython(
+    `from importlib.resources import files; str(files("pyodide_pool") / "pyodide-pool.browser.js")`,
+  );
+  const dataUrl = (source) =>
+    `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+  const { PyodidePool, workerBlobUrl } = await import(dataUrl(pyodide.FS.readFile(bundle)));
+  // Node's worker threads run data: URLs but not the bundle's blob: worker,
+  // and cannot import the bundle's default Pyodide from the CDN.
+  const worker = await (await fetch(workerBlobUrl())).text();
   const poolSize = Number(process.env.NGFF_ZARR_POOL_SIZE ?? 4);
-  const pool = new PyodidePool({ poolSize, workerUrl: new URL("pyodide-worker.js", indexUrl) });
+  const pool = new PyodidePool({
+    poolSize,
+    workerUrl: new URL(dataUrl(worker)),
+    pyodideSource: { moduleURL: import.meta.resolve("pyodide") },
+  });
   // One map run of poolSize tasks lands on poolSize distinct workers.
   const setup = `
 import micropip
@@ -125,7 +136,7 @@ try {
   await micropip.install(wheelUrl);
   await micropip.install("zarr"); // reference reader for the bridge's output
   if (process.env.NGFF_ZARR_POOL) {
-    const created = await createPool(wheelUrl);
+    const created = await createPool(pyodide, wheelUrl);
     pool = created.pool;
     pyodide.registerJsModule("js_pyodide_pool", created.module);
   }

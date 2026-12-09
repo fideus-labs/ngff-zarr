@@ -119,20 +119,28 @@ pool = await pyodide_pool.create_pool(4)
 
 The workers spawn as nested Web Workers from a `blob:` URL and the bundle is
 imported from a `data:` URL, so a page with a content security policy has to
-allow both. A JavaScript host can instead create the pool itself and register
-it as `js_pyodide_pool`. Node has to, because its worker threads cannot run
-blob workers; `py/test/pyodide/run.mjs` shows that setup, including the
-itkwasm shim each worker needs there:
+allow both. A JavaScript host can instead create the pool itself, from the
+bundle in the installed wheel, and register it as `js_pyodide_pool`. Node has
+to, because its worker threads cannot run blob workers or import Pyodide from
+a CDN; `py/test/pyodide/run.mjs` shows that setup, including the itkwasm shim
+each worker needs there:
 
 ```js
-// Built from the python-wasm-parallelism repository: npm ci && npm run build
-import { PyodidePool } from "./python-wasm-parallelism/dist/index.js";
-
-const workerUrl = new URL(
-  "./python-wasm-parallelism/dist/pyodide-worker.js",
-  import.meta.url,
+const bundle = pyodide.runPython(
+  `from importlib.resources import files; str(files("pyodide_pool") / "pyodide-pool.browser.js")`,
 );
-const pool = new PyodidePool({ poolSize: 4, workerUrl });
+const dataUrl = (source) =>
+  `data:text/javascript;base64,${Buffer.from(source).toString("base64")}`;
+const { PyodidePool, workerBlobUrl } = await import(
+  dataUrl(pyodide.FS.readFile(bundle))
+);
+// The bundle's worker and the host's own Pyodide, in forms Node can load
+const worker = await (await fetch(workerBlobUrl())).text();
+const pool = new PyodidePool({
+  poolSize: 4,
+  workerUrl: new URL(dataUrl(worker)),
+  pyodideSource: { moduleURL: import.meta.resolve("pyodide") },
+});
 pyodide.registerJsModule("js_pyodide_pool", { pool });
 ```
 
