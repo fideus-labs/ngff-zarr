@@ -314,6 +314,11 @@ export async function fromZarrAttrsV04(
     kind: "group",
   });
 
+  const { globalScale, globalTranslation } = multiscaleScaleTranslation(
+    multiscalesMetadata.coordinateTransformations,
+    dims.length,
+  );
+
   for (const dataset of datasetsData) {
     const path = String(dataset.path);
 
@@ -365,6 +370,14 @@ export async function fromZarrAttrsV04(
     datasets.push({
       path,
       coordinateTransformations,
+    });
+
+    // The image's scale and translation are physical, so they include the
+    // multiscale-level transforms applied after the dataset's.
+    dims.forEach((dim, i) => {
+      translation[dim] =
+        translation[dim] * globalScale[i] + globalTranslation[i];
+      scale[dim] = scale[dim] * globalScale[i];
     });
 
     const filteredUnits: Record<string, AxisUnit> = {};
@@ -732,4 +745,30 @@ export async function fromZarrAttrsV06(
   };
 
   return { metadata, images };
+}
+
+/**
+ * The scale and translation of a multiscale-level transform list. In OME-Zarr
+ * 0.4 and 0.5 these apply to every dataset, after the dataset's own
+ * transforms. Missing entries are the identity.
+ */
+function multiscaleScaleTranslation(
+  transforms: unknown,
+  ndim: number,
+): { globalScale: number[]; globalTranslation: number[] } {
+  let globalScale: number[] = new Array(ndim).fill(1.0);
+  let globalTranslation: number[] = new Array(ndim).fill(0.0);
+  if (Array.isArray(transforms)) {
+    for (const transform of transforms as Array<Record<string, unknown>>) {
+      if (transform?.type === "scale" && Array.isArray(transform.scale)) {
+        globalScale = (transform.scale as unknown[]).map(Number);
+      } else if (
+        transform?.type === "translation" &&
+        Array.isArray(transform.translation)
+      ) {
+        globalTranslation = (transform.translation as unknown[]).map(Number);
+      }
+    }
+  }
+  return { globalScale, globalTranslation };
 }
