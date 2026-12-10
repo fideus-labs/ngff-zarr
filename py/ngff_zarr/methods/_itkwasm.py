@@ -271,7 +271,7 @@ def _downsample_itkwasm(
                 original_size = ngff_image.data.shape[dim_index]
                 # Handle both int and dict scale_factor
                 dim_scale_factor = (
-                    scale_factor[dim]
+                    scale_factor.get(dim, 1)
                     if isinstance(scale_factor, dict)
                     else scale_factor
                 )

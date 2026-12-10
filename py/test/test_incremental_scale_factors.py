@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 import dask.array as da
 import numpy as np
-from ngff_zarr import Methods, NgffImage, to_multiscales
+from ngff_zarr import Methods, NgffImage, to_multiscales, to_ngff_zarr
 from ngff_zarr.methods._support import _dim_scale_factors, _incremental_factor
 
 DIMS = ("c", "z", "y", "x")
@@ -74,3 +74,20 @@ def test_pyramid_scales_follow_the_requested_factors():
     ]
     assert [image.scale["z"] for image in multiscales.images] == [1.0, 4.0, 16.0]
     assert multiscales.images[2].translation["z"] == 7.5
+
+
+def test_dims_left_out_of_a_scale_factor_dict_are_not_downsampled(tmp_path):
+    for method in (Methods.ITKWASM_GAUSSIAN, Methods.ITKWASM_BIN_SHRINK):
+        multiscales = to_multiscales(
+            _image((1, 5, 64, 96)),
+            scale_factors=[{"y": 2, "x": 2}, {"y": 4, "x": 4}],
+            method=method,
+            cache=False,
+        )
+        assert [image.data.shape for image in multiscales.images] == [
+            (1, 5, 64, 96),
+            (1, 5, 32, 48),
+            (1, 5, 16, 24),
+        ]
+        assert [image.scale["z"] for image in multiscales.images] == [1.0] * 3
+        to_ngff_zarr(tmp_path / f"{method.value}.ome.zarr", multiscales)
