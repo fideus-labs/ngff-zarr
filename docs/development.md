@@ -21,7 +21,9 @@ ngff-zarr/
 ├── py/          # Python package (ngff-zarr)
 ├── mcp/         # Model Context Protocol server (ngff-zarr-mcp)
 ├── ts/          # TypeScript package (@fideus-labs/ngff-zarr)
-└── docs/        # Documentation
+├── docs/        # Documentation
+├── fidfab/      # fidfab subtree: agentic development workflows (see below)
+└── docker/      # Sandbox image for the fidfab workflows
 ```
 
 ### 🏛️ Core architecture
@@ -294,6 +296,117 @@ If needed, update the testing data.
 3. Update the `url` and `test_data_sha256` variables in _py/test/\_data.py_ to
    point at the new asset and its hash.
 
+## 🏭 Agentic development with fidfab
+
+[fidfab] is a set of [Fabro] workflows that turn a goal into a planned,
+verified and reviewed pull request, in a Docker sandbox on your own
+workstation. This repository carries it as a git subtree at _fidfab/_, its four
+workflows in _.fabro/workflows/_, and a sandbox image of its own in _docker/_.
+fidfab's [README][fidfab README] and [workflows page][fidfab workflows]
+describe the pipeline, the human gates and the pull request steward; this
+section covers what differs here.
+
+### Set up a workstation
+
+1. Install Fabro, the LiteLLM proxy and the agent credentials as
+   [fidfab's setup page][fidfab setup] describes, with the scripts of the
+   subtree, from the repository root:
+
+   ```shell
+   fidfab/scripts/litellm-proxy.sh init PROJECT_ID
+   fidfab/scripts/litellm-proxy.sh start
+   fidfab/scripts/setup.sh
+   ```
+
+2. Build this repository's sandbox image and register its environment, then
+   restart the server so that it loads the environment:
+
+   ```shell
+   docker/build.sh
+   fabro server restart
+   ```
+
+### Run a workflow
+
+```shell
+fabro run small  --environment ngff-zarr --goal "Add a --threads flag to the CLI"
+fabro run medium --environment ngff-zarr --goal-file task.md
+fabro run large  --environment ngff-zarr --goal "Roadmap for streaming writes"
+fabro run verify --environment ngff-zarr --goal "Verify the current branch"
+```
+
+`--environment ngff-zarr` is required on every run. Fabro ignores the
+environment a workflow names for itself, and without the flag it runs in its
+default image, where the first stage fails with
+`fidfab-bootstrap: command not found`.
+
+`small`, `medium` and `verify` write their plan to _docs/plans/\<slug\>/_ and
+`large` writes its roadmap to _docs/roadmap/_. Both are committed with the
+work. They are records, not pages of this site: _docs/conf.py_ excludes the two
+directories.
+
+A run pushes with a token that may not change files under
+_.github/workflows/_. A task that needs a workflow file changed hands the
+change over as a patch in its plan directory, for a person to apply.
+
+### The sandbox image
+
+`docker/build.sh` does three things:
+
+1. It builds fidfab's image from the subtree, tagged `fidfab:ngff-zarr-base`.
+   The tag is not `fidfab:latest`, which other repositories on the same
+   workstation run in: the workflows under _.fabro/_ and the helpers inside the
+   image are then of one fidfab commit.
+2. It builds _docker/Dockerfile_ on top, tagged `fidfab:ngff-zarr`: Node 26 for
+   the Pyodide tests, a clone of `main`, the pixi environments a run uses
+   (`test` and `lint` in _py/_, `dev` in _mcp/_, the default one in _ts/_), the
+   Playwright browsers of the TypeScript browser tests, and the npm and prek
+   caches.
+3. It adds the environment `ngff-zarr` to the Fabro server's settings, unless
+   the server's catalog already has it. The server loads it when it next
+   starts. The script leaves the restart to you, since a restart interrupts the
+   runs in progress, of every repository the server works on: once `fabro ps`
+   lists none, run `fabro server restart`.
+
+`docker/build.sh --cpu` and `--nvidia` choose fidfab's two image targets;
+without either the host's `nvidia-smi` decides. Build again after a
+`git subtree pull` of fidfab, and whenever the lock files on `main` have moved
+far enough that a run spends its first minutes installing.
+
+`docker/smoke.sh` checks a built image: it runs in the image without a network,
+with a volume at _/workspace_ as a sandbox has one, and fails unless a checkout
+there finds its pixi environments, prek hooks, npm packages and browsers in the
+image.
+
+### Update fidfab
+
+_.fabro/workflows/_ is generated, never edited by hand: `scripts/fabro/sync.sh`
+copies fidfab's four workflows, lets fidfab's own script vendor the components
+they import, and names this repository's environment and image in each
+_workflow.toml_. A change to fidfab itself goes [upstream][fidfab] and comes
+back with the pull:
+
+```shell
+git subtree pull --prefix fidfab https://github.com/fideus-labs/fidfab.git main --squash
+scripts/fabro/sync.sh
+docker/build.sh
+```
+
+The `Fabro workflows` job of CI runs the sync and fails when _.fabro/_ differs
+from what it generates, then validates the four workflows with the Fabro
+release fidfab pins in _fidfab/.github/fabro-version_.
+
+`fabro validate`, `fabro graph` and `fabro preflight` are not read-only: on a
+branch whose head `origin` does not have yet, each of them first pushes that
+branch to `origin`, without saying so (Fabro 0.423). To validate by hand, do it
+from a detached head, which they leave alone:
+
+```shell
+git switch --detach
+for workflow in .fabro/workflows/*/workflow.toml; do fabro validate "$workflow"; done
+git switch -
+```
+
 ## ❓ Questions?
 
 If you have questions, please open a [GitHub issue].
@@ -302,6 +415,11 @@ Thank you for contributing! 💖
 
 [Code of Conduct]: https://github.com/fideus-labs/ngff-zarr/blob/main/CODE_OF_CONDUCT.md
 [Conventional Commits]: https://www.conventionalcommits.org/
+[Fabro]: https://fabro.sh
+[fidfab]: https://github.com/fideus-labs/fidfab
+[fidfab README]: https://github.com/fideus-labs/ngff-zarr/blob/main/fidfab/README.md
+[fidfab setup]: https://github.com/fideus-labs/ngff-zarr/blob/main/fidfab/docs/setup.md
+[fidfab workflows]: https://github.com/fideus-labs/ngff-zarr/blob/main/fidfab/docs/workflows.md
 [GitHub flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [GitHub issue]: https://github.com/fideus-labs/ngff-zarr/issues
 [pixi]: https://pixi.sh

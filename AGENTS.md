@@ -209,6 +209,32 @@ shims for:
 - **commit-msg**: Validates commit message format
 - **pre-commit**: Standard linting and formatting checks
 
+## fidfab Workflows (Fabro)
+
+[fidfab](https://github.com/fideus-labs/fidfab) workflows (`small`, `medium`,
+`large`, `verify`) turn a goal into a verified, reviewed pull request in a
+Docker sandbox: `fabro run small --environment ngff-zarr --goal "…"`. Setup,
+the sandbox image and updating are in `docs/development.md` ("Agentic
+development with fidfab"); fidfab's own constraints are in `fidfab/AGENTS.md`.
+
+- `fidfab/` is a git subtree and `.fabro/workflows/` is generated from it by
+  `scripts/fabro/sync.sh`. Edit neither by hand: a change to fidfab goes
+  upstream and comes back with `git subtree pull`, then the sync. CI's
+  `Fabro workflows` job fails when `.fabro/` is not what the sync generates.
+- `docker/build.sh` builds the sandbox image `fidfab:ngff-zarr` (Node 26, warm
+  pixi environments, Playwright browsers) and adds the Fabro environment
+  `ngff-zarr` to the server's settings; it never restarts the server, which
+  would interrupt runs in progress. `docker/smoke.sh` checks a built image.
+  In a sandbox the pixi environments of `py/` (`test`, `lint`),
+  `mcp/` (`dev`) and `ts/` are already installed for a checkout at
+  `/workspace`.
+- `fabro validate`, `fabro graph` and `fabro preflight` are not read-only: on a
+  branch whose head `origin` does not have, each pushes that branch to `origin`
+  without saying so (Fabro 0.423). Run them from a detached head.
+- `docs/plans/` and `docs/roadmap/` hold the planning records of workflow runs,
+  committed with the work. They are not documentation pages: `docs/conf.py`
+  excludes them.
+
 ## Python Code Style Guidelines
 
 - **Line length**: 88 characters (Ruff standard)

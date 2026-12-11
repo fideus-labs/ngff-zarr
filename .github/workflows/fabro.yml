@@ -1,0 +1,59 @@
+name: Fabro workflows
+
+# .fabro/workflows/ is generated from the fidfab subtree (scripts/fabro/sync.sh).
+# A hand edit there, or a subtree pull without a sync, quietly forks what every
+# Fabro run executes, and a graph that no longer validates stops a run at its
+# first stage, on a workstation, long after the pull request that broke it.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - ".fabro/**"
+      - "fidfab/**"
+      - "scripts/fabro/**"
+      - ".github/workflows/fabro.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fabro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fabro-workflows:
+    name: Sync and validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # This job executes a downloaded binary; keep the job token out of
+          # .git/config so that binary can never read it.
+          persist-credentials: false
+
+      # `git status`, not `git diff`: a file the sync adds is untracked.
+      - name: The workflows are what the sync generates
+        run: |
+          scripts/fabro/sync.sh
+          if [ -n "$(git status --porcelain -- .fabro)" ]; then
+            git status --short -- .fabro
+            git diff -- .fabro
+            echo "::error::.fabro/workflows/ differs from what scripts/fabro/sync.sh generates; run it and commit the result"
+            exit 1
+          fi
+
+      # The release fidfab pins (fidfab/.github/fabro-version: a tag and the
+      # SHA-256 of its tarball). gh downloads it: without a token it shares the
+      # runner's anonymous rate limit with every other job on the same address.
+      - name: Install the pinned Fabro
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: fidfab/scripts/fabro-version.sh install
+
+      - name: Validate the workflows
+        run: |
+          for workflow in .fabro/workflows/*/workflow.toml; do
+            "$HOME/.fabro/bin/fabro" validate --no-upgrade-check "$workflow"
+          done

@@ -1,0 +1,77 @@
+// fidfab: large development implementation (roadmap)
+//
+// Claude Code (fable) researches and drafts a roadmap of work items — each with
+// research notes, an implementation plan and acceptance criteria — and
+// iterates with the human. Codex critiques it (Gemini in its place once Codex fails, here or at the
+// preflight; both failing stop at a gate), Claude addresses the critique,
+// the human gives final approval, and the markdown documents are committed and
+// opened as a PR. Each work item is then implemented incrementally with
+// `fidfab medium`.
+digraph FidfabLarge {
+  // A failed stage ends the run (a usage limit too: fork once it is lifted); edges with
+  // condition="outcome=failed" still route the failures a component handles.
+  graph [max_node_visits=50, stall_timeout="2h", on_failure="exit", label="fidfab large"]
+
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  bootstrap [import="components/bootstrap.fabro"]
+  preflight [import="components/preflight.fabro"]
+
+  draft    [label="Research & draft roadmap (Claude fable)", class="claude fable plan",
+            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+            prompt="@components/prompts/roadmap-draft.md"]
+  gate     [shape=hexagon, label="Review the roadmap draft. Approve, or type feedback to revise.", max_visits=25]
+  revise   [label="Revise roadmap (Claude fable)", class="claude fable plan",
+            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+            prompt="@components/prompts/roadmap-revise.md", max_visits=25]
+
+  critique [label="Critique roadmap (Codex astra)", class="codex astra review",
+            backend="acp", acp.command="fidfab-codex-acp --model astra --effort high",
+            prompt="@components/prompts/roadmap-codex-critique.md"]
+  critique_fallback [label="Critique roadmap (Gemini Neon), Codex unavailable", class="gemini review",
+            model="vertex-gemini-4-neon", provider="litellm", reasoning_effort="high",
+            prompt="@components/prompts/roadmap-gemini-critique.md"]
+  critique_up   [shape=diamond, label="Codex up in this run?"]
+  critique_down [label="Record Codex down for the rest of the run", script="fidfab-walls down codex",
+                 output_schema="routing"]
+  critique_blocked [shape=hexagon,
+            label="Neither Codex nor Gemini could critique the roadmap: a usage limit, a login or another error (see the critique stages in the run's log). Retry once it is lifted, or continue without the critique, which .fidfab/reviews/roadmap-critique.md will say. Once Codex is down in this run a retry goes to Gemini. Typed text retries."]
+  critique_skipped [label="Record the skipped critique",
+            script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Roadmap critique skipped: neither Codex nor Gemini could critique the roadmap (a usage limit, a login or another error) and a person chose to continue without it.' > .fidfab/reviews/roadmap-critique.md"]
+  address  [label="Address critique (Claude fable)", class="claude fable plan",
+            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+            prompt="@components/prompts/roadmap-address-critique.md"]
+  final    [shape=hexagon, label="Final roadmap review. Approve to commit, or type feedback to revise again.", max_visits=25]
+
+  commit   [label="Commit roadmap (Claude opus)", class="claude opus git",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+            prompt="@components/prompts/commit-roadmap.md"]
+  pr       [label="Pull request (Claude opus)", class="claude opus git",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+            prompt="@components/prompts/pull-request.md"]
+  steward  [import="components/pr-steward.fabro"]
+  history  [import="components/logical-commits.fabro"]
+
+  start -> bootstrap -> preflight -> draft -> gate
+  gate   -> critique_up [label="[A] Approve draft"]
+  gate   -> revise   [freeform=true]
+  revise -> gate
+  // Once Codex is down (at the preflight, or a critique that failed), every critique goes to Gemini:
+  // Fabro ends a run whose node fails three times with the same error.
+  critique_up -> critique_fallback [condition="context.walls_codex=down"]
+  critique_up -> critique
+  critique -> critique_down [condition="outcome=failed"]
+  critique_down -> critique_fallback
+  critique -> address
+  critique_fallback -> critique_blocked [condition="outcome=failed"]
+  critique_fallback -> address
+  critique_blocked -> critique_up      [label="[R] Retry the critique"]  // Gemini once Codex is down
+  critique_blocked -> critique_skipped [label="[C] Continue without the critique"]
+  critique_blocked -> critique_up      [freeform=true]  // typed text never skips the critique
+  critique_skipped -> final
+  address -> final
+  final  -> commit   [label="[A] Approve roadmap"]
+  final  -> revise   [freeform=true]
+  commit -> pr -> steward -> history -> exit
+}

@@ -12,3 +12,7 @@ pixi.lock linguist-language=YAML linguist-generated=true
 *.toml text eol=lf
 
 .github/workflows/*.lock.yml linguist-generated=true
+
+# The fidfab subtree, and the workflows scripts/fabro/sync.sh generates from it
+fidfab/** linguist-vendored
+.fabro/workflows/** linguist-generated=true
