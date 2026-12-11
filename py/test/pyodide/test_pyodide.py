@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import ngff_zarr
+import ngff_zarr_js
 import numpy as np
 import pyodide_pool
 import zarr
@@ -240,6 +241,25 @@ if js_pyodide_pool is not None:
     assert js_pyodide_pool.submits() == pooled
     config.pyodide_pool = "auto"
     check(from_ome_zarr(out / "serial.ome.zarr"))
+
+    # Phase 9: the workers open a URL-backed input themselves and fetch its
+    # chunks, so the driver, which fetched its metadata to open it, fetches
+    # nothing more. The level below the first is downsampled from the level
+    # just written, so the first level's chunks are all the input read.
+    url = f"{http_base}/v05.ome.zarr"
+    source = from_ome_zarr(url).images[0]
+    fetched = ngff_zarr_js.fetches(url)
+    assert fetched > 0, "the driver's requests are not being counted"
+    remote = to_multiscales(source, scale_factors=[2, 4], chunks=32)
+    to_ome_zarr(out / "from_url.ome.zarr", remote, version="0.5")
+    assert ngff_zarr_js.fetches(url) == fetched, "the driver fetched chunks"
+    url_tasks = js_pyodide_pool.submits() - pooled
+    assert url_tasks >= source.data.npartitions, url_tasks
+    check(from_ome_zarr(out / "from_url.ome.zarr"))
+    # The control: the same chunks read without the pool are counted.
+    source.data.compute()
+    assert ngff_zarr_js.fetches(url) >= fetched + source.data.npartitions
     print(f"pool: {pooled} tasks on {_js_pool.pool().pool_size} workers")
+    print(f"pool: {url_tasks} tasks for a URL input, no chunk fetched on the driver")
 
 print(f"ngff_zarr {ngff_zarr.__version__} on Pyodide, Python {sys.version}")

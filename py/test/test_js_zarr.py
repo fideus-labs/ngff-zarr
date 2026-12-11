@@ -18,6 +18,7 @@ import cloudpickle
 import dask.array as da
 import numpy as np
 import pytest
+from dask.array.core import getter
 from ngff_zarr import (
     Methods,
     PlateWell,
@@ -398,6 +399,100 @@ def test_store_on_pool_cancels_the_rest_when_a_task_fails(monkeypatch):
     # and the driver never ran ahead of the workers.
     assert pool.submitted == 2 * pool.pool_size
     assert len(cancelled) == pool.submitted - 1
+
+
+class _DriverHandle(JsArrayAdapter):
+    """An array as the driver holds it. With a *token* it is URL-backed: the
+    workers read it and a read made here fails. Without one it is local."""
+
+    def __init__(self, data, token=None):
+        self._data = data
+        self.shape, self.dtype, self.ndim = data.shape, data.dtype, data.ndim
+        if token is not None:
+            self.remote = ("https://example.org/a.zarr", "/0", token)
+
+    def _fetch(self, normalized):
+        if self.remote is not None:
+            raise AssertionError("a URL-backed array was read on the driver")
+        return self._data[normalized]
+
+
+def test_open_js_array_records_where_a_url_backed_array_lives(tmp_path, monkeypatch):
+    zarr = SimpleNamespace(
+        root=lambda _store: SimpleNamespace(resolve=lambda path: path),
+        open=lambda _location, _options: SimpleNamespace(shape=SHAPE, dtype="uint8"),
+    )
+    monkeypatch.setattr(_js_zarr, "_js", lambda: SimpleNamespace(zarr=zarr))
+    monkeypatch.setattr(_js_zarr, "_block_on", lambda value: value)
+    monkeypatch.setattr(_js_zarr, "_to_js", lambda value: value)
+    layout = (CHUNKS, CHUNKS, {})
+    monkeypatch.setattr(_js_zarr, "_array_layout", lambda _store, _component: layout)
+    monkeypatch.setattr(JsZarrStore, "js", "the zarrita store")
+
+    well = JsZarrStore("https://h/plate.zarr").with_prefix("A/1")
+    first, again = _js_zarr.open_js_array(well, "0"), _js_zarr.open_js_array(well, "0")
+
+    # The URL and the path from the store root, prefix included, are what a
+    # worker opens; the token tells one open from the next.
+    assert first.remote[:2] == again.remote[:2] == ("https://h/plate.zarr", "/A/1/0")
+    assert first.remote[2] != again.remote[2]
+    assert _js_zarr.open_js_array(JsZarrStore(tmp_path), "0").remote is None
+
+
+def test_a_url_backed_array_pickles_as_a_reopen_by_url(monkeypatch):
+    _js_zarr._reopen.cache_clear()
+    opens = Mock(return_value="the worker's handle")
+    monkeypatch.setattr(_js_zarr, "open_js_array", opens)
+    monkeypatch.setattr(config, "js_package_url", "https://example.org/ngff-zarr.js")
+    array = _DriverHandle(np.zeros(SHAPE, dtype="uint8"), "pickles")
+    payload = cloudpickle.dumps(array)
+    monkeypatch.setattr(config, "js_package_url", "a worker's own default")
+
+    # Every task reading the array carries it; a worker opens it once.
+    assert cloudpickle.loads(payload) == "the worker's handle"
+    assert cloudpickle.loads(payload) == "the worker's handle"
+
+    assert opens.call_count == 1
+    store, node_path = opens.call_args.args
+    assert (store.source, node_path) == ("https://example.org/a.zarr", "/0")
+    assert config.js_package_url == "https://example.org/ngff-zarr.js"
+
+    array.remote = None  # as for a store only the driver can reach
+    with pytest.raises(TypeError, match="URL-backed"):
+        cloudpickle.dumps(array)
+
+
+@pytest.mark.parametrize("token", ["reads on the workers", None], ids=["url", "local"])
+def test_store_on_pool_reads_only_a_url_backed_source_on_the_workers(
+    token, monkeypatch
+):
+    _js_zarr._reopen.cache_clear()
+    monkeypatch.setattr(_js_zarr, "_block_on", asyncio.run)
+    volume = np.arange(32**3, dtype=np.uint16).reshape(32, 32, 32) % 7
+    opens = Mock(return_value=_Unpicklable(volume))  # what a worker re-opens
+    monkeypatch.setattr(_js_zarr, "open_js_array", opens)
+
+    def level_of(array):
+        source = da.from_array(array, chunks=8)
+        method = Methods.ITKWASM_BIN_SHRINK
+        return to_multiscales(source, [2], method=method, chunks=8).images[1].data
+
+    level = level_of(_DriverHandle(volume, token))
+    assert opens.call_count == 0  # building the graph opens nothing again
+    pool = _Pool()
+    target = np.zeros(level.shape, dtype=level.dtype)
+
+    _js_pool.store_on_pool(pool, level, target)
+
+    np.testing.assert_array_equal(target, level_of(volume).compute())
+    reads = [task for task in pool.calls if task.func is getter]
+    blocks = (32 // 8) ** 3
+    assert len(pool.calls) - len(reads) == blocks  # the itkwasm tasks
+    # URL-backed: each chunk's getter travelled too and read the array the
+    # workers opened, once; the driver's handle was never read. Local: the
+    # array cannot pickle, so every read stayed on the driver.
+    assert len(reads) == (blocks if token else 0)
+    assert opens.call_count == (1 if token else 0)
 
 
 class _Opened(JsArrayAdapter):

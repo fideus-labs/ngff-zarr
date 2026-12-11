@@ -6,9 +6,10 @@
 //
 // Needs Node >= 25 (JSPI on by default); Node 24 needs --experimental-wasm-jspi.
 //
-// With NGFF_ZARR_POOL=1 the downsampling runs on a pyodide-pool worker pool of
-// NGFF_ZARR_POOL_SIZE (default 4) workers, registered for Python as
-// `js_pyodide_pool`. The pool is the JS bundle inside the pyodide-pool wheel.
+// With NGFF_ZARR_POOL=1 the downsampling and the reads of URL inputs run on a
+// pyodide-pool worker pool of NGFF_ZARR_POOL_SIZE (default 4) workers,
+// registered for Python as `js_pyodide_pool`. The pool is the JS bundle inside
+// the pyodide-pool wheel.
 import {
   copyFileSync,
   createReadStream,
@@ -24,9 +25,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import * as ngffZarr from "@fideus-labs/ngff-zarr";
 import { loadPyodide } from "pyodide";
-import * as zarr from "zarrita";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const distDir = resolve(here, "../../dist");
@@ -42,6 +41,8 @@ const wheel = process.argv[2] ? resolve(process.argv[2]) : newestWheel();
 // The itkwasm wrapper imports the package's browser build; Node runs its Node
 // build instead through this shim.
 const shimUrl = pathToFileURL(resolve(here, "itkwasm-downsample-node.mjs")).href;
+// The `ngff_zarr_js` module of the driver and of each pool worker.
+const ngffZarrUrl = pathToFileURL(resolve(here, "ngff-zarr-node.mjs")).href;
 
 // A host directory, mounted at /out in Pyodide, that this static server also
 // serves: what Python writes there, Python can read back over HTTP. zarrita
@@ -69,8 +70,18 @@ const server = createServer((req, res) => {
 await new Promise((listening) => server.listen(0, "127.0.0.1", listening));
 const httpBase = `http://127.0.0.1:${server.address().port}`;
 
-// A pyodide-pool PyodidePool whose workers hold the driver's packages and
-// the itkwasm shim, plus a count of the tasks Python sent it.
+// The URL of every HTTP request this thread, the driver's, makes. Each pool
+// worker is a thread with a fetch of its own, so its requests are not here.
+const fetched = [];
+const nodeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  fetched.push(String(input?.url ?? input));
+  return nodeFetch(input, init);
+};
+
+// A pyodide-pool PyodidePool whose workers hold the driver's packages, the
+// itkwasm shim and their own `ngff_zarr_js`, plus a count of the tasks Python
+// sent it.
 async function createPool(pyodide, wheelUrl) {
   const bundle = pyodide.runPython(
     `from importlib.resources import files; str(files("pyodide_pool") / "pyodide-pool.browser.js")`,
@@ -94,6 +105,9 @@ await micropip.install([${JSON.stringify(wheelUrl)}, "zarr"])
 from itkwasm.pyodide import JsPackageConfig
 from itkwasm_downsample_emscripten.js_package import js_package
 js_package.config = JsPackageConfig(${JSON.stringify(shimUrl)})
+import pyodide_js
+from pyodide.code import run_js
+pyodide_js.registerJsModule("ngff_zarr_js", await run_js(${JSON.stringify(`import(${JSON.stringify(ngffZarrUrl)})`)}))
 `;
   const slots = Array.from({ length: poolSize }, (_, index) => index);
   await pool.map(setup, slots, { packages: ["micropip"] }).promise;
@@ -116,17 +130,10 @@ try {
     env: { NGFF_ZARR_HTTP_BASE: httpBase, NGFF_ZARR_ITKWASM_MODULE: shimUrl },
   });
   pyodide.mountNodeFS("/out", outDir);
-  // The npm build inlines its codec worker as a blob: URL, which Node's
-  // worker_threads refuse; an undefined workerUrl makes fizarrita pick its
-  // packaged node worker entry instead.
-  const nodeWorker = { workerUrl: undefined };
   pyodide.registerJsModule("ngff_zarr_js", {
-    ...ngffZarr,
-    zarr,
-    zarrGet: (arr, sel, opts) =>
-      ngffZarr.zarrGet(arr, sel, { ...nodeWorker, ...opts }),
-    zarrSet: (arr, sel, value, opts) =>
-      ngffZarr.zarrSet(arr, sel, value, { ...nodeWorker, ...opts }),
+    ...(await import(ngffZarrUrl)),
+    // How many requests the driver made under the URL `prefix`
+    fetches: (prefix) => fetched.filter((url) => url.startsWith(prefix)).length,
   });
   // Served, not mounted: pool workers install the driver's packages by URL.
   copyFileSync(wheel, join(outDir, basename(wheel)));
