@@ -182,6 +182,29 @@ def _parse_multiscale_transforms(transforms: list | None) -> list | None:
     ]
 
 
+def multiscale_scale_translation(
+    transforms: list | None, ndim: int
+) -> tuple[list[float], list[float]] | None:
+    """Return the scale and translation of a multiscale-level transform list.
+
+    In OME-Zarr 0.4 and 0.5 these apply to every dataset, after the dataset's
+    own transforms. Missing entries are the identity; with no transforms at
+    all, return None so callers leave the dataset values untouched.
+    """
+    if not transforms:
+        return None
+    scale = [1.0] * ndim
+    translation = [0.0] * ndim
+    for t in transforms or []:
+        kind = t.get("type") if isinstance(t, dict) else getattr(t, "type", None)
+        values = t.get(kind) if isinstance(t, dict) else getattr(t, kind, None)
+        if kind == "scale" and values is not None:
+            scale = [float(v) for v in values]
+        elif kind == "translation" and values is not None:
+            translation = [float(v) for v in values]
+    return scale, translation
+
+
 def _filter_axis_dict(axis_dict: dict) -> dict:
     """Filter an axis dictionary to only include valid Axis fields.
 
@@ -526,6 +549,10 @@ class Metadata:
 
         axes_orientations = axes_orientations_from_axes(axes)
 
+        global_transforms = multiscale_scale_translation(
+            root_attrs.get("coordinateTransformations"), len(dims)
+        )
+
         images = []
         datasets = []
         for dataset in root_attrs["datasets"]:
@@ -563,6 +590,16 @@ class Metadata:
                     coordinateTransformations=coordinateTransformations,
                 )
             )
+
+            # The image's scale and translation are physical, so they include
+            # the multiscale-level transforms applied after the dataset's.
+            if global_transforms is not None:
+                global_scale, global_translation = global_transforms
+                translation = {
+                    d: translation[d] * gs + gt
+                    for d, gs, gt in zip(dims, global_scale, global_translation)
+                }
+                scale = {d: scale[d] * gs for d, gs in zip(dims, global_scale)}
 
             ngff_image = NgffImage(
                 data=data,

@@ -655,6 +655,14 @@ class Metadata:
     def _from_v05(cls, metadata_v05: "Metadata_v05") -> "Metadata":
         from ..v04.zarr_metadata import Scale as Scale_v05
         from ..v04.zarr_metadata import Translation as Translation_v05
+        from ..v04.zarr_metadata import multiscale_scale_translation
+
+        # 0.6 has no multiscale-level transform here, so fold the 0.5 one into
+        # each dataset's sequence; it applies after the dataset's own.
+        global_transforms = multiscale_scale_translation(
+            metadata_v05.coordinateTransformations,
+            len(metadata_v05.dimension_names),
+        )
 
         coordinate_systems = [
             CoordinateSystem(name="intrinsic", axes=metadata_v05.axes)
@@ -670,6 +678,14 @@ class Metadata:
                     scale = transform.scale
                 elif isinstance(transform, Translation_v05):
                     translation = transform.translation
+
+            if global_transforms is not None:
+                global_scale, global_translation = global_transforms
+                translation = [
+                    t * gs + gt
+                    for t, gs, gt in zip(translation, global_scale, global_translation)
+                ]
+                scale = [s * gs for s, gs in zip(scale, global_scale)]
 
             sequence = TransformSequence(
                 transformations=[
