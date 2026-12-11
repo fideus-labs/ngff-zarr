@@ -169,10 +169,11 @@ around its own, to add credentials for instance, does not apply; set
 `ngff_zarr.config.pyodide_pool = False` for such a store.
 
 An input on the Emscripten filesystem or in a mapping exists only on the
-driver and is read there. So are the levels below the first of a multiscale
-write, which are downsampled from the level just written. Each block crosses
-to a worker and back, so one worker is slower than the driver alone; the gain
-starts at two.
+driver and is read there. So is each level just written, from which the write
+downsamples the next one that `to_multiscales` generated. Levels written as
+given, such as those of a pyramid read from a URL and copied, are read from
+their URL on the workers. Each block crosses to a worker and back, so one
+worker is slower than the driver alone; the gain starts at two.
 
 ## Downsampling in a browser
 

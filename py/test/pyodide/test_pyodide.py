@@ -256,6 +256,18 @@ if js_pyodide_pool is not None:
     url_tasks = js_pyodide_pool.submits() - pooled
     assert url_tasks >= source.data.npartitions, url_tasks
     check(from_ome_zarr(out / "from_url.ome.zarr"))
+    # A level over config.memory_target is written region by region, and the
+    # pool computes each region: no fewer tasks, no chunk on the driver.
+    remote = to_multiscales(source, scale_factors=[2, 4], chunks=32)
+    unsplit = js_pyodide_pool.submits()
+    memory_target, config.memory_target = config.memory_target, 1
+    try:
+        to_ome_zarr(out / "from_url_regions.ome.zarr", remote, version="0.5")
+    finally:
+        config.memory_target = memory_target
+    assert ngff_zarr_js.fetches(url) == fetched, "the driver fetched chunks"
+    assert js_pyodide_pool.submits() - unsplit >= url_tasks
+    check(from_ome_zarr(out / "from_url_regions.ome.zarr"))
     # The control: the same chunks read without the pool are counted.
     source.data.compute()
     assert ngff_zarr_js.fetches(url) >= fetched + source.data.npartitions
