@@ -77,3 +77,12 @@ jobs:
           cd py/test/pyodide
           npm ci
           node run.mjs
+
+      # The same harness on a pyodide-pool worker pool, created from the JS
+      # bundle in the pyodide-pool wheel that micropip installs with ngff-zarr.
+      - name: Run the Pyodide harness on a worker pool
+        env:
+          NGFF_ZARR_POOL: "1"
+        run: |
+          cd py/test/pyodide
+          node run.mjs

@@ -64,6 +64,12 @@ pip wheel py/ -w py/dist --no-deps        # from the repository root
 cd py/test/pyodide && npm ci && node run.mjs
 ```
 
+To run the downsampling on a [pyodide-pool](https://github.com/fideus-labs/python-wasm-parallelism)
+worker pool as well, set `NGFF_ZARR_POOL`: `NGFF_ZARR_POOL=1 node run.mjs`
+(`NGFF_ZARR_POOL_SIZE` sets the worker count, default 4). The pool is the
+JavaScript bundle in the `pyodide-pool` wheel that micropip installs with
+`ngff-zarr`.
+
 ### MCP Server (mcp/)
 
 ```bash
