@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# fidfab-walls — what preflight.fabro records of the walls before the run's work starts.
+#
+# Usage:
+#   fidfab-walls coderabbit    # start afresh: record whether CodeRabbit is logged in (exits 0)
+#   fidfab-walls down WALL     # record that WALL (claude, codex or gemini) did not answer
+#   fidfab-walls answered WALL # WALL's probe ended well: up only if it left its marker, else down
+#   fidfab-walls verdict       # write .fidfab/reviews/preflight.md; exit 1 when a wall is down
+#   fidfab-walls continued     # record that a person chose to run with those walls down
+#
+# The Claude, Codex and Gemini nodes of preflight.fabro write "ok" into .fidfab/walls/<wall>
+# when they answer, and its gemini_skipped "skipped" when a re-check does not probe Gemini again.
+# A wall is down when CodeRabbit is not logged in (Claude's built-in review would stand in for
+# it), or when neither Codex nor Gemini answers (no independent review).
+# Codex alone down is only recorded: Gemini then reviews in its place. Claude is no wall but
+# what every other stage runs on: when it does not answer, the verdict fails too.
+#
+# `coderabbit`, `down` and `answered` print a Fabro routing object (output_schema="routing") that sets
+# context.walls_<wall>: "up" for Claude and Codex on a fresh check, "down" for the one that did not
+# answer. Fabro ends a run whose node fails three times with the same error, so codex-review.fabro
+# reads context.walls_codex to go straight to Gemini once Codex is down, and preflight.fabro reads
+# context.walls_gemini, which a fresh check keeps, to probe Gemini again only while Codex is down.
+set -euo pipefail
+
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+walls=.fidfab/walls
+record=.fidfab/reviews/preflight.md
+mkdir -p "$walls" .fidfab/reviews
+state() { if [[ "$(cat "$walls/$1" 2>/dev/null)" == ok ]]; then echo ok; else echo down; fi; }
+
+case "${1:-}" in
+  coderabbit)
+    rm -f "$walls/claude" "$walls/codex" "$walls/gemini"  # a re-check never reads an earlier answer
+    if fidfab-coderabbit available >/dev/null 2>&1; then echo ok; else echo down; fi > "$walls/coderabbit"
+    echo '{"context_updates":{"walls_claude":"up","walls_codex":"up"}}'  # walls_gemini: failed in the run
+    ;;
+  down)
+    [[ "${2:-}" == claude || "${2:-}" == codex || "${2:-}" == gemini ]] || { echo "fidfab-walls: down claude|codex|gemini" >&2; exit 64; }
+    echo down > "$walls/$2"
+    printf '{"context_updates":{"walls_%s":"down"}}\n' "$2"
+    ;;
+  answered)
+    [[ "${2:-}" =~ ^(claude|codex|gemini)$ ]] || { echo "fidfab-walls: answered claude|codex|gemini" >&2; exit 64; }
+    # A probe that ends well without writing its marker did not answer: down, for the verdict and the
+    # routing alike. A marker that is there stays: the verdict reads all but "ok" as down, and
+    # names "skipped".
+    [[ -f "$walls/$2" ]] || echo down > "$walls/$2"
+    if [[ "$(state "$2")" == ok ]]; then up=up; else up=down; fi
+    printf '{"context_updates":{"walls_%s":"%s"}}\n' "$2" "$up"
+    ;;
+  verdict)
+    claude=$(state claude) coderabbit=$(state coderabbit) codex=$(state codex) gemini=$(state gemini) independent=none
+    [[ $gemini == ok ]] && independent=Gemini
+    [[ $codex == ok ]] && independent=Codex
+    [[ "$(cat "$walls/gemini" 2>/dev/null)" == skipped ]] && gemini="not probed again (it failed earlier in this run)"
+    printf '# Walls before the run\n\n- Claude: %s\n- CodeRabbit: %s\n- Codex: %s\n- Gemini: %s\n- Independent review by: %s\n' \
+      "$claude" "$coderabbit" "$codex" "$gemini" "$independent" > "$record"
+    cat "$record"
+    [[ $claude == ok && $coderabbit == ok && $independent != none ]]
+    ;;
+  continued)
+    printf '\n**A person chose to run with the walls above down.**\n' >> "$record"
+    ;;
+  *)
+    sed -n '2,22p' "$0"; exit 64 ;;
+esac
