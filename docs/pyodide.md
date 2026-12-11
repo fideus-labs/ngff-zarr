@@ -89,8 +89,9 @@ places:
 
    `zarr` is the [zarrita] instance the package itself depends on; register
    the same one so arrays opened by one are understood by the other.
-   `py/test/pyodide/run.mjs` in the repository is a complete Node example,
-   including the codec worker setting Node needs.
+   `py/test/pyodide/run.mjs` in the repository is a complete Node example;
+   the module it registers, `ngff-zarr-node.mjs` beside it, carries the codec
+   worker setting Node needs.
 
 2. Otherwise, `ngff_zarr.config.js_package_url`, which defaults to the
    package's browser entry on esm.sh, pinned to the release the Python package
@@ -106,8 +107,9 @@ places:
 
 A Pyodide interpreter has one thread. With a [pyodide-pool] worker pool, one
 Pyodide interpreter per Web Worker (or Node worker thread), `to_ome_zarr` runs
-the itkwasm downsampling of each block on the workers while the driver keeps
-reading the input, assembling the blocks and writing the store. The
+the itkwasm downsampling of each block, and the chunk reads of an input given
+by URL, on the workers while the driver keeps assembling the blocks and writing
+the store. The
 `pyodide-pool` wheel, installed with `ngff-zarr` on Pyodide, ships the
 JavaScript pool, so a notebook or a page creates one from Python:
 
@@ -123,7 +125,7 @@ allow both. A JavaScript host can instead create the pool itself, from the
 bundle in the installed wheel, and register it as `js_pyodide_pool`. Node has
 to, because its worker threads cannot run blob workers or import Pyodide from
 a CDN; `py/test/pyodide/run.mjs` shows that setup, including the itkwasm shim
-each worker needs there:
+and the `ngff_zarr_js` module each worker needs there:
 
 ```js
 const bundle = pyodide.runPython(
@@ -145,18 +147,42 @@ pyodide.registerJsModule("js_pyodide_pool", { pool });
 ```
 
 Nothing changes on the ngff-zarr side: with a pool registered, a write sends
-its itkwasm downsampling tasks to the pool and evaluates the rest of its graph,
-the slicing, halo assembly and casts, on the driver; a write with no itkwasm
-task, such as the full-resolution level, runs on the driver as before.
-`ngff_zarr.config.pyodide_pool = False` keeps everything on the driver. Workers
+its itkwasm downsampling tasks and the chunk reads of a URL input to the pool
+and evaluates the rest of its graph, the slicing, halo assembly and casts, on
+the driver. `ngff_zarr.config.pyodide_pool = False` keeps everything on the
+driver. Workers
 install the driver's packages on their first task, so the whole
 run needs network access to PyPI, or a wheel URL the workers can fetch. Pool
 workers need the same JSPI-capable runtime as the driver.
 
-Reads stay on the driver: a store-backed input is read once per block on the
-driver and the block travels to a worker with its task, so the pool speeds up
-the downsampling but not the I/O. Each block crosses to a worker and back, so
-one worker is slower than the driver alone; the gain starts at two.
+An input read from a URL is read on the workers: each one opens the array
+again from its URL, then fetches and decodes the chunks its tasks ask for, so
+the driver fetches only the metadata it needed to open the store. A worker
+gets the JavaScript package the way the driver does (see
+[Where the JavaScript comes from](#where-the-javascript-comes-from)): from the
+driver's `ngff_zarr.config.js_package_url`, unless a module is registered as
+`ngff_zarr_js` in that worker. A module registered on the driver does not
+reach the workers, and Node, which cannot import the package from a URL, has
+to register one in every worker; without it a write from a URL input fails
+there. A worker also fetches with its own `fetch`, so a wrapper a page put
+around its own, to add credentials for instance, does not apply; set
+`ngff_zarr.config.pyodide_pool = False` for such a store.
+
+An input on the Emscripten filesystem or in a mapping exists only on the
+driver and is read there. So is each level just written, from which the write
+downsamples the next one that `to_multiscales` generated. Levels written as
+given, such as those of a pyramid read from a URL and copied, are read from
+their URL on the workers.
+
+Each block crosses to a worker and back, so a pool is not faster for every
+write. One worker is slower than the driver alone, and a write with a single
+block to compute gains nothing from any number of them. Beyond that the gain
+depends on the workload. Downsampling gains from the blocks computed at once.
+Reads of a URL input gain when the server takes tens of milliseconds or more
+to answer, as a remote one does, because the workers wait on several requests
+at once; a server that answers at once, on the same machine for instance, is
+read faster by the driver, and `ngff_zarr.config.pyodide_pool = False` leaves
+the whole write to it.
 
 ## Downsampling in a browser
 

@@ -28,6 +28,7 @@ from ._supported_versions import (
     _zarr_format_for_version,
 )
 from ._zarrista_utils import (
+    _USE_JS,
     OME_ROOT_KEYS,
     _ZarristaArrayAdapter,
     create_zarrista_group,
@@ -1097,6 +1098,14 @@ def _handle_large_array_writing(
         image, dims, arr, shape, x_index, y_index, zarr_chunk_shape
     )
 
+    # A pyodide-pool picks its tasks out of the unfused graph (see _js_pool);
+    # optimizing a region here would fuse them into tasks the driver runs.
+    on_pool = False
+    if _USE_JS:
+        from . import _js_pool
+
+        on_pool = _js_pool.pool() is not None
+
     for region_index, region in enumerate(regions):
         if isinstance(progress, NgffProgressCallback):
             progress.add_callback_task(
@@ -1105,19 +1114,20 @@ def _handle_large_array_writing(
 
         arr_region = arr[region]
         arr_region = _prep_for_write(arr_region)
-        optimized = dask.array.Array(
-            dask.array.optimize(
-                arr_region.__dask_graph__(), arr_region.__dask_keys__()
-            ),
-            arr_region.name,
-            arr_region.chunks,
-            meta=arr_region,
-        )
+        if not on_pool:
+            arr_region = dask.array.Array(
+                dask.array.optimize(
+                    arr_region.__dask_graph__(), arr_region.__dask_keys__()
+                ),
+                arr_region.name,
+                arr_region.chunks,
+                meta=arr_region,
+            )
 
         _write_array_with_zarrista(
             store_path,
             path,
-            optimized,
+            arr_region,
             chunks,  # Use original array chunks, not region chunks
             shards,
             internal_chunk_shape,

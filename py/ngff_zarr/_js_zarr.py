@@ -20,8 +20,10 @@ URL, which browsers can do and Node cannot.
 """
 
 import copy
+import functools
 import json
 import posixpath
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -337,7 +339,13 @@ class JsArrayAdapter(_ZarristaArrayAdapter):
     ``chunks`` is the read granularity (the inner chunk shape of a sharded
     array) and ``write_chunks`` the write one (the shard shape); both come
     from the array document because zarrita exposes only the outer grid.
+
+    ``remote`` is ``(url, node path, token)`` for an array a ``FetchStore``
+    serves and ``None`` otherwise. Such an array pickles as a re-open by URL,
+    which is how a pyodide-pool worker reads it without the driver.
     """
+
+    remote: tuple[str, str, str] | None = None
 
     def __init__(
         self, arr, chunks, write_chunks, store_path=None, node_path=None, attrs=None
@@ -351,6 +359,16 @@ class JsArrayAdapter(_ZarristaArrayAdapter):
         self.attrs = AttrsDict(attrs or {})
         self.store_path = store_path
         self.node_path = node_path
+
+    def __reduce__(self):
+        if self.remote is None:
+            msg = "only a URL-backed array can be sent to a pyodide-pool worker"
+            raise TypeError(msg)
+        return _reopen, (*self.remote, config.js_package_url)
+
+    def __dask_tokenize__(self):
+        # dask would name the array by a pickle round trip: a second open.
+        return self.remote or uuid.uuid4().hex
 
     @property
     def is_sharded(self) -> bool:
@@ -418,7 +436,22 @@ def open_js_array(
     location = js.zarr.root(store.js).resolve(store.node_path(component))
     arr = _block_on(js.zarr.open(location, _to_js({"kind": "array"})))
     chunks, write_chunks, attrs = _array_layout(store, component)
-    return JsArrayAdapter(arr, chunks, write_chunks, store_path, node_path, attrs)
+    adapter = JsArrayAdapter(arr, chunks, write_chunks, store_path, node_path, attrs)
+    if store._py is None:
+        adapter.remote = (store.source, store.node_path(component), uuid.uuid4().hex)
+    return adapter
+
+
+@functools.lru_cache(maxsize=32)
+def _reopen(url: str, node_path: str, token: str, js_package_url: str):
+    """Unpickle a URL-backed :class:`JsArrayAdapter`: open it again from *url*.
+
+    *token* names one open on the driver, so a worker keeps one handle for all
+    the tasks reading that array and still re-reads the metadata of a store the
+    driver opened again.
+    """
+    config.js_package_url = js_package_url  # a worker has its own config
+    return open_js_array(JsZarrStore(url), node_path)
 
 
 def open_js_lazy(store: JsZarrStore, component=None) -> dask.array.Array:

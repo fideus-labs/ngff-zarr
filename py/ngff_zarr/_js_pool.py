@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) Fideus Labs LLC
 # SPDX-License-Identifier: MIT
-"""Pyodide only: compute the itkwasm tasks of a dask graph on a pyodide-pool.
+"""Pyodide only: compute the heavy tasks of a dask graph on a pyodide-pool.
 
 A dask array graph is mostly plumbing: slicing, halo concatenation, casts.
 Shipping all of it to pool workers would move every block several times, so
-only the ngff-zarr block functions that run an itkwasm pipeline travel; the
-driver evaluates the rest and writes the finished blocks itself. Workers never
-see a zarr store: store-backed leaves are read on the driver.
+only two kinds of task travel: the ngff-zarr block functions that run an
+itkwasm pipeline, and the chunk reads of a URL-backed array, which a worker
+opens again from its URL (``JsArrayAdapter.__reduce__``). The driver evaluates
+the rest, reads the stores only it can reach (the Emscripten filesystem, a
+mapping) and writes the finished blocks itself.
 """
 
 import asyncio
@@ -15,9 +17,11 @@ from dask._task_spec import Task, convert_legacy_graph
 from dask.array.core import slices_from_chunks
 from dask.core import flatten
 
+from ._js_zarr import JsArrayAdapter
 from .config import config
 
-#: Tasks calling into this module run on the pool; everything else is cheap.
+#: Tasks calling into this module run on the pool, as do URL-backed reads;
+#: everything else is cheap.
 _POOL_TASK_MODULE = "ngff_zarr.methods._itkwasm"
 
 
@@ -33,9 +37,13 @@ def pool():
         return None
 
 
-def _is_pool_task(node) -> bool:
-    return isinstance(node, Task) and (
-        getattr(node.func, "__module__", None) == _POOL_TASK_MODULE
+def _is_pool_task(node, values) -> bool:
+    """Whether *node*, given its input *values*, runs on a worker."""
+    if not isinstance(node, Task):
+        return False
+    return getattr(node.func, "__module__", None) == _POOL_TASK_MODULE or any(
+        isinstance(value, JsArrayAdapter) and value.remote is not None
+        for value in values.values()
     )
 
 
@@ -43,8 +51,8 @@ async def _compute(pool, dsk, keys, consume):
     """Evaluate *dsk*; call ``consume(key, value)`` for each of *keys*.
 
     Pool tasks run concurrently on the workers, at most two in flight per
-    worker, so the driver reads input only as fast as the workers consume it;
-    it runs the rest as soon as their inputs exist and drops every intermediate
+    worker, so input is read only as fast as the workers consume it; the driver
+    runs the rest as soon as their inputs exist and drops every intermediate
     value once its last dependent has consumed it.
     """
     dependents = {key: set() for key in dsk}
@@ -77,7 +85,7 @@ async def _compute(pool, dsk, keys, consume):
                 key = ready.pop()
                 node = dsk[key]
                 values = {dep: cache[dep] for dep in node.dependencies}
-                if _is_pool_task(node):
+                if _is_pool_task(node, values):
                     pending[key] = asyncio.ensure_future(pool.submit(node, values))
                 else:
                     finish(key, node(values))
@@ -118,5 +126,4 @@ def store_on_pool(pool, darr, target, region=None) -> None:
             )
         ] = block
 
-    # shortcut: pool reads go through the driver, upgrade in G3
     _block_on(_compute(pool, dsk, keys, consume))
