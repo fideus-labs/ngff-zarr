@@ -33,7 +33,16 @@ templates_path = ["_templates"]
 # docs/validation/ is a structured DocGraph artifact (YAML front matter +
 # [[wiki-link]] cross-references) for graph navigation, not Sphinx pages, so it
 # is excluded from the MyST/Sphinx build.
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "validation/*"]
+# docs/plans/ and docs/roadmap/ hold the planning records of fidfab workflow
+# runs, committed with the work; they are not pages of the site either.
+exclude_patterns = [
+    "_build",
+    "Thumbs.db",
+    ".DS_Store",
+    "validation/*",
+    "plans",
+    "roadmap",
+]
 
 autodoc2_packages = [
     {

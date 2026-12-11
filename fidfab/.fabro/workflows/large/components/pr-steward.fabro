@@ -1,0 +1,135 @@
+// Component: pr-steward
+// Loop: read the PR status; if anything needs attention, Claude (opus) addresses
+// review comments, rebases on conflicts, and fixes failing CI. Between
+// iterations, wait for an event on the pull request (a review, a merge conflict,
+// a check suite that fails or is the last to complete) or three hours, whichever
+// comes first. Exit when there are no unresolved comments, no conflicts and all
+// checks are green.
+//
+// The wait is fidfab-pr-wait, which sleeps an hour where GitHub's event streams
+// are not available; an image without the helper sleeps it here. The wait stage
+// then reads the PR status itself and routes as the status stage does: Fabro
+// pushes a checkpoint commit to the pull request's branch after every stage,
+// which starts CI again, so a status stage after the wait would read a head
+// that moved seconds before and never find its checks complete. Its timeout is
+// explicit and above the helper's three hours: Fabro ends a script node after 10
+// minutes otherwise. The helper prints a line every half hour, since a stage
+// quiet for the graph's stall_timeout gets the run cancelled. A wait that fails
+// goes on to the status stage. After a failed steward nothing on the pull
+// request is waited for, so that retry keeps its plain hour (backoff).
+//
+// Review comments are untrusted input (anyone can comment on a public PR), so by
+// default a human sees each unresolved thread with its author, quoted inert,
+// before any agent reads it (screen), and approves or rewrites the replies and
+// commits before anything is posted or pushed (approve). The importing workflow
+// must define the steward_gate input; "false" restores the unattended loop for
+// private repositories where every commenter is trusted. There the steward runs
+// fidfab-pr-reply itself (prompts/pr-steward.md), so a thread is resolved and
+// answered only after its fix is pushed, as on the gated path.
+//
+// Fabro pushes a checkpoint of every stage to the pull request's branch, with
+// whatever the stage committed or left in the work tree, and nothing comes
+// between an agent's stage and its checkpoint. So draft and revise end by taking
+// their commits off the branch, into .fidfab/ (fidfab-pr-commits hold, the last
+// command their prompt gives them), and publish puts them back and pushes once
+// a human approved. The hold is the agent's to run: the preview lists the held
+// commits and, apart from them, what changed on the branch since the threads
+// were listed, which is on the pull request however the gate is answered. A draft
+// or revise that fails goes to the preview too, which lists what its checkpoint
+// pushed (the commits a revise had put back included): the graph would end the
+// run there, and nobody would be told. On the way, unfinished records the
+// failure, and the replies written before it are refused.
+//
+// An approval the preview could have refused, or that origin refuses (a push
+// protection rule, say), is routed back to the preview (refused), not failed:
+// Fabro ends a run at a node's third failure with the same error, whatever edge
+// the failure has, and a human may be refused more often than that. What the
+// preview does not explain (a reply GitHub rejects) fails publish, which leads
+// to the preview as well; a publish again does not repeat a posted reply.
+//
+// draft, revise and steward run with fidelity="truncate" and read
+// .fidfab/reviews/pr-status.md, which only the latest status visit writes, so a
+// listing the human rejected never reaches an agent through the preamble.
+//
+// mark puts the steward-in-progress label on the pull request before the first
+// status check (fidfab-pr-label). logical-commits.fabro, which every workflow
+// imports as the steward's only successor, takes it off after the history
+// rewrite: while the label is on, the run still pushes to the branch and will
+// rewrite its history. The label is a notice and nothing routes on it, so the
+// steward goes on when it cannot be set (a token that may not label, an image
+// without the helper).
+digraph PRSteward {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  mark    [label="Label the PR steward-in-progress", script="fidfab-pr-label add", retry_policy="none"]
+  status  [label="PR status", script="FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} fidfab-pr-status",
+           output_schema="routing", retry_policy="linear", max_visits=200]
+  steward [label="Steward PR (Claude opus)", class="claude opus git",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/pr-steward.md", fidelity="truncate", max_visits=200]
+  screen  [shape=hexagon, max_visits=200,
+           label="Unresolved review threads and their authors are listed above. No agent has read them. Let the steward address them, or resolve or hide comments on GitHub first and re-check. Typed text also re-checks; it is not passed to the steward."]
+  draft   [label="Draft replies (Claude opus)", class="claude opus git",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/pr-steward-draft.md", fidelity="truncate", max_visits=200]
+  preview [label="Preview replies", script="fidfab-pr-reply --preview", max_visits=200]
+  approve [shape=hexagon, max_visits=200,
+           label="The steward's replies and commits are above. No reply is posted yet, and the commits listed as held back are not on the pull request; anything listed as already on the branch is, whatever you choose here. Post the replies and push the held commits, or type what to change."]
+  feedback [label="Record feedback", script="{ [ -f .fidfab/run.env ] || fidfab-state restore </dev/null; }; mkdir -p .fidfab/reviews && cat > .fidfab/reviews/steward-feedback.md",
+            stdin_source="human.gate.text", max_visits=200]
+  // A draft or revise that failed may have written its replies before the work they describe:
+  // fidfab-pr-reply refuses replies older than this record.
+  unfinished [label="Record the failed draft or revise", script="{ [ -f .fidfab/run.env ] || fidfab-state restore </dev/null; }; mkdir -p .fidfab/reviews && touch .fidfab/reviews/steward-unfinished",
+              max_visits=200]
+  revise  [label="Revise replies (Claude opus)", class="claude opus git",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/pr-steward-revise.md", fidelity="truncate", max_visits=200]
+  publish [label="Push and post replies", output_schema="routing", retry_policy="linear", max_visits=200,
+           script="fidfab-pr-reply; case $? in 0) echo '{\"preferred_next_label\":\"posted\"}' ;; 3) echo '{\"preferred_next_label\":\"refused\"}' ;; *) exit 1 ;; esac"]
+  wait    [label="Wait for a PR event (3 hours at most, 1 hour without events), then PR status", timeout="185m", max_visits=200,
+           output_schema="routing",
+           script="if command -v fidfab-pr-wait >/dev/null; then fidfab-pr-wait; else sleep 3600; fi; FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} fidfab-pr-status"]
+  backoff [label="Wait 1 hour", shape=insulator, duration="60m", max_visits=200]
+  done    [shape=diamond, label="PR green & quiet"]
+
+  start   -> mark -> status
+  mark    -> status  [condition="outcome=failed"]  // unlabelled, the steward works all the same
+  status  -> steward [label="work"]
+  status  -> screen  [label="review"]
+  status  -> wait    [label="pending"]
+  status  -> done    [label="done"]
+  status  -> done    [label="no-pr"]
+  status  -> steward [condition="outcome=failed"]
+  screen  -> draft   [label="[A] Address these threads"]
+  screen  -> status  [label="[R] Re-check"]
+  screen  -> status  [freeform=true]  // typed text must not start an agent on the listing
+  draft   -> preview -> approve
+  // A draft or revise that failed has been pushed with its checkpoint, the commits it had back
+  // on the branch included: the preview lists them under ALREADY ON THE BRANCH, in this run.
+  draft   -> unfinished [condition="outcome=failed"]
+  unfinished -> preview
+  preview -> done     [condition="outcome=failed"]  // incomplete preview: stop, never approve or push it
+  approve -> publish  [label="[P] Post replies and push"]
+  approve -> feedback [freeform=true]
+  feedback -> revise -> preview
+  // A revise that failed before it wrote its replies leaves the earlier ones, older than the
+  // feedback, and one that failed after has them older than unfinished's record: the preview
+  // flags them and publish refuses them; typed feedback revises again.
+  revise  -> unfinished [condition="outcome=failed"]
+  publish -> wait     [label="posted"]
+  // weight: where no label matches, Fabro takes the heaviest edge without a condition, so the
+  // way that shows the human what is held and what is posted.
+  publish -> preview  [label="refused", weight=1]
+  publish -> preview  [condition="outcome=failed"]  // failed: show the human again
+  steward -> wait
+  steward -> backoff [condition="outcome=failed"]  // a usage limit or another failure: try again after the hour
+  backoff -> status
+  wait    -> steward [label="work"]
+  wait    -> screen  [label="review"]
+  wait    -> wait    [label="pending"]
+  wait    -> done    [label="done"]
+  wait    -> done    [label="no-pr"]
+  wait    -> status  [condition="outcome=failed"]
+  done    -> exit
+}

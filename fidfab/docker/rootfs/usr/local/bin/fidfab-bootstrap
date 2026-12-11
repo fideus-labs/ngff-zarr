@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# fidfab-bootstrap — first stage of every fidfab workflow.
+#
+# 1. Materialises agent credentials from the environment that Fabro injected
+#    from its vault ({{ secrets.* }} in workflow.toml) into the places the
+#    agent CLIs expect.
+# 2. Makes sure /workspace holds a checkout of the target branch. Fabro
+#    normally clones the GitHub origin itself; when it does not (run.clone
+#    disabled) the baked-in clone under $FIDFAB_REPO is used as the source.
+# 3. Attaches the warm caches baked into the image (cargo target dir, pixi
+#    environments, node_modules) so compilation and test runs start hot.
+# 4. Records base/head refs for later diff-oriented stages, and the plan slug:
+#    $FIDFAB_PLAN_SLUG (the plan_slug input), or <date>-<topic branch the run
+#    started from> when that is still the default "task".
+#
+# Idempotent: safe to re-run after a resume or rewind.
+#
+# Usage: [FIDFAB_PLAN_SLUG=<slug>] fidfab-bootstrap [--credentials-only]
+#   --credentials-only   stop after step 1 (used by the VS Code dev container).
+set -euo pipefail
+CREDENTIALS_ONLY=0
+[[ "${1:-}" == "--credentials-only" ]] && CREDENTIALS_ONLY=1
+
+log() { printf '[fidfab-bootstrap] %s\n' "$*" >&2; }
+
+WORKSPACE="${FIDFAB_WORKSPACE:-$(pwd)}"
+FIDFAB_REPO="${FIDFAB_REPO:-/opt/fidfab/repo}"
+FIDFAB_CACHE="${FIDFAB_CACHE:-/opt/fidfab/cache}"
+BASE_BRANCH="${FIDFAB_BASE_BRANCH:-}"
+
+# ---------------------------------------------------------------------------
+# 1. Credentials
+# ---------------------------------------------------------------------------
+# Claude Code: CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or
+# ANTHROPIC_API_KEY are read directly from the environment. Nothing to write.
+if [[ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]]; then
+  log "Claude Code: subscription token present"
+elif [[ -n "${ANTHROPIC_API_KEY:-}" ]]; then
+  log "Claude Code: API key present"
+else
+  log "warning: neither CLAUDE_CODE_OAUTH_TOKEN nor ANTHROPIC_API_KEY is set; Claude Code stages will fail"
+fi
+
+# Codex: a base64-encoded ~/.codex/auth.json. This carries either a ChatGPT
+# subscription login (`codex login --device-auth` on the host) or an API key
+# ({"OPENAI_API_KEY": "sk-..."}).
+export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
+mkdir -p "$CODEX_HOME"
+if [[ -n "${CODEX_AUTH_JSON_B64:-}" ]]; then
+  umask 077
+  printf '%s' "$CODEX_AUTH_JSON_B64" | base64 -d > "$CODEX_HOME/auth.json"
+  umask 022
+  log "Codex: auth.json written to $CODEX_HOME"
+elif [[ -n "${OPENAI_API_KEY:-}" ]]; then
+  log "Codex: OPENAI_API_KEY present"
+else
+  log "warning: neither CODEX_AUTH_JSON_B64 nor OPENAI_API_KEY is set; Codex stages will fail"
+fi
+
+# CodeRabbit: agentic API key. Login once so later `coderabbit review` calls
+# reuse the stored credential and region.
+if [[ -n "${CODERABBIT_API_KEY:-}" ]]; then
+  if coderabbit auth login ${CODERABBIT_REGION:+--region "$CODERABBIT_REGION"} --api-key "$CODERABBIT_API_KEY" >/dev/null 2>&1; then
+    log "CodeRabbit: authenticated"
+  else
+    log "warning: CodeRabbit login failed; the workflow will fall back to Claude's built-in review"
+  fi
+else
+  log "warning: CODERABBIT_API_KEY is not set; the workflow will fall back to Claude's built-in review"
+fi
+
+# GitHub: Fabro supplies GITHUB_TOKEN when the workflow declares integration
+# permissions. gh picks GH_TOKEN/GITHUB_TOKEN up automatically.
+if [[ -n "${GITHUB_TOKEN:-}${GH_TOKEN:-}" ]]; then
+  export GH_TOKEN="${GH_TOKEN:-$GITHUB_TOKEN}"
+  gh auth setup-git >/dev/null 2>&1 || true
+  log "GitHub: token present"
+else
+  log "warning: no GITHUB_TOKEN; PR stages will fail (declare run.integrations.github.permissions)"
+fi
+
+if [[ "$CREDENTIALS_ONLY" == 1 ]]; then
+  log "credentials materialised; skipping workspace setup"
+  exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# 2. Workspace
+# ---------------------------------------------------------------------------
+cd "$WORKSPACE"
+if [[ ! -d .git ]]; then
+  if [[ -d "$FIDFAB_REPO/.git" ]]; then
+    log "No checkout in $WORKSPACE; cloning from the baked-in repository"
+    git clone --shared "$FIDFAB_REPO" . >/dev/null
+    origin_url="$(git -C "$FIDFAB_REPO" remote get-url origin)"
+    git remote set-url origin "$origin_url"
+    git fetch --prune origin >/dev/null 2>&1 || log "warning: could not fetch origin (offline?)"
+    if [[ -n "${FIDFAB_BRANCH:-}" ]]; then
+      git checkout -B "$FIDFAB_BRANCH" "origin/$FIDFAB_BRANCH" 2>/dev/null || git checkout -B "$FIDFAB_BRANCH"
+    fi
+  else
+    log "error: $WORKSPACE is not a git checkout and no baked-in repository is available"
+    exit 2
+  fi
+fi
+
+# Dissociate from a shared clone if one was used, so the workspace is self-contained.
+if [[ -f .git/objects/info/alternates ]]; then
+  git repack -a -d -q && rm -f .git/objects/info/alternates
+fi
+
+# Fabro clones with --depth 100; deepen so merge-base against the base branch works.
+if [[ -f .git/shallow ]]; then
+  git fetch --unshallow --quiet origin 2>/dev/null || git fetch --deepen=1000 --quiet origin 2>/dev/null || true
+fi
+
+# ---------------------------------------------------------------------------
+# 3. Warm caches
+# ---------------------------------------------------------------------------
+mkdir -p "$FIDFAB_CACHE"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$FIDFAB_CACHE/target}"
+mkdir -p "$CARGO_TARGET_DIR"
+
+if [[ -d "$FIDFAB_REPO/node_modules" && ! -e node_modules ]]; then
+  cp -a "$FIDFAB_REPO/node_modules" node_modules
+  log "node_modules restored from the image"
+fi
+if [[ -f pixi.toml || -f pyproject.toml ]] && command -v pixi >/dev/null; then
+  # Detached environments live under $FIDFAB_CACHE/pixi-envs (pixi global config).
+  pixi install --quiet >/dev/null 2>&1 && log "pixi environment ready" || log "warning: pixi install failed (continuing)"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Refs for diff-oriented stages
+# ---------------------------------------------------------------------------
+git config --local user.name  "${GIT_AUTHOR_NAME:-fidfab}"
+git config --local user.email "${GIT_AUTHOR_EMAIL:-fidfab@fideus.io}"
+
+if [[ -z "$BASE_BRANCH" ]]; then
+  BASE_BRANCH="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)"
+  BASE_BRANCH="${BASE_BRANCH:-main}"
+fi
+git fetch --quiet origin "$BASE_BRANCH" 2>/dev/null || true
+# None when origin/<base> cannot be read: HEAD in its place would start a review at HEAD, where it
+# sees only uncommitted changes. fidfab-coderabbit then compares with the base branch, and
+# fidfab-diff with a local base branch, else with nothing (the whole checkout).
+MERGE_BASE="$(git merge-base HEAD "origin/$BASE_BRANCH" 2>/dev/null || true)"
+
+# Plan slug: prompts are rendered when the run is created, before the branch is known,
+# so a plan_slug input left at its default "task" is replaced here by <date>-<topic branch>.
+PLAN_SLUG="${FIDFAB_PLAN_SLUG:-task}"
+if [[ "$PLAN_SLUG" == task ]]; then
+  topic="$(git rev-parse --abbrev-ref HEAD)"
+  # The id pattern keeps the branch name, which is repository data, out of the sed script.
+  if [[ "$topic" =~ ^fabro/run/[A-Za-z0-9_-]+$ ]]; then
+    # Fabro works on fabro/run/<id>; only the HEAD reflog names the branch it was created
+    # from. The oldest such entry wins, so later checkouts by an agent do not change it.
+    topic="$(git reflog --format=%gs | sed -n "s|^checkout: moving from \(.*\) to $topic\$|\1|p" | tail -n1 || true)"
+    git show-ref --verify --quiet "refs/heads/$topic" || topic=""   # a detached commit is not a branch
+  fi
+  case "$topic" in
+    ''|HEAD|fabro/run/*|"$BASE_BRANCH"|main|master|trunk|dev|develop|development|release|release[/-]*|stable|staging|production) ;;
+    *)
+      PLAN_SLUG="${topic//[^A-Za-z0-9._-]/-}"   # one path component: feature/x -> feature-x
+      if [[ ! "$PLAN_SLUG" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2} ]]; then
+        # Date prefix (2026-11-10-feature-x) from the oldest HEAD reflog entry, the clone,
+        # so a re-run on a later day keeps the slug.
+        day="$(git reflog --date=short --format=%gd | tail -n1 | tr -cd '0-9-' || true)"
+        PLAN_SLUG="${day:-$(date +%F)}-$PLAN_SLUG"
+      fi
+      ;;
+  esac
+fi
+
+# .fidfab/ holds this run's own records, which the steward reads as the run's decisions
+# (.fidfab/reviews/*-response.md). The exclusion below keeps the run's files out of git but
+# not a file the branch already tracks: such a file would stand among the run's records, and
+# the checkpoints would commit the run's own over it. A fork's restored .fidfab/ is untracked.
+# Checked at the start; the steward checks the base branch, and the commits a rebase would
+# replay, before it rebases onto it (pr-steward.md), since a rebase would overwrite an ignored
+# record with such a file the base gained later, or with one a commit of the branch tracked
+# before `git rm --cached` took it off again, and then delete it (docs/workflows.md).
+tracked="$(git ls-files -- .fidfab)"
+if [[ -n "$tracked" ]]; then
+  log "error: the branch tracks $(wc -l <<< "$tracked") file(s) in .fidfab/, where a run keeps its own records (first: ${tracked%%$'\n'*}); remove them from the branch (git rm -r --cached .fidfab) and start the run again"
+  exit 1
+fi
+
+mkdir -p .fidfab
+# Every helper sources this file: %q keeps branch names and the slug inert there.
+cat > .fidfab/run.env <<EOF
+FIDFAB_BASE_BRANCH=$(printf '%q' "$BASE_BRANCH")
+FIDFAB_MERGE_BASE=$MERGE_BASE
+FIDFAB_START_HEAD=$(git rev-parse HEAD)
+FIDFAB_BRANCH=$(printf '%q' "$(git rev-parse --abbrev-ref HEAD)")
+FIDFAB_PLAN_SLUG=$(printf '%q' "$PLAN_SLUG")
+EOF
+grep -qxF '.fidfab/' .git/info/exclude 2>/dev/null || echo '.fidfab/' >> .git/info/exclude
+
+log "workspace=$WORKSPACE branch=$(git rev-parse --abbrev-ref HEAD) base=$BASE_BRANCH merge_base=${MERGE_BASE:0:12} plan_slug=$PLAN_SLUG"
+fidfab-doctor --brief || true

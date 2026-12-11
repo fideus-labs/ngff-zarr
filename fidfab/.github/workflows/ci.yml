@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate workflows and scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Fabro (the release .github/fabro-version names)
+        # gh downloads the release: without a token it shares the runner's anonymous rate limit,
+        # and fails with HTTP 403 when other jobs on the same address used it up.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/fabro-version.sh install
+          echo "$HOME/.fabro/bin" >> "$GITHUB_PATH"
+      - name: Vendored components are in sync
+        run: scripts/sync-components.sh --check
+      - name: fabro validate
+        run: tests/validate-workflows.sh
+      - name: setup.sh skips the LLM wizard step
+        run: tests/test-setup.sh
+      - name: fidfab-bootstrap derives the plan slug from the topic branch
+        run: tests/test-bootstrap.sh
+      - name: build.sh keeps the image's claude and codex at least as new as the host's
+        run: tests/test-build.sh
+      - name: PR steward helpers quote comments and post only screened replies
+        run: tests/test-pr-steward.sh
+      - name: Codex and CodeRabbit wrappers re-credential a fork and fail an unfinished review
+        run: tests/test-review-wrappers.sh
+      - name: A fork gets .fidfab/ back from the checkpoint's note
+        run: tests/test-fork-state.sh
+      - name: shellcheck
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q shellcheck >/dev/null
+          shellcheck -S warning scripts/*.sh tests/*.sh docker/build.sh docker/rootfs/usr/local/bin/fidfab-* docker/rootfs/usr/local/bin/gh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: node --check
+        run: node --check tests/acp-smoke.mjs
+      - name: Dockerfile lint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: docker/Dockerfile
+          failure-threshold: warning
+          config: .hadolint.yaml
