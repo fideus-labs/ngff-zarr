@@ -1,0 +1,27 @@
+// Component: personal-data-audit
+// Codex decides whether the changes touch potentially personal data. If so,
+// run Cloudflare's security-audit skill and have Claude (opus) verify and
+// address the findings.
+digraph PersonalDataAudit {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  decide  [label="Personal data involved? (Codex)", class="codex astra decision",
+           backend="acp", acp.command="fidfab-codex-acp --model astra --effort medium",
+           prompt="@prompts/personal-data-decision.md", output_schema="routing"]
+  audit   [label="Security audit (Cloudflare skill, Claude opus)", class="claude opus security",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort high",
+           prompt="@prompts/cloudflare-security-audit.md"]
+  address [label="Verify & address audit (Claude opus)", class="claude opus verify",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/address-audit.md"]
+  done    [shape=diamond, label="Personal-data check done"]
+
+  start  -> decide
+  decide -> audit [label="personal-data"]
+  decide -> done  [label="no-personal-data"]
+  decide -> audit  [condition="outcome=failed"]  // Codex could not decide (a usage limit…): audit anyway
+  decide -> audit  // fallback: an unexpected label still gets the audit
+  audit  -> address -> done
+  done   -> exit
+}

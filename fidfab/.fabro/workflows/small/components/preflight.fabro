@@ -1,0 +1,79 @@
+// Component: preflight
+// Before the run's work starts, each wall's tool is tried for real (one short request each): CodeRabbit logged in,
+// Codex and Gemini answering, and so is Claude, which every other stage runs on. Their state
+// goes to .fidfab/reviews/preflight.md. A wall is down when CodeRabbit is (Claude's built-in
+// review would stand in for it) or when neither Codex nor Gemini answers (no independent
+// review): the run then stops at a gate, as it does when Claude does not answer (out of its
+// usage limit, logged out), since the run would end at its first Claude stage. Codex
+// alone down is only recorded, since Gemini reviews in its place (codex-review.fabro), and
+// set in context.walls_codex, which sends every review of the run to Gemini directly.
+digraph Preflight {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  coderabbit    [label="CodeRabbit logged in?", script="fidfab-walls coderabbit", retry_policy="none",
+                 output_schema="routing"]
+  claude        [label="Claude answers? (Claude opus)", class="claude opus verify",
+                 backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+                 prompt="@prompts/preflight-claude.md", retry_policy="none"]
+  claude_down   [label="Claude did not answer", script="fidfab-walls down claude", output_schema="routing"]
+  codex         [label="Codex answers? (Codex astra)", class="codex astra verify",
+                 backend="acp", acp.command="fidfab-codex-acp --model astra --effort medium",
+                 prompt="@prompts/preflight-codex.md", retry_policy="none"]
+  codex_down    [label="Codex did not answer", script="fidfab-walls down codex", output_schema="routing"]
+  codex_seen    [label="Did Codex leave its answer?", script="fidfab-walls answered codex", output_schema="routing"]
+  gemini        [label="Gemini Neon answers?", class="gemini verify", model="vertex-gemini-4-neon", provider="litellm",
+                 reasoning_effort="medium", prompt="@prompts/preflight-gemini.md", retry_policy="none"]
+  // A project without access to Neon fails Gemini's probe the same way in every pass, and Fabro
+  // ends a run at a node's third failure with the same error. So once Gemini failed in this run
+  // (context.walls_gemini, which a re-check keeps), it is probed again only while Codex is down
+  // too, where its answer decides the verdict; not probed, the record says so (gemini_skipped's
+  // marker), not that it did not answer. No fidfab-walls, so an older image runs it too and takes it
+  // as down; like every writer of .fidfab/ it restores it first, since a fork may start at it.
+  codex_down_too [shape=diamond, label="Codex down in this check?"]
+  gemini_failed  [shape=diamond, label="Gemini failed earlier in this run?"]
+  gemini_skipped [label="Gemini not probed again", script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/walls && echo skipped > .fidfab/walls/gemini"]
+  // An image older than the workflow knows DeepSeek where this one knows Gemini: its fidfab-walls
+  // exits 64 on gemini, and its verdict reads DeepSeek's marker. So gemini_down records Gemini
+  // down itself, over the marker a probe that failed after answering left, and the verdict, which
+  // tells that helper by its answer to `answered gemini`, hands it Gemini's marker under
+  // DeepSeek's name (moved, so that a re-check never reads it) and puts Gemini's name back in the
+  // record: Codex or Gemini then passes the walls, as on a current image.
+  gemini_down   [label="Gemini Neon did not answer", script="fidfab-walls down gemini || { echo down > .fidfab/walls/gemini; echo '{\"context_updates\":{\"walls_gemini\":\"down\"}}'; }",
+                 output_schema="routing"]
+  // Like CodeRabbit's check (coderabbit-review.fabro), the verdict does not fail when a wall is
+  // down: Fabro would end the run at its third failure, at the gate's second re-check even while
+  // only CodeRabbit is logged out, where no probe fails. It prints up or down from the verdict.
+  verdict       [label="Are the walls up?", script="if (if fidfab-walls answered gemini >/dev/null 2>&1; then fidfab-walls verdict; else mv .fidfab/walls/gemini .fidfab/walls/deepseek 2>/dev/null; trap 'sed -i s/DeepSeek/Gemini/ .fidfab/reviews/preflight.md && cat .fidfab/reviews/preflight.md' EXIT; fidfab-walls verdict >/dev/null; fi); then echo '{\"preferred_next_label\":\"up\"}'; else echo '{\"preferred_next_label\":\"down\"}'; fi",
+                 output_schema="routing", retry_policy="none"]
+  gate          [shape=hexagon,
+                 label="A wall is down before the run (see the verdict above): Claude does not answer, CodeRabbit is not logged in, or neither Codex nor Gemini answers. Re-check once it is fixed, not before: a probe that fails a third time in this run ends the run (Gemini, once it failed, is probed again only while Codex is down). Or run with it down (without Claude, the run ends at its first Claude stage), which .fidfab/reviews/preflight.md and the report will say. Typed text re-checks."]
+  continued     [label="Record the walls a person ran without", script="fidfab-walls continued"]
+  done          [shape=diamond, label="Walls checked"]
+
+  start -> coderabbit -> claude
+  claude -> claude_down [condition="outcome=failed"]
+  claude -> codex
+  claude_down -> codex
+  codex -> codex_down [condition="outcome=failed"]
+  codex -> codex_seen
+  codex_seen -> codex_down_too
+  codex_down -> codex_down_too
+  codex_down_too -> gemini [condition="context.walls_codex=down"]
+  codex_down_too -> gemini_failed
+  gemini_failed -> gemini_skipped [condition="context.walls_gemini=down"]
+  gemini_failed -> gemini
+  gemini_skipped -> verdict
+  gemini -> gemini_down [condition="outcome=failed"]
+  gemini -> verdict
+  gemini_down -> verdict
+  // weight: where no label matches, Fabro takes the heaviest edge without a condition: the gate.
+  verdict -> done [label="up"]
+  verdict -> gate [label="down", weight=1]
+  verdict -> gate [condition="outcome=failed"]
+  gate -> coderabbit [label="[R] Re-check the walls"]
+  gate -> continued  [label="[C] Run with these walls down"]
+  gate -> coderabbit [freeform=true]  // typed text never runs past a wall
+  continued -> done
+  done -> exit
+}

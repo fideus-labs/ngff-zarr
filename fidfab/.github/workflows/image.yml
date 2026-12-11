@@ -1,0 +1,37 @@
+name: Image
+
+on:
+  pull_request:
+    # What the image is built from, the tests this job runs in it with the files those run,
+    # and the job itself. tests/test-build.sh fails on a test or such a file that is missing.
+    paths:
+      - docker/**
+      - .dockerignore
+      - tests/test-image.sh
+      - tests/test-tools.sh
+      - tests/test-claude-acp.sh
+      - tests/test-codex-acp.sh
+      - tests/test-codex-model.sh
+      - tests/test-coderabbit.sh
+      - tests/acp-smoke.mjs
+      - .github/workflows/image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A Fabro run pushes a checkpoint after every node: only the build of the newest head is worth finishing.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build image and run tool tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build fidfab:latest
+        run: docker/build.sh
+      - name: Tool and ACP handshake tests (unauthenticated)
+        run: tests/test-image.sh

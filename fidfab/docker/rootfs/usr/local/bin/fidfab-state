@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# fidfab-state — carries .fidfab/ across `fabro fork` and `fabro rewind`.
+#
+# .fidfab/ (run.env, the reviews, what a refused stage said) lives in the sandbox only, and a fork
+# or a rewind starts a fresh workspace at the chosen checkpoint. So after every stage a hook
+# (workflow.toml) notes the stage's checkpoint with a tarball of .fidfab/, pushed to origin as
+# refs/notes/fidfab/<run id>, and in the fork every helper that reads .fidfab/ restores it when
+# .fidfab/run.env is missing. Fabro 0.403 runs the hooks of a forked run seldom if at all (none
+# for its first stages, probe runs on 2026-11-24): the restore cannot be a hook, and the fork's own
+# checkpoints mostly have no note. The run id comes from the checkpoint's Fabro-Run trailer, hooks
+# see FABRO_RUN_ID=petri. Whoever can push to origin can write these notes, as they can the run
+# branch itself.
+#
+# Usage: fidfab-state save      after a stage; never fails it
+#        fidfab-state restore   exits 1 when there is no note to restore
+set -uo pipefail
+case "${1:-}" in
+  save)
+    run="$(git log -1 --format='%(trailers:key=Fabro-Run,valueonly)' HEAD 2>/dev/null | head -n1)"
+    # Not a checkpoint, or no run.env yet: before bootstrap, or a fork whose .fidfab/ is still to restore.
+    [[ "$run" =~ ^[0-9A-Za-z]+$ && -f .fidfab/run.env ]] || exit 0
+    ref="refs/notes/fidfab/$run"
+    # A failed push is made good by the next stage's, which carries every note of the run.
+    blob="$(tar czf - .fidfab | git hash-object -w --stdin)" &&
+      git -c user.name=fidfab -c user.email=fidfab@fideus.io notes --ref="$ref" add -f -C "$blob" HEAD ||
+      { echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2; exit 0; }
+    # .fidfab/ holds the steward's held commits, which go nowhere but the branch's origin before a
+    # human approves them: where origin pushes to other URLs than it fetches from (pushurl,
+    # pushInsteadOf), the note stays here, as fidfab-pr-reply refuses to push the commits there.
+    if [[ "$(git remote get-url --push --all origin 2>&1)" != "$(git remote get-url origin 2>&1)" ]]; then
+      echo "fidfab-state: origin pushes to other URLs than it fetches from: .fidfab/ is not saved to origin with $(git rev-parse --short HEAD); a fork from it starts without" >&2
+    else
+      git push -q origin "$ref" ||
+        echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2
+    fi
+    exit 0 ;;
+  restore)
+    # Only in a run's sandbox, on fabro/run/<id>. The note of the closest checkpoint at or before HEAD:
+    # this run's checkpoints without one (a fork's) are passed over; a checkpoint of the run it was forked
+    # from without one is a failed save, and the notes before it are stale (the reviews of an older version,
+    # say), so the search ends there, as it does at a start checkpoint: however many checkpoints the fork made.
+    # A new run never gets here: bootstrap, its first stage (validate-workflows.sh checks it), writes
+    # run.env before any helper reads it, with or without a start checkpoint (Fabro 0.423 makes one).
+    [[ "$(git branch --show-current 2>/dev/null)" =~ ^fabro/run/([0-9A-Za-z]+)$ ]] || exit 1
+    current="${BASH_REMATCH[1]}" fetched=" "
+    # Out of git before anything is restored or written: the checkpoints must not take .fidfab/.
+    grep -qxF '.fidfab/' .git/info/exclude 2>/dev/null || echo '.fidfab/' >> .git/info/exclude
+    while IFS=$'\x1f' read -r commit run subject; do
+      [[ "$run" =~ ^[0-9A-Za-z]+$ ]] || continue   # an agent's commit
+      ref="refs/notes/fidfab/$run"
+      [[ "$fetched" == *" $run "* ]] || { git fetch -q origin "+$ref:$ref" 2>/dev/null; fetched+="$run "; }
+      if git notes --ref="$ref" show "$commit" >/dev/null 2>&1; then
+        # Extracted aside in .fidfab/ itself (out of git, on the same file system), then moved in file by
+        # file: a rename is whole or not at all, so a restore cut short leaves no partial file behind. What a
+        # stage of the fork already wrote stays (it is newer than the note), and run.env, which tells the
+        # helpers that the restore is done, comes last, so that a restore cut short is made again.
+        mkdir -p .fidfab && rm -rf .fidfab/.restore.* && aside="$(mktemp -d .fidfab/.restore.XXXXXX)" || exit 1
+        done_=""
+        if git notes --ref="$ref" show "$commit" | tar xzf - -C "$aside" .fidfab; then
+          done_=1
+          while IFS= read -r -d '' f; do
+            rel="${f#"$aside"/.fidfab/}"
+            [[ "$rel" == run.env || -e ".fidfab/$rel" ]] && continue
+            mkdir -p ".fidfab/$(dirname "$rel")" && mv "$f" ".fidfab/$rel" || { done_=""; break; }
+          done < <(find "$aside/.fidfab" -type f -print0)
+          if [[ -n "$done_" && -e "$aside/.fidfab/run.env" && ! -e .fidfab/run.env ]]; then
+            mv "$aside/.fidfab/run.env" .fidfab/run.env || done_=""
+          fi
+        fi
+        rm -rf "$aside"
+        [[ -n "$done_" ]] || exit 1
+        echo "fidfab-state: .fidfab/ restored from the note of ${commit:0:9} ($run)" >&2
+        exit 0
+      fi
+      [[ "$run" == "$current" && "$subject" != "fabro($run): start ("* ]] || break
+    done < <(git log --first-parent --format='%H%x1f%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x1f%s' 2>/dev/null)
+    echo "fidfab-state: no note to restore .fidfab/ from; the stages go on without it" >&2
+    exit 1 ;;
+  *) echo "usage: fidfab-state save|restore" >&2; exit 2 ;;
+esac

@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# fidfab-pr-label — put the steward-in-progress label on the pull request of this branch, or
+# take it off.
+#
+# Usage: fidfab-pr-label add | remove
+#
+#   add     the steward's first stage (pr-steward.fabro), once the pull request is open. From
+#           then until the history rewrite the run pushes to the branch, answers reviews and
+#           at the end force-pushes it: the label says so to whoever looks at the pull
+#           request. A repository without the label gets it, with a description.
+#   remove  after the history rewrite (logical-commits.fabro), whether it rewrote or not.
+#
+# Both succeed when there is nothing to do: no pull request for the branch (in a fork, which
+# has a branch of its own, none of the run it was forked from), a label that is on already
+# (add) or is not on (remove). Anything else gh reports, three times, fails the stage with
+# gh's errors, and so does a HEAD that is detached or, for remove, on another branch than
+# the one the history rewrite was recorded on. The graphs lead on from a failed stage: the
+# label is a notice, nothing reads it.
+set -euo pipefail
+label=steward-in-progress
+case "${1:-}" in add | remove) ;; *) echo "usage: fidfab-pr-label add | remove" >&2; exit 2 ;; esac
+
+# A detached HEAD (a rewrite stopped mid-rebase) names no branch, and gh would look for one
+# named HEAD: fail, so a label left on shows, as in fidfab-history-tree.
+branch="$(git branch --show-current)"
+[[ -n "$branch" ]] || { echo "fidfab-pr-label: HEAD is detached, cannot tell which pull request to $1" >&2; exit 1; }
+# A rewrite that left HEAD on another branch (the one the run started from) would have gh read
+# that branch's pull request: fail as well. The branch is the second line of what
+# `fidfab-history-tree record` wrote before the rewrite, and its verify fails the same way.
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+recorded="$(sed -n 2p .fidfab/reviews/history-tree 2>/dev/null || true)"
+[[ "$1" == add || -z "$recorded" || "$recorded" == "$branch" ]] ||
+  { echo "fidfab-pr-label: HEAD is on $branch, the history rewrite was recorded on $recorded: cannot tell which pull request to $1" >&2; exit 1; }
+err="$(mktemp)"; trap 'rm -f "$err"' EXIT
+# Each stage runs once, and nothing comes back to a label that GitHub's 502 or timeout left as
+# it was: three tries, 10 s apart. Each reads the labels afresh, so a change that went through
+# unanswered is not asked for again (GitHub's DELETE of a label that is gone fails).
+for try in 1 2 3; do
+  (( try == 1 )) || { echo "fidfab-pr-label: trying again in 10 s" >&2; sleep 10; }
+  if ! pr="$(gh pr view "$branch" --json number,labels 2>"$err")"; then
+    # Only gh's own "not found" means there is no pull request, as in fidfab-pr-status.
+    if grep -qF 'no pull requests found for branch' "$err"; then
+      echo "No pull request for branch $branch: no label to $1"
+      exit 0
+    fi
+    echo "fidfab-pr-label: cannot read the pull request for $branch:" >&2
+    cat "$err" >&2
+    continue
+  fi
+  number="$(jq -r .number <<<"$pr")"
+  # The label as the pull request has it, empty when it has not: GitHub tells labels apart
+  # without regard to case, so a repository's Steward-In-Progress is this one.
+  on="$(jq -r --arg l "$label" '[.labels[]?.name | select(ascii_downcase == $l)][0] // empty' <<<"$pr")"
+
+  if [[ "$1" == add ]]; then
+    [[ -z "$on" ]] || { echo "PR #$number already has the label $on"; exit 0; }
+    # A label GitHub creates on the fly, when one is added that the repository lacks, is grey
+    # and has no description (what its REST API is known to do; not probed). Created here
+    # first, it says what it means. Mostly it exists and this fails, which is fine. A create
+    # that failed otherwise (a 502, a token that may not create labels) is tried again: the
+    # add would create the label grey, and no later run describes a label that is on.
+    # Whether it exists is asked by its name, which GitHub answers without regard to case and
+    # with a 404 when it does not (`gh label list --search` ranks any word of the query, in
+    # names and descriptions, and returns 30).
+    if ! gh label create "$label" --color FBCA04 \
+      --description "fidfab is still at work on this pull request: it pushes to the branch and rewrites its history" \
+      >/dev/null 2>"$err"; then
+      gh api "repos/{owner}/{repo}/labels/$label" >/dev/null 2>&1 ||
+        { echo "fidfab-pr-label: cannot create the label $label:" >&2; cat "$err" >&2; continue; }
+    fi
+    gh api --method POST "repos/{owner}/{repo}/issues/$number/labels" -f "labels[]=$label" >/dev/null || continue
+    echo "PR #$number labelled $label"
+  else
+    [[ -n "$on" ]] || { echo "PR #$number does not have the label $label"; exit 0; }
+    gh api --method DELETE "repos/{owner}/{repo}/issues/$number/labels/$on" >/dev/null || continue
+    echo "PR #$number no longer labelled $on"
+  fi
+  exit 0
+done
+echo "fidfab-pr-label: GitHub failed three times; the label is left as it was" >&2
+exit 1
