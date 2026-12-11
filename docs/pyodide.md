@@ -172,8 +172,17 @@ An input on the Emscripten filesystem or in a mapping exists only on the
 driver and is read there. So is each level just written, from which the write
 downsamples the next one that `to_multiscales` generated. Levels written as
 given, such as those of a pyramid read from a URL and copied, are read from
-their URL on the workers. Each block crosses to a worker and back, so one
-worker is slower than the driver alone; the gain starts at two.
+their URL on the workers.
+
+Each block crosses to a worker and back, so a pool is not faster for every
+write. One worker is slower than the driver alone, and a write with a single
+block to compute gains nothing from any number of them. Beyond that the gain
+depends on the workload. Downsampling gains from the blocks computed at once.
+Reads of a URL input gain when the server takes tens of milliseconds or more
+to answer, as a remote one does, because the workers wait on several requests
+at once; a server that answers at once, on the same machine for instance, is
+read faster by the driver, and `ngff_zarr.config.pyodide_pool = False` leaves
+the whole write to it.
 
 ## Downsampling in a browser
 
