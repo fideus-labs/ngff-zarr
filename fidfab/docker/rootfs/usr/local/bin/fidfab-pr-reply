@@ -1,0 +1,515 @@
+#!/usr/bin/env bash
+# fidfab-pr-reply — show or post the PR steward's proposed review-thread replies.
+#
+# Usage: fidfab-pr-reply --preview   print for the human: the replies, the commits held back and
+#                                    the diff approving makes, what the branch holds regardless,
+#                                    and why approving would fail (including a failing dry-run push)
+#        fidfab-pr-reply             put the held commits on the branch and push, then resolve
+#                                    threads and post the replies; a push origin refuses holds
+#                                    the commits again and posts nothing
+#
+# Exit status: 0 posted; 3 refused, as the preview says why (the problems it flags, held commits
+# that cannot be put back, a push that fails), having pushed and posted nothing; anything else
+# failed. The publish node routes 3 back to the preview rather than fail: Fabro ends a run at a
+# node's third failure with the same error (its stderr), whatever edge the failure has, and a
+# human may approve, be refused and approve again more often than that. A failure the preview
+# does not explain (a reply GitHub rejects, a push origin then does not show) fails the node.
+#
+# The steward writes its replies to .fidfab/reviews/steward-replies.json:
+#   [{"thread": "<review thread id>", "body": "<reply>", "resolve": true | false}, ...]
+# A draft or revise stage that failed leaves .fidfab/reviews/steward-unfinished (its failure edge
+# leads through a node that writes it): replies older than that may describe work it never did.
+# Only threads in .fidfab/reviews/pr-threads.json (the listing fidfab-pr-status produced and
+# the human screened) are accepted. Each entry is removed once its reply is posted, so a retry
+# after a failed reply does not repeat the replies already posted, and a thread that already
+# has the same reply of ours since the listing gets it no second time, nor a resolution over
+# the comments after it. A thread with any other comment since the listing (one the steward has
+# not read) gets neither: its entry is removed, and the next listing shows the thread with that
+# comment; resolved, the thread is in no listing, so the entry stays and the helper stops. Each
+# step stops it when it fails (push, resolve, reply), and a reply it could not post, nor finds in
+# the thread after the failure, takes back its thread's resolution, unless the thread was
+# resolved before it ran (such a thread is not resolved again); so does a resolution that
+# failed, unless a read finds that it took, which the reply follows. A reply that does not
+# resolve its thread reopens it first if it is resolved (a run whose taking back failed, and
+# whose fix a rebase then dropped), so the reviewer sees it.
+#
+# The steward takes its commits off the branch before its stage ends (fidfab-pr-commits hold),
+# into .fidfab/reviews/steward-commits.bundle: Fabro pushes the branch to the pull request
+# after every stage, so a commit left on it is there, and CI runs on it, before a human has
+# seen it. The preview shows the held commits from the bundle. What it shows as changed on the
+# branch since the threads were listed (.fidfab/reviews/pr-head, the head fidfab-pr-status
+# read) was not held and is on the pull request, approved or not: the work of a stage that did
+# not hold, or approved commits of a publish that failed after it had put them back. That
+# record lies in the sandbox the agent can write to, and the agent holds the run's token: the
+# list shows what an agent forgot to hold, not what one set out to hide.
+#
+# With steward_gate=false nobody screens or approves, and the steward runs this itself
+# (prompts/pr-steward.md) with its commits on the branch, none held: there too a thread is
+# resolved and answered only after the push, and a push origin refuses leaves them where they are.
+set -euo pipefail
+# Every path here is relative to the checkout's top level, and the ungated steward runs this
+# from its own shell, which may be in a subdirectory: elsewhere it would find no replies and
+# post nothing, and a restore would unpack .fidfab/ there.
+top="$(git rev-parse --show-toplevel)"
+cd "$top"
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+[[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
+lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
+out=.fidfab/reviews
+replies="$out/steward-replies.json"
+threads="$out/pr-threads.json"
+held="$out/steward-commits.bundle"
+# The tip of the commits whose approval failed (origin refused their push, or they could not be put
+# back on the branch), then the message: for the preview.
+refused="$out/steward-push-refused"
+# fidfab-pr-status treats a thread whose last comment is ours and carries this as answered.
+marker='<!-- fidfab-steward -->'
+# The commits go to this branch on origin, where Fabro pushes it and the hold reads it: named in
+# the push, so no push configuration (branch.<name>.pushRemote, remote.pushDefault) sends them
+# elsewhere while the replies go to the pull request's threads.
+branch="$(git branch --show-current)"
+github="refs/remotes/origin/$branch"
+# What GitHub has of the branch: Fabro's pushes do not move origin/<branch> in the sandbox.
+fetch() { git fetch -q origin "+refs/heads/$branch:$github" 2>&1; }
+
+# Print why the replies cannot be posted; nothing when they can (or there are none).
+problems() {
+  # The threads are those of the pull request of the branch fidfab-pr-status read (pr-head's
+  # second line). A fork is a new run on a branch of its own: what it pushes is not on that pull
+  # request, whose threads the replies would resolve all the same. A pr-head an older image wrote
+  # has no second line; the run's branch then stands in (run.env, which a fork restores from the
+  # run it forked).
+  local listed_on
+  listed_on="$(sed -n 2p "$out/pr-head" 2>/dev/null || true)"
+  listed_on="${listed_on:-${FIDFAB_BRANCH:-}}"
+  if [[ -z "$branch" ]]; then
+    echo "HEAD is detached: there is no branch to push to the pull request; type that the steward is to check out ${listed_on:-the branch of the run} again"
+  elif [[ -z "$listed_on" ]]; then
+    echo "which branch the threads were listed for is not recorded ($out/pr-head has none, and .fidfab/run.env names no branch): stop the run and finish the pull request yourself"
+  elif [[ "$listed_on" != "$branch" ]]; then
+    echo "the threads were listed for the pull request of $listed_on, and this checkout is on $branch (a fork?): what it pushes would not reach that pull request. Neither approving nor typed feedback changes that: stop the run and finish the pull request yourself ($held holds the commits, $replies the replies)"
+  fi
+  # The push goes where origin's push URLs say, the hold and the preview read the branch from its
+  # fetch URL: where those differ, approving would send the commits elsewhere too, before the
+  # check after the push could stop the replies.
+  if [[ "$(git remote get-url --push --all origin 2>&1)" != "$(git remote get-url origin 2>&1)" ]]; then
+    echo "origin pushes to other URLs than the one it fetches from (remote.origin.pushurl, url.<base>.pushInsteadOf or a second remote.origin.url; \`git remote get-url --push --all origin\` lists them): type that the steward is to remove that configuration"
+  fi
+  [[ -f "$replies" ]] || return 0
+  # Typed feedback asks for a revision of these replies: ones older than it are the revision's
+  # predecessors, left by a revise stage that failed before it wrote its own, and may describe
+  # commits it has since changed.
+  if [[ -f "$out/steward-feedback.md" && "$out/steward-feedback.md" -nt "$replies" ]]; then
+    echo "the replies were written before your last feedback, which no revision has answered yet (the revise stage failed or wrote none): type the feedback again for the steward to revise"
+  elif [[ -f "$out/steward-unfinished" && ! "$replies" -nt "$out/steward-unfinished" ]]; then
+    echo "the stage that wrote the replies failed afterwards, so they may describe changes it did not finish: type what the steward is to finish or check, and it revises them"
+  fi
+  [[ -f "$threads" ]] || { echo "no screened thread listing ($threads)"; return 0; }
+  jq -r --slurpfile t "$threads" '
+    if type != "array" then "the replies file is not a JSON array"
+    else to_entries[] | .key as $i | .value
+      | if type != "object" or (.thread | type) != "string" or (.body | type) != "string" or .body == ""
+        then "entry \($i + 1): needs a string \"thread\" and a non-empty string \"body\""
+        elif (.thread | IN($t[0][].id)) | not
+        then "entry \($i + 1): thread \(.thread) is not in the screened listing"
+        elif (.body | length) > 20000
+        then "entry \($i + 1): the reply is longer than 20000 characters, more than the preview shows"
+        else empty end
+    end' "$replies" 2>&1 || echo "the replies file is not valid JSON"
+}
+
+quote() { jq -Rrs -L "$lib" --argjson max "$1" 'include "quote"; quote($max)'; }
+
+# The held commits up to $1, oldest first, as the restore puts them back: the bundle's, above the
+# commit it requires (where the hold left the branch; gitformat-bundle(5)), that HEAD lacks.
+held_commits() { git rev-list --reverse "$1" --not HEAD "${below[@]}"; }
+
+# The tree the branch has once the held commits up to $1 are put back on HEAD, as the restore puts
+# them back (one merge each in git's object store, as a cherry-pick makes it, renames followed);
+# where one does not apply, why, and status 1; status 2 where git could not tell (the restore will).
+# The work tree is untouched.
+replay() {
+  local tree c out rc
+  tree="$(git rev-parse 'HEAD^{tree}')"
+  for c in $(held_commits "$1"); do
+    out="$(git merge-tree --write-tree --merge-base="$c^" "$tree" "$c" 2>&1)" && rc=0 || rc=$?
+    case "$rc" in
+      0) tree="${out%%$'\n'*}" ;;
+      1) echo "the held commits do not apply to the branch as it is now: \"$(git log -1 --format=%s "$c")\" conflicts with a change made on it after the hold; type that the steward is to put them back by hand (\`fidfab-pr-commits restore\` says how)"
+         return 1 ;;
+      *) return 2 ;;
+    esac
+  done
+  echo "$tree"
+}
+
+# The commits' messages and file list, and the diff approving makes on the branch, as the preview
+# shows them: in full, or approving is refused, since it publishes all of them.
+held_log() { git log --stat --format='%B' "$tip" --not HEAD "${below[@]}"; }
+too_long() {
+  local n
+  n="$(held_log | jq -Rs length)"
+  (( n <= 20000 )) || echo "the held commits' messages and file list are $n characters, more than the 20000 the preview shows: type that the steward is to hold fewer commits at a time and leave the rest for a later round"
+  [[ -n "$after" ]] || return 0
+  n="$(git diff HEAD "$after" | jq -Rs length)"
+  (( n <= 60000 )) || echo "the diff approving makes is $n characters, more than the 60000 the preview shows: type that the steward is to hold less at a time and leave the rest for a later round"
+}
+
+p="$(problems)"
+# The held commits are read from the bundle, and approving fails where it cannot be read.
+tip="" below=() after="" tried="" rc=0 unread=""
+if [[ -f "$held" ]]; then
+  if err="$(git fetch -q "$held" HEAD 2>&1)"; then
+    tip="$(git rev-parse FETCH_HEAD)"
+    mapfile -t below < <(sed -n '/^$/q; s/^-\([0-9a-f]\{40,\}\).*/\1/p' "$held")
+  else unread="the held commits cannot be read ($held): $err"; fi
+fi
+# Approving puts them back first, and refuses commits that no longer apply (a change made after
+# the hold went with a checkpoint): the preview says so too. Where they apply, the diff it shows is
+# the one approving makes on the branch, which is not their own where the branch has moved a file
+# they change since.
+if [[ -n "$tip" ]]; then
+  tried="$(replay "$tip")" && rc=0 || rc=$?
+  [[ "$rc" != 0 ]] || after="$tried"
+  big="$(too_long)"
+  p+="${big:+${p:+$'\n'}$big}"
+fi
+
+# Prints "<resolved> <ours>": whether $thread is resolved on GitHub now (true or false), and
+# where $body by us is among the comments published after the thread's last one in the listing
+# ($since), in the order they were published: last, earlier (newer comments follow it), or, when
+# it is not there, newer (comments not ours, without our marker, were published since the
+# listing) or none. Published, as fidfab-pr-status orders them: a comment of a pending review
+# keeps the time it was drafted as its createdAt, and nobody saw it before the review was
+# submitted. GitHub may take a reply whose answer never reaches gh, and a reviewer may answer it
+# before the thread is read again, so not only the last comment counts; an older reply of the
+# same text, from before the listing, does not. Fails when the thread cannot be read. Another
+# reply of ours to such a thread is posted. Line ends and surrounding white space do not count,
+# in case GitHub normalises them.
+# shortcut: the latest 100 comments; with more than that since the listing, all it reads are newer,
+# which hold the reply back unless every one of them is ours.
+look() {
+  gh api graphql -f query='query($t:ID!){ node(id:$t){ ... on PullRequestReviewThread { isResolved comments(last:100){ nodes { viewerDidAuthor body publishedAt } } } } }' \
+    -f t="$thread" | jq -r --arg b "$body" --arg since "$since" --arg m "$marker" 'def norm: gsub("\r"; "") | sub("^\\s+"; "") | sub("\\s+$"; "");
+      .data.node as $n | ([$n.comments.nodes[] | select(.publishedAt > $since)] | sort_by(.publishedAt)) as $new
+      | ([$new[] | .viewerDidAuthor and ((.body | norm) == ($b | norm))] | rindex(true)) as $i
+      | "\($n.isResolved == true) \(if $i == ($new | length) - 1 then "last" elif $i != null then "earlier"
+          elif any($new[]; (.viewerDidAuthor and (.body | contains($m))) | not) then "newer" else "none" end)"'
+}
+
+# Reads $thread again into $again, as look does, up to three times, 10 s apart, as in
+# fidfab-pr-label: a read that fails is not taken for an answer. Fails when all three do.
+look_again() {
+  local try
+  for try in 1 2 3; do
+    (( try == 1 )) || { echo "fidfab-pr-reply: reading thread $thread again in 10 s" >&2; sleep 10; }
+    if again="$(look)"; then return 0; fi
+  done
+  again=""
+  return 1
+}
+
+unresolve() {
+  gh api graphql -f query='mutation($t:ID!){ unresolveReviewThread(input:{threadId:$t}){ thread { isResolved } } }' \
+    -f t="$thread" >/dev/null
+}
+
+# Takes the first reply out of the file, and says in the steward log what became of it.
+# A file that cannot be rewritten ends the helper: kept, that reply would come first again.
+next_reply() {
+  { jq '.[1:]' "$replies" > "$replies.tmp" && mv "$replies.tmp" "$replies"; } \
+    || { echo "fidfab-pr-reply: could not take the reply to $thread out of $replies" >&2; exit 1; }
+  echo "- $1" | tee -a "$out/steward-log.md"
+}
+
+if [[ "${1:-}" == --preview ]]; then
+  # Approving refuses these in the restore, which keeps its message for the preview after.
+  p+="${unread:+${p:+$'\n'}$unread}"
+  [[ "$rc" != 1 ]] || p+="${p:+$'\n'}$tried"
+  # The restore refuses to overwrite a file git does not track (one generated again where a held
+  # commit tracks it): named here, before the approval, from the files the commits add. The
+  # restore still checks, since the work tree can change after the preview.
+  # By the index: a directory of tracked files the commits replace with a file is not in the way,
+  # an untracked or ignored file in it is, and so is a file where they add a directory (a for a/b).
+  if [[ -n "$after" ]]; then
+    in_way=""
+    declare -A named=()
+    # NUL-separated to the end, so a name with a newline in it is one name; escaped for display.
+    untracked() { git --literal-pathspecs ls-files -z --others -- "$1"; }
+    while IFS= read -r -d '' f; do
+      while IFS= read -r -d '' u; do
+        [[ -n "${named[$u]:-}" ]] || { named[$u]=1; in_way+=$'\n'"  ${u//[[:cntrl:]]/?}"; }
+      done < <(untracked "$f"
+        d="$f"; while [[ "$d" == */* ]]; do d="${d%/*}"
+          [[ -d "$d" && ! -L "$d" ]] || untracked "$d"; done)
+    done < <(git diff -z --name-only --no-renames --diff-filter=A HEAD "$after")
+    [[ -z "$in_way" ]] || p+="${p:+$'\n'}putting the held commits back would overwrite these files, which git does not track here: move them out of the checkout (or type that the steward is to)$in_way"
+  fi
+  # Approving pushes first, so a push that already fails a dry run (no credentials, the branch
+  # moved on GitHub) must show here, not only as a failed publish the human never sees.
+  # GitHub's receive hooks (branch protection) run only on the real push. --no-verify: a dry run
+  # still runs the local pre-push hook, which may upload (Git LFS) before the human approves.
+  if [[ -n "$branch" ]] && ! err="$(git push --dry-run --no-verify origin "HEAD:refs/heads/$branch" 2>&1)"; then
+    p+="${p:+$'\n'}git push fails: $err"
+  fi
+  if [[ -n "$p" ]]; then
+    printf 'NOT POSTABLE: approving now fails without posting anything. Type what to fix:\n%s\n\n' "$p" | quote 4000
+    echo
+  fi
+  # Shown while the commits held, or on the branch, are still the ones refused: changed by a revise
+  # stage, they have other hashes.
+  if [[ -f "$refused" ]] && was="$(head -n1 "$refused")" && [[ -n "$was" ]] &&
+    { [[ "$was" == "$tip" ]] || git merge-base --is-ancestor "$was" HEAD 2>/dev/null; }; then
+    echo "THE LAST APPROVAL FAILED, and no reply was posted. Where origin refused what these commits"
+    echo "contain (a secret, a workflow file, a branch rule), approving again fails the same way: type"
+    echo "what the steward is to change. Why it failed:"
+    tail -n +2 "$refused" | quote 4000
+    # The hold that drafted them put them in .fidfab/, which fidfab-state saves to origin as a note
+    # after every stage, where push protection does not look: a refusal for a secret comes too late.
+    run="$(git log --format='%(trailers:key=Fabro-Run,valueonly)' HEAD 2>/dev/null | grep -m1 -E '^[0-9A-Za-z]+$' || true)"
+    echo "If it refused a secret: these commits are on origin already, in the run's git notes"
+    echo "(refs/notes/fidfab/${run:-<run id>}), which push protection does not scan. Rotate the secret, and"
+    echo "once the run is over delete the notes: git push origin --delete refs/notes/fidfab/${run:-<run id>}"
+    echo "(and those of the run this one forked from, if it held them, under its own run ID)"
+    echo
+  fi
+  if [[ ! -f "$replies" ]]; then
+    echo "No replies proposed."
+  elif jq -e 'type == "array"' "$replies" >/dev/null 2>&1; then
+    t_file="$threads"; [[ -f "$t_file" ]] || t_file=/dev/null
+    jq -r -L "$lib" --slurpfile t "$t_file" 'include "quote";
+      ($t[0] // [] | map({key: .id, value: .}) | from_entries) as $by
+      | to_entries[] | .key as $i | .value | ($by[.thread | tostring] // {}) as $th
+      | "--- Reply \($i + 1)  thread \(.thread | tostring | inert)  \($th.path // "?" | inert):\($th.line // "?")"
+        + "  to @\($th.to // "?")  resolve: \(if .resolve == true then "yes" else "no" end)",
+        "", (.body | tostring | quote(20000)), ""' "$replies"
+  fi
+  echo
+  # A bundle whose commits are in HEAD (a hold cut short after writing it, or an agent that reset
+  # back to its commits) has nothing to put back, as the restore finds.
+  if [[ -n "$tip" && -z "$(held_commits "$tip")" ]]; then
+    echo "The commits in $held are on the branch already: approving puts nothing back, and"
+    echo "Fabro's checkpoints push them to the pull request, approved or not."
+  elif [[ -n "$tip" ]]; then
+    echo "Commits held back, not on the pull request (put on the branch and pushed when you approve):"
+    echo
+    # Without their hashes, which are not the ones they get on the branch; the whole message, which
+    # approving publishes with them.
+    held_log | quote 20000
+    echo
+    if [[ -n "$after" ]]; then
+      echo "Diff, what approving changes on the branch:"
+      echo
+      git diff HEAD "$after" | quote 60000
+    else
+      echo "Diff of the held commits themselves (they cannot be put on the branch as it is):"
+      echo
+      git diff "${below[0]:-HEAD}...$tip" | quote 60000
+    fi
+  elif [[ ! -f "$held" ]]; then
+    echo "No commits held back."
+  fi
+  # Not from @{u}: Fabro's pushes do not move it in the sandbox, so it calls pushed commits unpushed.
+  listed="$(head -n1 "$out/pr-head" 2>/dev/null || true)"
+  if [[ -z "$listed" ]] || ! git cat-file -e "$listed^{commit}" 2>/dev/null; then
+    echo
+    echo "Whether the branch changed since the threads were listed cannot be told: the head of that"
+    echo "status check ($out/pr-head) is not in this checkout. What a stage left on the branch is on the"
+    echo "pull request, approved or not."
+  # By the commits that change files, the empty checkpoints left out: a commit and its revert
+  # change nothing together, and are on the pull request's history all the same.
+  elif [[ -n "$(git rev-list -n 1 "$listed..HEAD" -- .)" ]] || ! git diff --quiet "$listed" HEAD; then
+    echo
+    echo "ALREADY ON THE BRANCH, not held back: changed since the threads were listed (${listed:0:9})."
+    echo "Fabro pushes the branch to the pull request after every stage, so this is published whether"
+    echo "you approve or not, and typed feedback does not take it back; ask for a commit that reverts it:"
+    echo
+    git log --stat --format='%h %s' "$listed..HEAD" -- . | quote 20000
+    echo
+    if git diff --quiet "$listed" HEAD; then
+      echo "Diff: none, together these commits change nothing; each of them is in the pull request's history."
+    else
+      echo "Diff:"
+      echo
+      git diff "$listed" HEAD | quote 60000
+    fi
+    # A push of Fabro's that failed only warns: its next checkpoint pushes again.
+    if ! err="$(fetch)"; then
+      echo
+      echo "Whether GitHub has all of it is not confirmed: git fetch failed. What it lacks goes up with"
+      echo "Fabro's next push, approved or not:"
+      quote 4000 <<<"$err"
+    elif unpushed="$(git log --format='%h %s' "$listed..HEAD" "^$github" -- .)" && [[ -n "$unpushed" ]]; then
+      echo
+      echo "Of these, GitHub does not have the following yet (a push of Fabro's failed). Fabro's next"
+      echo "push publishes them, approved or not, and approving pushes them too:"
+      quote 20000 <<<"$unpushed"
+    fi
+  fi
+  # But for Fabro's hook context files, which the checkpoints leave out (workflow.toml).
+  changes="$(git status --short --untracked-files=normal -- . ':(exclude,glob).fabro-hook-context-*.json')"
+  if [[ -n "$changes" ]]; then
+    echo
+    echo "Uncommitted changes (not held back: this stage's checkpoint commits and pushes them):"
+    quote 4000 <<<"$changes"
+  fi
+  exit 0
+fi
+
+if [[ -n "$p" ]]; then
+  printf 'fidfab-pr-reply: refusing to post anything:\n%s\n' "$p" >&2
+  exit 3
+fi
+# Replies describe the new commits, so those go up first: the held ones back on the branch, then
+# the push. A restore that fails (the commits no longer apply, or would overwrite a file git does
+# not track) ends the stage with them still held and nothing pushed, and the preview says why. A
+# bundle that cannot be read has no tip to record; the restore's message is kept all the same.
+# The ungated steward holds nothing: its commits are on the branch, and stay there when the push
+# fails, for it to change.
+was_held=""; [[ ! -f "$held" ]] || was_held=1
+if ! said="$(fidfab-pr-commits restore 2>&1)"; then
+  tip="$(git bundle list-heads "$held" 2>/dev/null | awk '$2 == "HEAD" { print $1; exit }' || true)"
+  printf '%s\n%s\n' "$tip" "$said" > "$refused"
+  printf 'fidfab-pr-reply: the held commits are not put back, nothing pushed or posted:\n%s\n' "$said" >&2
+  exit 3
+fi
+printf '%s\n' "$said"
+# A push origin refuses, which the preview's dry run does not foresee (GitHub's receive hooks: push
+# protection for a secret, a workflow file the token may not change, a branch rule), would leave
+# the approved commits on the branch: the stage's checkpoint would push them without their
+# replies, or fail as well, and a revise stage could no longer change them. So they are held
+# again, and git's message is kept for the preview until a push goes through. A push whose answer
+# was lost after origin took it (the connection dropped) fails too: where a fetch shows GitHub has
+# the commits, they are not held, which would give them new hashes beside the ones it has.
+if ! err="$(git push origin "HEAD:refs/heads/$branch" 2>&1)" &&
+  ! { fetch >/dev/null && git merge-base --is-ancestor HEAD "$github"; }; then
+  printf '%s\n%s\n' "$(git rev-parse HEAD)" "$err" > "$refused"
+  [[ -z "$was_held" ]] || fidfab-pr-commits hold >&2 \
+    || echo "fidfab-pr-reply: the commits could not be held again, and stay on the branch" >&2
+  printf 'fidfab-pr-reply: the push failed: nothing was resolved or replied to:\n%s\n' "$err" >&2
+  exit 3
+fi
+echo "$err" >&2
+rm -f "$refused"
+# Replies only once GitHub has the commits, where the hold and the preview read the branch, by a
+# fetch: a push that succeeded is not yet a branch origin shows (problems() saw to where it went).
+# Another push may have moved the branch on from ours since: it must contain what we pushed.
+if ! err="$(fetch)" || ! git merge-base --is-ancestor HEAD "$github"; then
+  printf 'fidfab-pr-reply: origin does not show %s at %s after the push: no reply posted\n%s\n' \
+    "$branch" "$(git rev-parse --short HEAD)" "$err" >&2
+  exit 1
+fi
+[[ -f "$replies" ]] || { echo "No replies to post."; exit 0; }
+printf '\n## %s fidfab-pr-reply\n\n' "$(date -u +%FT%TZ)" >> "$out/steward-log.md"
+while [[ "$(jq length "$replies")" -gt 0 ]]; do
+  thread="$(jq -r '.[0].thread' "$replies")"
+  resolve="$(jq '.[0].resolve == true' "$replies")"
+  body="$(jq -r '.[0].body' "$replies")"$'\n\n'"$marker"
+  since="$(jq -r --arg t "$thread" 'first(.[] | select(.id == $t) | .last // empty)' "$threads")"
+  # A comment made since the listing was neither screened nor read by the steward, and this
+  # reply does not answer it: resolved over it, or answered and so marked as ours, the thread
+  # would drop out of the next listing with that comment unread. Left as it is, it is listed
+  # again while it is open, for a new reply (and, gated, a new approval). Without the time of
+  # the listed last comment (pr-threads.json from an older fidfab-pr-status, which a fork
+  # restores) every comment would count as made since: that listing is not trusted either.
+  kept="neither posted nor resolved"
+  if [[ -z "$since" ]]; then
+    next_reply "held back the reply to $thread, $kept: the listing does not say when the thread's last comment was made (an older fidfab-pr-status wrote it); the next listing shows it while it is open"
+    continue
+  fi
+  seen="$(look)" \
+    || { echo "fidfab-pr-reply: could not read thread $thread: it was neither resolved nor replied to" >&2; exit 1; }
+  if [[ "$seen" == *" newer" ]]; then
+    # Resolved over them (by someone since the listing, or by a run that could not take its
+    # resolution back), the thread drops out of the next listing: keep the reply and say so.
+    if [[ "${seen% *}" == true ]]; then
+      echo "fidfab-pr-reply: thread $thread has comments made since the listing: its reply was not posted, and it was resolved before, and is left so" >&2
+      exit 1
+    fi
+    next_reply "held back the reply to $thread, $kept: the thread has comments made since the listing; the next listing shows it while it is open"
+    continue
+  fi
+  # A reply that does not resolve leaves its thread to the reviewer, but a thread resolved
+  # already (by a run whose taking back failed, whose fix a rebase then dropped, or by someone
+  # since the listing) would drop out of every listing with that reply: reopen it first, and
+  # stop before the reply when that fails.
+  if [[ "$resolve" != true && "${seen% *}" == true ]]; then
+    if ! unresolve; then
+      echo "fidfab-pr-reply: could not reopen thread $thread: its reply was not posted, and it stays resolved, since reopening it failed" >&2
+      exit 1
+    fi
+    echo "fidfab-pr-reply: reopened thread $thread, which was resolved, for a reply that does not resolve it" >&2
+    seen="false ${seen#* }"
+  fi
+  # Resolve first: it is idempotent, so only the reply itself must not be repeated on a retry.
+  # A thread resolved already (by someone since the listing, or by a run whose taking back
+  # failed) is not resolved again: a token that may reply but not resolve would fail there.
+  # Nor is one that has this reply followed by newer comments (an earlier run posted it): those
+  # are left open for the steward, who has not read them.
+  # gh prints GitHub's answer on stdout, and only there an error's type (FORBIDDEN for a token
+  # that may not resolve threads), by which the ungated steward tells a refusal from an error
+  # that may pass: on a failure it goes to stderr, beside gh's message.
+  if [[ "$resolve" == true && "${seen% *}" != true && "${seen#* }" != earlier ]] && ! answer="$(gh api graphql -f t="$thread" \
+    -f query='mutation($t:ID!){ resolveReviewThread(input:{threadId:$t}){ thread { isResolved } } }')"; then
+    [[ -z "$answer" ]] || printf '%s\n' "${answer:0:2000}" >&2
+    # GitHub may resolve a thread whose answer never reaches gh, and resolved and unanswered it
+    # would drop out of the next listing. Read it again: resolved now, the resolution took and
+    # the reply follows; not resolved, the resolution did not; not readable, take back whatever
+    # may have been made.
+    why=""
+    if look_again; then
+      [[ "${again% *}" != true ]] || why=taken
+    elif ! unresolve; then
+      why=", and it may stay resolved, since taking its resolution back failed too"
+    fi
+    if [[ "$why" != taken ]]; then
+      echo "fidfab-pr-reply: could not resolve thread $thread: its reply was not posted$why" >&2
+      exit 1
+    fi
+    echo "fidfab-pr-reply: thread $thread is resolved, though GitHub's answer to resolving it was lost" >&2
+    # Comments not ours made since the first read would drop out of the next listing unread
+    # under this resolution, and the reply does not answer them: take it back (this run made it:
+    # a thread resolved before is not resolved again) and hold the reply back, as the first read
+    # would have.
+    if [[ "$again" == *" newer" ]]; then
+      if ! unresolve; then
+        echo "fidfab-pr-reply: thread $thread has comments made since the listing: its reply was not posted, and it stays resolved over them, since taking its resolution back failed" >&2
+        exit 1
+      fi
+      next_reply "held back the reply to $thread, not posted, and its resolution taken back: the thread has comments made since the listing; the next listing shows it while it is open"
+      continue
+    fi
+  fi
+  if [[ "$seen" == *" last" ]]; then
+    posted="(already in the thread, not posted again)"
+  elif [[ "$seen" == *" earlier" ]]; then
+    posted="(already in the thread, followed by newer comments: not posted again, nor resolved over them)"
+  elif ! posted="$(gh api graphql -f query='mutation($t:ID!,$b:String!){ addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t, body:$b}){ comment { url } } }' \
+    -f t="$thread" -f b="$body" --jq '.data.addPullRequestReviewThreadReply.comment.url')"; then
+    # Whether GitHub took it decides what follows, so a read that fails is not taken for "not
+    # there": a resolution taken back from a thread that has the reply leaves it answered and
+    # open, which no later round works on.
+    look_again || true
+    if [[ "$again" == *" last" || "$again" == *" earlier" ]]; then
+      # GitHub took it and only the answer was lost: the reply is there, keep the resolution,
+      # also where a comment followed it at once, as it would when the answer had arrived.
+      posted="(in the thread, though GitHub's answer to posting it was lost)"
+    else
+      # Resolved and unanswered, the thread would drop out of the next listing with its reply
+      # unposted: take the resolution back, so a later round lists it again. Only one this run
+      # made: a thread resolved before it (by someone since the listing, or by a run whose
+      # taking back failed) is left so, and the message says it, as no later round lists it.
+      why=""
+      if [[ "${seen% *}" == true ]]; then
+        why=": it was resolved before, and is left so"
+      elif [[ "$resolve" == true ]]; then
+        why=": its resolution was taken back"
+        unresolve || why=": it stays resolved, since taking its resolution back failed too"
+      fi
+      echo "fidfab-pr-reply: could not post the reply to thread $thread$why" >&2
+      exit 1
+    fi
+  fi
+  next_reply "replied to $thread: $posted"
+done
+rm -f "$replies"

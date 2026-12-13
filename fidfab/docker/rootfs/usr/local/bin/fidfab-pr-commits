@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# fidfab-pr-commits — keep the PR steward's drafted commits off the pull request until a human
+# has approved them.
+#
+# Usage: fidfab-pr-commits hold      take the commits GitHub does not have off the branch and
+#                                    keep them in .fidfab/reviews/steward-commits.bundle
+#        fidfab-pr-commits restore   put the held commits back on the branch
+#
+# Fabro commits a checkpoint after every stage and pushes the branch, which is the pull
+# request's: what a stage leaves committed, or in the work tree, is on the pull request, and
+# CI runs on it, before the next stage starts. Nothing comes between an agent's stage and its
+# checkpoint, so the steward's draft and revise agents run `hold` as their last command
+# (partials/steward-replies.md). It takes every commit origin/<branch> lacks off the branch,
+# after a fetch: Fabro's pushes do not move that ref in the sandbox, and only what GitHub has
+# says which commits are new. A checkpoint Fabro could not push stays, with what lies below it,
+# and only the commits above the newest such one are held; so are they where the fetch fails.
+# The bundle lies in .fidfab/, out of
+# the checkpoints, and goes
+# to a fork with it (fidfab-state: in a git note on origin, which is as readable as the branch
+# but not part of the pull request, whose CI does not check it out).
+#
+# `restore` puts the held commits (the bundle's, above the commit the hold left the branch at)
+# back on the branch, which by then ends on the checkpoints of the stages between, so they get
+# new hashes: at the start of a draft or revise stage, for the agent to amend, add to or drop,
+# and in fidfab-pr-reply once a human approved. Where they no longer apply (a change made after
+# the hold went with a checkpoint), or would overwrite what git does not track, it puts nothing
+# back and says why.
+#
+# Not a mode of fidfab-pr-reply: in an image built before this helper, every argument of that
+# one but --preview posts and pushes.
+set -euo pipefail
+lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
+# An agent runs this from wherever its shell is; .fidfab/ lies at the top of the checkout.
+top="$(git rev-parse --show-toplevel)"
+cd "$top"
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+held=.fidfab/reviews/steward-commits.bundle
+# Beside a bundle the hold wrote without GitHub's answer (its fetch failed): the commits above the
+# newest checkpoint may be on GitHub already, where an approval pushed them and lost the answer
+# along with the fetch after it (fidfab-pr-reply). The restore asks GitHub first.
+unsure=.fidfab/reviews/steward-commits.unconfirmed
+die() { echo "fidfab-pr-commits: $*" >&2; exit 1; }
+# The commits' subjects, which the agent wrote, made inert as the preview shows them: the publish
+# prints this list in its stage's output.
+list() { git log --format='  %h %s' "$@" | jq -Rr -L "$lib" 'include "quote"; inert'; }
+
+case "${1:-}" in
+  hold)
+    branch="$(git branch --show-current)"
+    [[ -n "$branch" ]] || die "HEAD is detached, no branch to take commits off: nothing held"
+    # The checkpoint commits what the work tree holds, untracked files included (whatever
+    # status.showUntrackedFiles says), but for Fabro's hook context files (exclude_globs in
+    # each workflow.toml).
+    visible() { git status --porcelain --untracked-files=normal -- . ':(exclude,glob).fabro-hook-context-*.json'; }
+    dirty="$(visible)"
+    [[ -z "$dirty" ]] || die "the work tree has changes the stage's checkpoint would push; commit or remove them, then hold again:"$'\n'"$dirty"
+    remote="refs/remotes/origin/$branch"
+    # A fetch that fails (the network, for a moment) does not stop the hold: the checkpoint's push
+    # after it may get through. Then what the last fetch saw stands in for GitHub, if anything
+    # did: GitHub's branch only moves on, so a commit it had it still has.
+    unasked=""
+    git fetch -q origin "+refs/heads/$branch:$remote" 2>/dev/null || unasked=1
+    known="$(git rev-parse -q --verify "$remote^{commit}" || true)"
+    [[ -z "$known" ]] || git merge-base --is-ancestor "$known" HEAD ||
+      die "origin/$branch (${known:0:7}) is not in HEAD: a commit GitHub has was rewritten or pushed from elsewhere, nothing held"
+    # A checkpoint Fabro could not push is in that range too (a failed push only warns, and a later
+    # checkpoint pushes it again). Fabro's record and fidfab-state's note name it: the hold must not
+    # give it a new hash, nor show it to the human as a commit to approve. So the branch goes back
+    # to the newest such checkpoint, which Fabro pushes with what lies below it, and the commits
+    # above it are held: nothing but the agent commits during its stage. That holds without
+    # GitHub's answer too. A checkpoint has a Fabro-Run trailer and the subject
+    # fabro(<that run>): ...; the trailer alone is no sign, since the history rewrite keeps it on
+    # every logical commit (logical-commits.md). Nor are both: a drafted commit can be a
+    # cherry-pick of another run's checkpoint, or the stage's own checkpoint amended. Fabro commits
+    # a checkpoint as it is, author and committer date the one git took for it; a cherry-pick, an
+    # amend or a rebase keeps the author date of what it copies and has a committer date of its own.
+    base="$(git log --format='%H%x09%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x09%at%x09%ct%x09%s' "${known:+$known..}HEAD" |
+      awk -F '\t' '$2 != "" && $3 == $4 && index($5, "fabro(" $2 "): ") == 1 && !n++ { print $1 }')"
+    base="${base:-$known}"
+    [[ -n "$base" ]] ||
+      die "cannot fetch $branch from origin, and no checkpoint is on the branch: which commits are new is not known, nothing held"
+    if [[ -z "$(git rev-list -n 1 "$base..HEAD")" ]]; then
+      if [[ -f "$held" ]]; then echo "fidfab-pr-commits: no new commit; the commits held before stay held ($held)"
+      elif [[ -n "$unasked" ]]; then echo "fidfab-pr-commits: no commit to hold above the newest checkpoint (origin could not be fetched)"
+      elif [[ "$base" == "$known" ]]; then echo "fidfab-pr-commits: no commit to hold, the branch is what GitHub has"
+      else echo "fidfab-pr-commits: no commit to hold, the branch ends on a checkpoint Fabro has yet to push"; fi
+      exit 0
+    fi
+    # Never over an earlier hold: its commits are the ones a human saw and asked to have changed.
+    [[ ! -f "$held" ]] ||
+      die "commits are held already ($held): run \`fidfab-pr-commits restore\`, which puts them on the branch, then hold again (if it said they do not apply and you put them back by hand, remove $held as it said)"
+    [[ -z "$(git rev-list --merges "$base..HEAD")" ]] ||
+      die "a merge commit cannot be put back on the branch later; rebase it away, then hold again"
+    tip="$(git rev-parse HEAD)"
+    mkdir -p "$(dirname "$held")"
+    if [[ -n "$unasked" ]]; then : > "$unsure"; else rm -f "$unsure"; fi ||
+      die "cannot write $unsure: nothing held"
+    git bundle create -q "$held.tmp" "$base..HEAD" && mv "$held.tmp" "$held" || die "cannot write $held: nothing held"
+    # The branch back at what GitHub has (or at that checkpoint), by a checkout that refuses,
+    # before it changes anything, to lose an untracked or ignored file: a file GitHub has that the
+    # commits to hold took out of git (a local config they untracked and ignore), or one in its
+    # way (a local file where GitHub has a directory), is still in the work tree, which the status
+    # check above does not see.
+    # reset --hard, read-tree and reset --keep would overwrite it, and the restore then
+    # delete it. No hooks: a post-checkout hook's exit status would be the checkout's. A submodule
+    # a held commit moved (a pointer update) goes back with the branch, else the checkpoint, which
+    # commits what the work tree holds, would push its new commit; one with changes of its own the
+    # status check above refused.
+    if ! err="$(git -c core.hooksPath=/dev/null checkout -q --no-overwrite-ignore --recurse-submodules --no-track -B "$branch" "$base" 2>&1)"; then
+      rm -f "$held"
+      die "taking the commits off the branch would overwrite files git does not track (ones the commits to hold took out of git, or in their way); move them out of the checkout, then hold again:"$'\n'"$err"
+    fi
+    # Files that only the held commits' ignore rules kept out of git (a build directory they
+    # added to .gitignore) are untracked now, and the checkpoint would push them: undo the hold.
+    dirty="$(visible)"
+    if [[ -n "$dirty" ]]; then
+      git reset -q --hard --recurse-submodules "$tip" && rm -f "$held"
+      die "these files are ignored only by the commits to hold, so the stage's checkpoint would push them without those commits; delete them or move them out of the checkout (do not commit them), then hold again:"$'\n'"$dirty"
+    fi
+    echo "fidfab-pr-commits: held back, off the branch until a human approves them:"
+    list "$base..$tip"
+    if [[ -n "$unasked" ]]; then
+      echo "fidfab-pr-commits: origin could not be fetched, so these are the commits above the branch's newest checkpoint, where it is left:"
+      list -1 "$base"
+    elif [[ "$base" != "$known" ]]; then
+      echo "fidfab-pr-commits: left on the branch for Fabro's next push, which GitHub lacks yet (a push of Fabro's failed):"
+      list "$known..$base"
+    fi
+    ;;
+  restore)
+    # No bundle is no held commits only where .fidfab/ is here: a fork whose saved state could not
+    # be fetched (above) may have had some. run.env is the last file a restore of it writes, and a
+    # run's sandbox is on fabro/run/<id>, where fidfab-state restores.
+    [[ -f "$held" || -f .fidfab/run.env || ! "$(git branch --show-current)" =~ ^fabro/run/ ]] ||
+      die ".fidfab/ could not be restored from origin (a fork's saved state), so whether commits were held is not known; run this again, and if it fails again, change and commit nothing"
+    [[ -f "$held" ]] || { echo "fidfab-pr-commits: no held commits to put back"; exit 0; }
+    # Held without GitHub's answer: put back, they get new hashes, and an agent may rewrite them,
+    # so not before GitHub says it lacks them (its branch is in HEAD, which the hold left below them).
+    if [[ -f "$unsure" ]]; then
+      branch="$(git branch --show-current)"
+      [[ -n "$branch" ]] && git fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null ||
+        die "the commits were held while origin could not be fetched, and it still cannot be: GitHub may have them already (an approval whose push answer was lost). Nothing put back; run this again once origin can be fetched, and if it still fails, change and commit nothing"
+      git merge-base --is-ancestor "refs/remotes/origin/$branch" HEAD ||
+        die "the commits were held while origin could not be fetched, and GitHub now has commits this branch lacks, which may be the held ones (an approval whose push answer was lost) or a push from elsewhere. Nothing put back; change and commit nothing, and leave it to a person to compare \`git log HEAD..origin/$branch\` with the commits in $held and reconcile the branch by hand"
+    fi
+    # The bundle needs the commit the hold reset the branch to, which a fork has too.
+    git fetch -q "$held" HEAD || die "cannot read $held: the held commits are not put back; change and commit nothing, and leave the bundle to a person"
+    tip="$(git rev-parse FETCH_HEAD)" before="$(git rev-parse HEAD)" branch="$(git branch --show-current)"
+    # The held commits are the bundle's, above the commit it requires (the one the hold left the
+    # branch at; gitformat-bundle(5), its header's "-<id>" lines), not all HEAD lacks: on a branch
+    # rewritten since, that is also what the hold left on it, which the rewrite replaced.
+    mapfile -t below < <(sed -n '/^$/q; s/^-\([0-9a-f]\{40,\}\).*/\1/p' "$held")
+    # Each held commit is picked onto the branch as a cherry-pick picks it, author and message kept,
+    # but in git's object store (the merge fidfab-pr-reply's preview tries): the work tree moves
+    # once, to the last, so a commit that adds a file and one that takes it out of git again leave
+    # an ignored file of that name alone. None when a hold was cut short between writing the bundle
+    # and resetting the branch.
+    new="$before"
+    for c in $(git rev-list --reverse "$tip" --not HEAD "${below[@]}"); do
+      out="$(git merge-tree --write-tree --merge-base="$c^" "$new" "$c")" ||
+        die "the held commits do not apply to the branch as it is now; they stay in $held. To put them back by hand: \`git fetch $held HEAD && git cherry-pick --keep-redundant-commits HEAD..FETCH_HEAD${below[*]/#/ ^}\`, resolve each conflict and \`git cherry-pick --continue\`, then \`rm $held\`, which a later hold needs"
+      { IFS= read -r an; IFS= read -r ae; IFS= read -r ad; } < <(git log -1 --format='%an%n%ae%n%ad' --date=raw "$c")
+      new="$(git cat-file commit "$c" | sed '1,/^$/d' |
+        GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_AUTHOR_DATE="$ad" git commit-tree "${out%%$'\n'*}" -p "$new")"
+    done
+    # A checkout that refuses, before it changes anything, to overwrite an untracked or ignored file
+    # (one generated again where a held commit tracks it) or a submodule's own changes, and moves a
+    # submodule a held commit moved: else the next checkpoint would commit its old commit again.
+    to=(--detach); [[ -z "$branch" ]] || to=(--no-track -B "$branch")
+    if ! err="$(git -c core.hooksPath=/dev/null checkout -q --no-overwrite-ignore --recurse-submodules "${to[@]}" "$new" 2>&1)"; then
+      die "putting the held commits back would overwrite files git does not track here, or a submodule's own changes; they stay in $held. Move those out of the checkout, then restore again:"$'\n'"$err"
+    fi
+    rm -f "$held" "$unsure"
+    echo "fidfab-pr-commits: back on the branch, not on GitHub yet:"
+    list "$before..HEAD"
+    ;;
+  *) echo "usage: fidfab-pr-commits hold | restore" >&2; exit 2 ;;
+esac

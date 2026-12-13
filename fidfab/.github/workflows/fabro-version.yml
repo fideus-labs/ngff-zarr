@@ -1,0 +1,66 @@
+name: Fabro version
+
+# Each week: validate the workflows with the newest Fabro release, pre-releases included, and
+# when they pass propose it as the release CI is pinned to (.github/fabro-version). The steps
+# are scripts/fabro-version.sh's, which a fidfab run can change; this file it cannot.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate the workflows with the newest Fabro release
+    runs-on: ubuntu-latest
+    # Validation takes seconds. A release whose fabro waits on something would otherwise hold
+    # the runner for GitHub's default of six hours.
+    timeout-minutes: 15
+    outputs:
+      pin: ${{ steps.pin.outputs.pin }}
+    steps:
+      # A commit, not a tag that can be moved; and no token left in .git/config for the
+      # release's fabro, which needs none.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Pin the newest release
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/fabro-version.sh bump
+          echo "pin=$(cat .github/fabro-version)" >> "$GITHUB_OUTPUT"
+      # A step of its own: the release's fabro first runs here, once the runner has taken the
+      # pin step's output.
+      - name: Install it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fabro-version.sh install
+      - name: fabro validate
+        run: tests/validate-workflows.sh
+
+  propose:
+    name: Propose the release as CI's pin
+    needs: validate
+    runs-on: ubuntu-latest
+    # The one job whose token can write. It runs no Fabro: nobody has read the release yet.
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # A commit, not a tag that can be moved: this job's token can write.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Open a pull request if the pin moved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ needs.validate.outputs.pin }}
+          GIT_AUTHOR_NAME: "github-actions[bot]"
+          GIT_AUTHOR_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+          GIT_COMMITTER_NAME: "github-actions[bot]"
+          GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+        run: |
+          printf '%s\n' "$PIN" > .github/fabro-version
+          scripts/fabro-version.sh propose

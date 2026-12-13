@@ -25,3 +25,7 @@ wheels/
 *.egg
 .serena/
 .maestro/
+
+# fidfab run-time artifacts: the reviews and state of a Fabro run. Sandboxes also keep them
+# out through .git/info/exclude (fidfab-bootstrap).
+.fidfab/

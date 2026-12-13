@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# fidfab-review-loop — counts the passes of the review loop (review-loop.fabro) and says whether
+# another follows.
+#
+# Usage:
+#   fidfab-review-loop begin   # a pass starts: record the branch diff its reviews see
+#   fidfab-review-loop         # a pass has ended: another, or done
+#
+# A pass is the Codex, Claude and CodeRabbit reviews, each with its findings addressed. Another
+# pass follows when the branch diff (fidfab-diff, by its checksum) is no longer the one the pass
+# began with, unless five have run: a fix, or anything else a stage of the pass left in the
+# branch, is a change no review has seen. Findings decided not-an-issue or deferred change
+# nothing and start no pass. A pass whose start or end cannot be read counts as one that changed
+# the code: it is reviewed again, not waved through.
+#
+# Before another pass, the records of this one move to .fidfab/reviews-<n>/, the first number
+# without a folder: the next pass writes its own, no stage takes an old record for a new one,
+# and pull-request.md reports every pass. A loop entered again (a workflow that reviews several
+# versions) first moves the records the last one left the same way. When the loop ends,
+# .fidfab/reviews/review-loop.md says how many passes ran and whether the last still changed
+# the code.
+#
+# Without an argument it prints that, then a Fabro routing object (output_schema="routing"):
+# preferred_next_label `again` or `done`, and context.review_pass, the pass that starts or the
+# last that ran.
+set -euo pipefail
+
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+max=5
+reviews=.fidfab/reviews
+count=.fidfab/review-loop-pass    # the pass that is ending; absent during the first
+start=.fidfab/review-loop-start   # the checksum of the branch diff when the pass began
+mkdir -p "$reviews"
+# The checksum of the branch diff, with whole object names: git abbreviates them to a length
+# that follows the number of objects, so a fetch or a gc could change the text of an unchanged
+# diff. Fails when fidfab-diff does.
+checksum() { fidfab-diff --full-index | git hash-object --stdin; }
+records=(codex-review.md codex-review-response.md claude-review.md claude-review-response.md
+         coderabbit.md coderabbit-response.md)
+# keep: moves the records of a pass to the first .fidfab/reviews-<n>/ without a folder; prints n.
+# It runs in $(…), where errexit is off: a record it cannot move fails it, and the helper with it,
+# before the next pass could overwrite the record.
+keep() {
+  local n=1 f
+  while [[ -e ".fidfab/reviews-$n" ]]; do n=$((n + 1)); done
+  mkdir ".fidfab/reviews-$n" || return 1
+  for f in "${records[@]}"; do
+    if [[ -e "$reviews/$f" ]]; then mv "$reviews/$f" ".fidfab/reviews-$n/" || return 1; fi
+  done
+  echo "$n"
+}
+
+pass="$(cat "$count" 2>/dev/null || true)"
+[[ "$pass" =~ ^[1-9][0-9]*$ ]] || pass=1
+
+case "${1:-}" in
+  begin)
+    if [[ ! -e "$count" ]]; then   # a new loop: the last pass of an earlier one may have left records
+      for f in "${records[@]}"; do
+        if [[ -e "$reviews/$f" ]]; then
+          n="$(keep)"
+          echo "Review loop: the records of an earlier loop are in .fidfab/reviews-$n/."
+          break
+        fi
+      done
+    fi
+    checksum > "$start" || rm -f "$start"
+    echo "Review loop: pass $pass of at most $max begins."
+    exit 0
+    ;;
+  "") ;;
+  *) echo "usage: fidfab-review-loop [begin]" >&2; exit 64 ;;
+esac
+
+now="$(checksum)" || now=""
+was="$(cat "$start" 2>/dev/null || true)"
+if [[ -z "$now" || -z "$was" ]]; then
+  changed="may have changed the code (the branch diff at its start or end could not be read)"
+elif [[ "$now" != "$was" ]]; then
+  changed="changed the code"
+else
+  changed=""
+fi
+
+if [[ -n "$changed" && $pass -lt $max ]]; then
+  n="$(keep)"
+  rm -f "$start"                  # the next pass records its own, or is compared with none
+  echo $((pass + 1)) > "$count"   # last: a pass is counted once its records are away
+  echo "Review loop: pass $pass $changed (records in .fidfab/reviews-$n/); pass $((pass + 1)) of at most $max follows."
+  printf '{"preferred_next_label":"again","context_updates":{"review_pass":%d}}\n' $((pass + 1))
+  exit 0
+fi
+
+# A loop entered again counts from one, and never compares with this loop's start.
+rm -f "$count" "$start"
+if [[ -z "$changed" ]]; then
+  echo "Review loop: $pass of at most $max passes ran; the last left the code as it found it."
+else
+  echo "Review loop stopped at its limit of $max passes: the last $changed, and no review has seen those changes."
+fi | tee "$reviews/review-loop.md"
+printf '{"preferred_next_label":"done","context_updates":{"review_pass":%d}}\n' "$pass"

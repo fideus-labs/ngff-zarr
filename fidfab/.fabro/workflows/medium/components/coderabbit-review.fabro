@@ -1,0 +1,63 @@
+// Component: coderabbit-review
+// CodeRabbit CLI review, then autonomous fixes by Claude (opus) following the
+// code-review skill's "4. Fix Issues (Autonomous Workflow)". If CodeRabbit is not
+// logged in, wait 3 minutes and check once more. The review runs in a script node
+// that routes to the gate unless CodeRabbit finished it (a usage limit or a login error
+// ends it early). Either stops at a gate: retry once it is lifted, or continue with
+// Claude Code's built-in review, whose record says CodeRabbit did not review.
+// Fabro ends a run whose node fails three times with the same error, counted over the whole
+// run: a success of the node in between does not reset it, and an outcome=failed edge does
+// not stop it. So check, recheck and run do not fail when CodeRabbit is down: they exit 0
+// and print a label (available or down, complete or blocked), and retries at the gate, in
+// one review or across the passes of a review loop, spend nothing. Their outcome=failed
+// edges are for a node that fails anyway. Continuing holds for the rest of the run
+// (context.walls_coderabbit): every later review, the later passes of a review loop, goes
+// straight to the built-in review instead of waiting at the gate in each pass.
+digraph CodeRabbitReview {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  up      [shape=diamond, label="CodeRabbit up in this run?"]
+  check   [label="CodeRabbit available?", output_schema="routing", retry_policy="none",
+           script="if fidfab-coderabbit available; then echo '{\"preferred_next_label\":\"available\"}'; else echo '{\"preferred_next_label\":\"down\"}'; fi"]
+  wait    [label="Wait 3 minutes",              shape=insulator, duration="3m"]
+  recheck [label="CodeRabbit available? (retry)", output_schema="routing", retry_policy="none",
+           script="if fidfab-coderabbit available; then echo '{\"preferred_next_label\":\"available\"}'; else echo '{\"preferred_next_label\":\"down\"}'; fi"]
+  run     [label="CodeRabbit review", class="coderabbit review", output_schema="routing", retry_policy="none",
+           script="if fidfab-coderabbit review; then echo '{\"preferred_next_label\":\"complete\"}'; else echo '{\"preferred_next_label\":\"blocked\"}'; fi"]
+  blocked [shape=hexagon,
+           label="CodeRabbit could not review: a usage limit, a login or the service (see the stages above). Retry once it is lifted (a retry that finds it still down only comes back here), or continue with Claude's built-in review, which the review records will say, here and in every later review of this run, so that no later pass stops here again. Another account takes fabro secret set and a fork from before this review. Typed text retries."]
+  down    [label="Record CodeRabbit down for the rest of the run",
+           script="echo '{\"context_updates\":{\"walls_coderabbit\":\"down\"}}'", output_schema="routing"]
+
+  review   [label="Fix CodeRabbit's findings (Claude opus)", class="claude opus review",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort high",
+            prompt="@prompts/coderabbit-review-fix.md"]
+  fallback [label="Built-in review + fix (Claude opus)", class="claude opus review",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort high",
+            prompt="@prompts/claude-builtin-review.md"]
+  done     [shape=diamond, label="Code review done"]
+
+  start -> up
+  up      -> fallback [condition="context.walls_coderabbit=down"]
+  up      -> check
+  // weight: where no label matches, Fabro takes the heaviest edge without a condition, so the
+  // way that does not trust CodeRabbit.
+  check   -> run      [label="available"]
+  check   -> wait     [label="down", weight=1]
+  check   -> wait     [condition="outcome=failed"]
+  wait    -> recheck
+  recheck -> run      [label="available"]
+  recheck -> blocked  [label="down", weight=1]
+  recheck -> blocked  [condition="outcome=failed"]
+  run     -> review   [label="complete"]
+  run     -> blocked  [label="blocked", weight=1]
+  run     -> blocked  [condition="outcome=failed"]
+  blocked -> recheck  [label="[R] Retry CodeRabbit"]
+  blocked -> down     [label="[C] Continue with Claude's built-in review"]
+  blocked -> recheck  [freeform=true]  // typed text never skips CodeRabbit
+  down     -> fallback
+  review   -> done
+  fallback -> done
+  done -> exit
+}

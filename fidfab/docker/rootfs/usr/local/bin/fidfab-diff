@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# fidfab-diff — show the branch diff that review stages must restrict themselves to.
+#
+# Usage: fidfab-diff [--stat|--names|--has-changes|--full-index]
+#
+# The diff is taken from the merge base with the base branch (recorded by
+# fidfab-bootstrap) to the working tree, so uncommitted work from an
+# implementation stage is included. --full-index prints whole object names, which do not grow
+# with the number of objects in the repository as git's abbreviations do: fidfab-review-loop
+# compares two such diffs.
+set -euo pipefail
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+[[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
+# The merge base bootstrap recorded, when this clone has it (a fork's run.env comes from a note, and
+# a shallow clone may lack the commit); else the merge base with the base branch, from origin or a
+# local copy; else the empty tree, so that the diff is the whole checkout rather than part of the
+# branch (HEAD~1 left earlier commits out, and failed on a one-commit checkout).
+branch="${FIDFAB_BASE_BRANCH:-main}"
+base="${FIDFAB_MERGE_BASE:-}"
+git cat-file -e "${base}^{commit}" 2>/dev/null ||
+  base="$(git merge-base HEAD "origin/$branch" 2>/dev/null || git merge-base HEAD "$branch" 2>/dev/null ||
+    git hash-object -t tree /dev/null)"
+
+case "${1:-}" in
+  --stat)  git add -A -N . && git diff --stat "$base" ;;
+  --names) git add -A -N . && git diff --name-only "$base" ;;
+  --has-changes)
+    git add -A -N . >/dev/null 2>&1 || true
+    if git diff --quiet "$base" -- && [[ -z "$(git status --porcelain)" ]]; then
+      echo '{"preferred_next_label":"no-changes","context_updates":{"has_changes":false}}'
+    else
+      echo '{"preferred_next_label":"has-changes","context_updates":{"has_changes":true}}'
+    fi
+    ;;
+  --full-index) git add -A -N . && git diff --full-index "$base" ;;
+  *) git add -A -N . && git diff "$base" ;;
+esac

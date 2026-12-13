@@ -3,7 +3,10 @@
 # compatibility; prek reads it unchanged. CI runs these hooks via the prek
 # GitHub Action (.github/workflows/prek.yml), and .github/workflows/
 # prek-autoupdate.yml keeps hook revisions current.
-exclude: (^.pixi/|.snap|pixi.lock)
+# fidfab/ is a git subtree and .fabro/workflows/ is generated from it
+# (scripts/fabro/sync.sh): a hook that rewrote either would fork them from
+# upstream.
+exclude: (^.pixi/|.snap|pixi.lock|^fidfab/|^\.fabro/workflows/)
 
 default_install_hook_types:
   - pre-commit

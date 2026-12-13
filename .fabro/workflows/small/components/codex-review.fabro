@@ -1,0 +1,57 @@
+// Component: codex-review
+// Independent review by Codex (astra) using the fidfab review priorities, then
+// Claude (opus) verifies and addresses each finding and records the approach.
+// A Codex review that fails (a usage limit, a login, any error) is done by Gemini 4 Neon
+// (Vertex AI, through the LiteLLM provider) instead, another vendor than the agent that wrote the code; its record says so. Once
+// Codex has failed, here or at the preflight (context.walls_codex), every later review of
+// the run goes straight to Gemini: Fabro ends a run whose node fails three times with the
+// same error, even when an outcome=failed edge leads on, and a loop of versions gets there. When
+// Gemini fails too, the run stops at a gate: retry once it is lifted, or continue
+// without the review, which the review records say. Continuing holds for the rest of the run
+// (context.walls_independent): every later independent review, the later passes of a review
+// loop, is skipped as well, since Gemini would fail once more in each. A retry is not free:
+// Fabro counts a node's failures over the whole run, so Gemini's third failure ends the run
+// even when the retries between worked, in one review or across the passes of a loop. An
+// agent node cannot route its own failure, as coderabbit-review.fabro's script nodes do; the
+// gate says so.
+digraph CodexReview {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  review   [label="Review (Codex astra)", class="codex astra review",
+            backend="acp", acp.command="fidfab-codex-acp --model astra --effort high",
+            prompt="@prompts/review-codex.md"]
+  fallback [label="Review (Gemini Neon), Codex unavailable", class="gemini review",
+            model="vertex-gemini-4-neon", provider="litellm", reasoning_effort="high",
+            prompt="@prompts/review-gemini.md"]
+  blocked  [shape=hexagon,
+            label="Neither Codex nor Gemini could review: a usage limit, a login or another error (see the review stages in the run's log). Retry once it is lifted, but not before: Gemini's third failure in this run ends the run, even when retries between worked, here or in an earlier pass of a review loop. Or continue without the review, which the review records will say, here and in every later independent review of this run, so that Gemini is not called again. Once Codex is down in this run a retry goes to Gemini, since Codex's failures count the same way. Another Codex account takes fabro secret set and a new run. Typed text retries."]
+  independent [shape=diamond, label="Independent review skipped in this run?"]
+  codex_up [shape=diamond, label="Codex up in this run?"]
+  down     [label="Record Codex down for the rest of the run", script="fidfab-walls down codex",
+            output_schema="routing"]
+  skipped  [label="Record the skipped independent review",
+            script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Independent review skipped: neither Codex nor Gemini could review (a usage limit, a login or another error) and a person chose to continue without it. No independent finding was addressed.' | tee .fidfab/reviews/codex-review.md > .fidfab/reviews/codex-review-response.md && echo '{\"context_updates\":{\"walls_independent\":\"skipped\"}}'",
+            output_schema="routing"]
+  address  [label="Verify & address (Claude opus)", class="claude opus verify",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
+            prompt="@prompts/address-codex.md"]
+  done     [shape=diamond, label="Codex review addressed"]
+
+  start -> independent
+  independent -> skipped [condition="context.walls_independent=skipped"]
+  independent -> codex_up
+  codex_up -> fallback [condition="context.walls_codex=down"]
+  codex_up -> review
+  review -> down [condition="outcome=failed"]
+  down -> fallback
+  review -> address
+  fallback -> blocked [condition="outcome=failed"]
+  fallback -> address
+  blocked -> codex_up [label="[R] Retry the independent review"]  // Gemini once Codex is down
+  blocked -> skipped  [label="[C] Continue without the independent review"]
+  blocked -> codex_up [freeform=true]  // typed text never skips the review
+  skipped -> done
+  address -> done
+  done -> exit
+}

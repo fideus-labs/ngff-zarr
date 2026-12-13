@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# fidfab-pr-wait — wait for the open PR of this branch to change: three hours at most while
+# listening to its events, an hour where they cannot be listened to.
+#
+# Usage: fidfab-pr-wait
+#
+# Listens to the pull request's events (gh event listen) and returns when a review is
+# submitted, when the PR gets a merge conflict, or when a check suite completes and a check has
+# failed or none is left pending. fidfab-pr-status, which the wait stage runs next, reads the
+# pull request; an event only ends the wait.
+# Event streams are a preview: with a gh that lacks them (before 2.105), an account or a token
+# not enabled for them, or a host other than github.com, this is the hour's sleep it replaced.
+# So it is where gh cannot attach the stream, which it tries again after a server or network
+# error until its timeout: the wait ends when the stream has been down for an hour.
+# A stream that gh gives up on later ends the wait at once if the hour has passed.
+# Exits 0 in every case: the steward goes on to its status check either way.
+# shortcut: an event between the status check and the listener's start is not reported, and
+# neither is a change that has no event (a thread resolved, a commit status): both are found
+# when the three hours end; start the listener before the status check if they matter.
+# shortcut: a check suite that leaves every check green ends the wait even when the status stays
+# pending for another reason (a thread that waits for its reviewer). The stage's checkpoint then
+# starts CI again, and that run's green suite ends the next wait within minutes: where event
+# streams are on, ask fidfab-pr-status at each event and listen on while it says pending.
+set -uo pipefail
+listen=10800   # seconds; the timeout of the wait node in pr-steward.fabro must stay above it
+nap=3600       # seconds to wait without events: the hour the steward slept before them
+beat=1800      # seconds between lines of output: a quiet stage runs into the graph's stall_timeout
+events=com.github.pull_request.review.submitted.v1,com.github.pull_request.merge_conflict.v1,com.github.pull_request.check_suite.status.changed.v1
+lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
+
+# Both reads of the pull request are bounded: a request that hangs would keep the stage quiet,
+# and its own deadline is hours away.
+url="$(timeout 60 gh pr view "$(git rev-parse --abbrev-ref HEAD)" --json url | jq -r .url)" || url=""
+if [[ -n "$url" ]]; then
+  # One listener for the whole wait: events between two listeners would be lost. Its status
+  # messages (stderr) are read with its events: they say when the stream is attached and when
+  # gh tries again to attach it.
+  exec 3< <(exec gh event listen --follow --resource "$url" --event "$events" --timeout "$listen" --jq .type 2>&1)
+  listener=$!
+  down=0   # when (in $SECONDS) the stream was found down, at first the start; empty while attached
+  while true; do
+    # Looked at with each line and each half hour. Should gh word its messages otherwise, the
+    # wait ends after the hour or a lost stream goes unnoticed; events end it all the same.
+    if [[ -n "$down" ]] && (( SECONDS - down >= nap )); then
+      echo "fidfab-pr-wait: the event stream has been down for $(((SECONDS - down) / 60)) minutes"
+      kill "$listener" 2>/dev/null; break
+    fi
+    rc=0; read -r -t "$beat" event <&3 || rc=$?
+    if (( rc > 128 )); then echo "fidfab-pr-wait: listening, $((SECONDS / 60)) minutes so far"; continue; fi
+    (( rc == 0 )) || break   # the listener ended
+    if [[ "$event" != com.github.* ]]; then
+      echo "gh: $event"
+      case "$event" in
+        "Listening for events"*) down="" ;;
+        *retrying:*) : "${down:=$SECONDS}" ;;
+      esac
+      continue
+    fi
+    if [[ "$event" == *check_suite* ]]; then
+      # Other checks still run and none has failed: the status check would only send the steward
+      # back here. Read and counted as fidfab-pr-status does (checks.jq), not with gh pr checks,
+      # which leaves out a cancelled run once a later one has its name. Checks that cannot be
+      # read end the wait. The line is output too: events that keep coming would otherwise keep
+      # the stage quiet.
+      checks="$(timeout 60 gh pr view "$url" --json statusCheckRollup 2>/dev/null)"
+      if jq -e -L "$lib" 'include "checks"; [.statusCheckRollup[]?] | any(pending) and all(failed | not)' \
+          <<<"$checks" >/dev/null 2>&1; then
+        echo "fidfab-pr-wait: $event, checks still pending"; continue
+      fi
+    fi
+    echo "fidfab-pr-wait: $event"
+    # Left running, the listener would hold the stage's output open until its timeout.
+    kill "$listener" 2>/dev/null; wait "$listener" 2>/dev/null
+    exit 0
+  done
+  rc=0; wait "$listener" || rc=$?
+  if [[ $rc == 8 ]]; then echo "fidfab-pr-wait: no event in $((listen / 3600)) hours"; exit 0; fi
+  echo "fidfab-pr-wait: no event stream (gh exit $rc)"
+fi
+left=$((nap - SECONDS))
+if (( left > 0 )); then echo "fidfab-pr-wait: sleeping ${left}s"; sleep "$left"; fi
+exit 0

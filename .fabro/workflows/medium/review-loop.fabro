@@ -1,0 +1,42 @@
+// Component: review-loop
+// The Codex, Claude and CodeRabbit reviews, in that order, as one stage. The three run
+// again, on the code as the pass before left it, while a pass still changed the code: five
+// passes at most.
+//
+// begin (fidfab-review-loop begin) records the checksum of the branch diff (fidfab-diff) the
+// pass starts from; next (fidfab-review-loop) compares it with the diff the pass left, counts
+// the passes and routes. Findings judged not an issue, or deferred, leave the diff as the
+// reviews saw it; a fix, or anything else a stage left in the branch, does not. Before another
+// pass, next moves the records of this one to .fidfab/reviews-<n>/, so that every pass's
+// findings reach the pull request. A diff it cannot read counts as changed. The fifth pass is
+// the last whatever it changed: when it changed the code, .fidfab/reviews/review-loop.md says
+// that nobody reviewed that.
+//
+// This graph imports components, so it cannot lie among them: Fabro adds a component's
+// directory to the prompt paths of what it imports once per level
+// (components/components/prompts/...). scripts/sync-components.sh puts it beside the
+// workflow graph instead: import it as "review-loop.fabro". Edit it in components/ only.
+digraph ReviewLoop {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  // An image older than fidfab-review-loop records nothing, and next answers `done` itself:
+  // one pass, as before the loop.
+  begin      [label="A pass begins: record the branch diff",
+              script="if command -v fidfab-review-loop >/dev/null; then fidfab-review-loop begin; fi"]
+  codex      [import="components/codex-review.fabro"]
+  claude     [import="components/claude-review.fabro"]
+  coderabbit [import="components/coderabbit-review.fabro"]
+  next       [label="Did the pass change the code? Another pass (five at most)",
+              script="if command -v fidfab-review-loop >/dev/null; then fidfab-review-loop; else echo '{\"preferred_next_label\":\"done\"}'; fi",
+              output_schema="routing", retry_policy="none"]
+  done       [shape=diamond, label="Review loop done"]
+
+  start -> begin -> codex -> claude -> coderabbit -> next
+  next -> begin [label="again"]
+  // weight: where no label matches (and for a failed node, in a graph that routes failures
+  // on) Fabro takes the heaviest edge without a condition, labelled or not, then the first
+  // target by name, which is begin. The exit must win, or the loop has no end.
+  next -> done  [label="done", weight=1]
+  done -> exit
+}

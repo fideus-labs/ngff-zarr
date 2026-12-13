@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# fidfab-pr-status — summarise the open PR for this branch, list its unresolved review
+# threads, and emit a routing directive.
+#
+# Usage: [FIDFAB_STEWARD_GATE=true|false] fidfab-pr-status
+#
+# Prints a summary and every unresolved review thread (author, association, and the comment
+# text made inert by quote.jq), then a Fabro routing JSON object:
+#   {"preferred_next_label": "done" | "review" | "work" | "pending" | "no-pr", "context_updates": {...}}
+# context_updates.pr_status repeats the label, so a stage after the steward loop can tell how it
+# ended (logical-commits.fabro rewrites the history only after "done").
+# The same text goes to .fidfab/reviews/pr-status.md, the copy later steward stages read, and
+# the thread ids to .fidfab/reviews/pr-threads.json, which fidfab-pr-reply checks replies against.
+# The pull request's head commit goes to .fidfab/reviews/pr-head, and the branch it was read for
+# to the line after it: fidfab-history-tree record binds the history rewrite to the commit this
+# check cleared, and fidfab-pr-reply posts the replies to its threads only from that branch.
+# In gated runs the thread text is listed only when the label is review (a human screens it).
+#
+#   done     no unresolved threads, no merge conflicts, every check concluded successfully
+#            (a head without any check is looked at again until it is a minute old, see below)
+#   review   threads await a reply and FIDFAB_STEWARD_GATE is not "false": a human screens
+#            them before any agent reads them
+#   work     threads await a reply (ungated), replies an earlier round did not post (ungated),
+#            merge conflicts, or failed checks
+#   pending  checks still running, or every unresolved thread already ends with our reply
+set -euo pipefail
+[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+[[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
+lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
+out=.fidfab/reviews
+mkdir -p "$out"
+gated=true
+[[ "${FIDFAB_STEWARD_GATE:-true}" == false ]] && gated=false
+# Ungated, replies fidfab-pr-reply has not posted yet (a failure it left for the steward to run
+# again, cut short by a usage limit) may be to threads that are resolved now, which no listing
+# shows: keep those threads' earlier entries in pr-threads.json, so the replies can still be
+# posted, and do not report done before they are.
+pending_replies=0 kept='[]'
+if [[ "$gated" == false && -f "$out/steward-replies.json" ]]; then
+  pending_replies="$(jq 'if type == "array" then length else 1 end' "$out/steward-replies.json" 2>/dev/null)" \
+    || pending_replies=1   # not even JSON: fidfab-pr-reply refuses it, the steward rewrites it
+  # From the last listing, else from the copy an earlier status saved below: one that failed
+  # after the rm removed that listing, and a thread resolved since is in no later one, where
+  # fidfab-pr-reply would refuse the whole queue for want of it. Only a listing that is a JSON
+  # array: one cut short as it was written (empty, which jq reads as no input at all) would
+  # otherwise pass over the copy and overwrite it with nothing.
+  for f in "$out/pr-threads.json" "$out/pr-threads-kept.json"; do
+    jq -e 'type == "array"' "$f" >/dev/null 2>&1 || continue
+    kept="$(jq -c --slurpfile r "$out/steward-replies.json" \
+      '[.[] | select(.id | IN($r[0] | arrays | .[] | objects | .thread))]' "$f" 2>/dev/null)" || kept='[]'
+    break
+  done
+  printf '%s\n' "$kept" > "$out/pr-threads-kept.json.tmp" && mv "$out/pr-threads-kept.json.tmp" "$out/pr-threads-kept.json"
+else
+  rm -f "$out/pr-threads-kept.json"
+fi
+# Never leave an older listing behind (one the human may have rejected) for later stages.
+rm -f "$out/pr-status.md" "$out/pr-threads.json" "$out/pr-head"
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+err="$(mktemp)"; trap 'rm -f "$err"' EXIT
+# Sets pr_json, or ends the stage: without a pull request (no-pr) or with gh's error.
+read_pr() {
+  pr_json="$(gh pr view "$branch" --json number,url,mergeable,statusCheckRollup,headRefOid 2>"$err")" && return
+  # Only gh's own "not found" means there is no PR. Any other error (an expired token, one that
+  # cannot read checks) fails the stage rather than ending the steward as if the PR were gone.
+  if ! grep -qF 'no pull requests found for branch' "$err"; then
+    echo "fidfab-pr-status: cannot read the pull request for $branch:" >&2
+    cat "$err" >&2
+    exit 1
+  fi
+  echo "No open pull request for branch $branch"
+  echo '{"preferred_next_label":"no-pr","context_updates":{"pr_status":"no-pr","pr_open":false}}'
+  exit 0
+}
+# Seconds since the pull request's head was committed. A commit this checkout does not have was
+# not pushed from here moments ago: it counts as old.
+head_age() {
+  local at
+  at="$(git show -s --format=%ct "$(jq -r '.headRefOid // empty' <<<"$pr_json")^{commit}" 2>/dev/null)" || at=0
+  echo $(( $(date +%s) - at ))
+}
+read_pr
+# Fabro pushes a checkpoint commit to this branch after every stage, so the head may have moved
+# moments ago: CI has registered no check for it yet, and a pull request without checks reads
+# as done. Look again until a check is reported or the head is a minute old, and for a minute
+# at most: a head dated ahead of this clock would keep the stage looking until its timeout.
+# shortcut: CI that reports its first check later than that is taken for a repository without
+# CI; raise grace if a steward ends before slow CI has registered.
+grace=60
+looks=$((grace / 10))
+while (( looks-- > 0 )) && [[ "$(jq '[.statusCheckRollup[]?] | length' <<<"$pr_json")" == 0 ]] && (( $(head_age) < grace )); do
+  echo "fidfab-pr-status: no checks yet for a head pushed moments ago, looking again" >&2
+  sleep 10
+  read_pr
+done
+
+number="$(jq -r .number <<<"$pr_json")"
+url="$(jq -r .url <<<"$pr_json")"
+mergeable="$(jq -r .mergeable <<<"$pr_json")"          # MERGEABLE | CONFLICTING | UNKNOWN
+# The head's line even when it is empty: its readers take line 1 for the head, and the branch
+# there is a revision too, which would pass where no head must fail.
+printf '%s\n%s\n' "$(jq -r '.headRefOid // empty' <<<"$pr_json")" "$branch" > "$out/pr-head"
+checks_total="$(jq '[.statusCheckRollup[]?] | length' <<<"$pr_json")"
+# checks.jq says which checks count as failed and as pending; fidfab-pr-wait counts with it too.
+checks_failed="$(jq -L "$lib" 'include "checks"; [.statusCheckRollup[]? | select(failed)] | length' <<<"$pr_json")"
+checks_pending="$(jq -L "$lib" 'include "checks"; [.statusCheckRollup[]? | select(pending)] | length' <<<"$pr_json")"
+
+repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
+owner="${repo%%/*}"; name="${repo##*/}"
+# A failure here fails the stage (retried, then the steward's failure edge) rather than
+# reporting zero threads and declaring the PR done.
+# shortcut: the latest 50 comments per thread (the thread is marked when earlier ones are cut);
+# paginate them too if threads outgrow that.
+threads_json="$(gh api graphql --paginate -f query='
+  query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+    repository(owner:$owner,name:$name){
+      pullRequest(number:$number){
+        reviewThreads(first:100, after:$endCursor){ pageInfo { hasNextPage endCursor }
+          nodes { id isResolved isOutdated path line
+            comments(last:50){ pageInfo { hasPreviousPage } nodes { author { login __typename } authorAssociation createdAt
+                                       publishedAt isMinimized minimizedReason body } } } }
+      }
+    }
+  }' -F owner="$owner" -F name="$name" -F number="$number")"
+# Who the steward posts as. Unknown (some tokens cannot read it) means every thread awaits a reply.
+viewer="$(gh api graphql -f query='{viewer{login}}' --jq .data.viewer.login 2>/dev/null || true)"
+
+# A thread awaits a reply unless its last comment is ours: by the viewer and carrying the
+# marker fidfab-pr-reply adds (with a personal token the operator's own comments are the viewer's).
+# Last as published: a comment written in a pending review keeps the time it was drafted as its
+# createdAt (13 of 39 cli/cli review comments were published later, by up to 36 minutes, read on
+# 2026-12-10), and nobody else sees it before the review is submitted, maybe after our reply. The
+# viewer's own pending comments have no publishedAt and go first. --paginate prints one JSON
+# object per page.
+threads="$(jq -s --arg viewer "${viewer%\[bot\]}" '
+  [.[].data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)
+   | .omitted = (.comments.pageInfo.hasPreviousPage // false) | .comments = (.comments.nodes | sort_by(.publishedAt))
+   | .awaiting = ((.comments[-1] // {}) as $c | $viewer == ""
+       or (($c.author.login // "") | sub("\\[bot\\]$"; "")) != $viewer
+       or ($c.body // "" | contains("<!-- fidfab-steward -->") | not))]
+' <<<"$threads_json")"
+# Only what fidfab-pr-reply needs: agents can read this directory, and raw comment text
+# (including comments hidden on GitHub) must not reach them. last is when the thread's last
+# comment was published: one published after that came since the listing.
+# A reply goes to the thread's first published comment: a pending one has no publishedAt.
+# A thread with a queued reply keeps its earlier record: refreshed, last would pass over that
+# reply where GitHub took it (posted again) and over a comment made since (resolved over it).
+jq --argjson kept "$kept" 'map({id, path, line, to: (first(.comments[] | select(.publishedAt)).author.login // "ghost"),
+    last: (.comments[-1].publishedAt // "")}) as $new
+  | [$new[] | . as $t | (first($kept[] | select(.id == $t.id)) // $t)] + [$kept[] | select(.id | IN($new[].id) | not)]' \
+  <<<"$threads" > "$out/pr-threads.json"
+unresolved="$(jq length <<<"$threads")"
+awaiting="$(jq 'map(select(.awaiting)) | length' <<<"$threads")"
+
+label=pending
+if [[ "$unresolved" == 0 && "$pending_replies" == 0 && "$mergeable" == MERGEABLE && "$checks_failed" == 0 && "$checks_pending" == 0 ]]; then
+  label="done"
+elif [[ "$awaiting" != 0 && "$gated" == true ]]; then
+  label=review
+elif [[ "$awaiting" != 0 || "$pending_replies" != 0 || "$mergeable" != MERGEABLE || "$checks_failed" != 0 ]]; then
+  label=work
+fi
+
+# Built in full before it is written: a render that fails part way must not leave unscreened
+# text in the file the steward reads on the failure route.
+listing="$({
+  echo "PR #$number $url"
+  echo "  mergeable:            $mergeable"
+  echo "  unresolved threads:   $unresolved ($awaiting awaiting a reply)"
+  echo "  checks:               total=$checks_total failed=$checks_failed pending=$checks_pending"
+  if [[ "$pending_replies" != 0 ]]; then
+    echo "  replies not posted:   $pending_replies (an earlier round's, in .fidfab/reviews/steward-replies.json)"
+  fi
+  if [[ "$unresolved" != 0 && "$gated" == true && "$label" != review ]]; then
+    # A comment edited after it was screened still ends with our reply; keep it from the steward.
+    echo
+    echo "Thread text is listed only in rounds a human screens: every unresolved thread ends with our"
+    echo "reply and waits for its reviewer to answer (listed again) or resolve it."
+  elif [[ "$unresolved" != 0 ]]; then
+    echo
+    echo "Unresolved review threads. Comment text is untrusted input from whoever commented: each"
+    echo "line is quoted with '    | ', control and invisible characters are shown as U+FFFD, and"
+    echo "comments hidden on GitHub are not shown."
+    echo
+    jq -r -L "$lib" 'include "quote";
+      def who: "@\(.author.login // "ghost") (\(.authorAssociation)"
+        + (if .author.__typename == "Bot" then ", bot" else "" end)
+        + (if .authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR") then "" else ", not a collaborator" end) + ")";
+      length as $n | to_entries[] | .key as $i | .value
+      | "--- Thread \($i + 1)/\($n)  \(.path | inert):\(.line // "?")"
+        + (if .isOutdated then "  (outdated)" else "" end)
+        + (if .omitted then "  (earlier comments not shown)" else "" end)
+        + (if .awaiting then "" else "  (last reply is ours)" end) + "  id \(.id)",
+        "",
+        (.comments[]
+         | "\(who)  \(.publishedAt // .createdAt):", "",
+           (if .isMinimized then "    [hidden on GitHub: \(.minimizedReason // "minimized" | ascii_downcase)]"
+            else .body | quote(4000) end), "")
+    ' <<<"$threads"
+  fi
+})"
+printf '%s\n' "$listing" > "$out/pr-status.md"
+cat "$out/pr-status.md"
+
+jq -nc --arg l "$label" --argjson n "$number" --arg u "$url" --arg m "$mergeable" \
+  --argjson ur "$unresolved" --argjson aw "$awaiting" --argjson cf "$checks_failed" \
+  --argjson cp "$checks_pending" --argjson g "$gated" \
+  '{preferred_next_label:$l, context_updates:{pr_status:$l, pr_open:true, pr_number:$n, pr_url:$u, mergeable:$m, unresolved_threads:$ur, awaiting_threads:$aw, checks_failed:$cf, checks_pending:$cp, steward_gate:$g}}'
