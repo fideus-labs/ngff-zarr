@@ -74,8 +74,18 @@ case "${1:-}" in
     # cherry-pick of another run's checkpoint, or the stage's own checkpoint amended. Fabro commits
     # a checkpoint as it is, author and committer date the one git took for it; a cherry-pick, an
     # amend or a rebase keeps the author date of what it copies and has a committer date of its own.
+    # Not an amend that takes a new author date (--reset-author, --date): it has one date again,
+    # and of a checkpoint the subject and the trailer. The reflog says how HEAD came by a commit,
+    # and an amend made in this sandbox is the agent's: Fabro commits each checkpoint anew. Without
+    # the reflog's answer an amend would pass for a checkpoint and stay on the branch, so a read that
+    # fails stops the hold (a checkout that keeps no reflog has no such answer: git prints nothing).
+    # The hashes reach awk as a file: a long reflog's are more than one environment string takes.
+    amended="$(git reflog --format='%H %gs' | awk '$2 == "commit" && $3 == "(amend):" { print $1 }')" ||
+      die "cannot read the reflog, which tells an amended checkpoint from one of Fabro's: nothing held"
     base="$(git log --format='%H%x09%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x09%at%x09%ct%x09%s' "${known:+$known..}HEAD" |
-      awk -F '\t' '$2 != "" && $3 == $4 && index($5, "fabro(" $2 "): ") == 1 && !n++ { print $1 }')"
+      awk -F '\t' 'reflog { amended[$1]; next }
+        $2 != "" && $3 == $4 && index($5, "fabro(" $2 "): ") == 1 && !($1 in amended) && !n++ { print $1 }' \
+        reflog=1 <(printf '%s\n' "$amended") reflog=0 -)"
     base="${base:-$known}"
     [[ -n "$base" ]] ||
       die "cannot fetch $branch from origin, and no checkpoint is on the branch: which commits are new is not known, nothing held"
