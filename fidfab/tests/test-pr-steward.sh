@@ -244,6 +244,7 @@ check "the label is recorded as pr_status"          test "$(tail -n1 "$s" | jq -
 check "ungated: threads go straight to the steward" test "$(FIDFAB_STEWARD_GATE=false fidfab-pr-status | label)" = work
 check "... listed for fidfab-pr-reply, which it runs" test "$(jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = '["PRRT_1","PRRT_2","PRRT_4"]'
 check "... with when each one's last comment was published" test "$(jq -c 'map({(.id): .last}) | add' .fidfab/reviews/pr-threads.json)" = '{"PRRT_1":"2026-11-14T10:30:00Z","PRRT_2":"2026-11-14T10:10:00Z","PRRT_4":"2026-11-14T11:00:00Z"}'
+check "... and the branch whose pull request it is on" test "$(jq -c 'map(.branch) | unique' .fidfab/reviews/pr-threads.json)" = '["feature"]'
 THREADS="$FIX/pending.json" fidfab-pr-status >/dev/null
 check "a pending comment of ours is not whom a reply goes to" test "$(jq -r '.[0].to' .fidfab/reviews/pr-threads.json)" = bob
 check "only our replies left: wait, no gate"        test "$(THREADS="$FIX/answered.json" fidfab-pr-status | label)" = pending
@@ -282,16 +283,39 @@ check "... and the steward told of them"            grep -qF 'replies not posted
 check "... not so gated, where a person approves"   test "$(THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = "done"
 # A status that fails after removing the listing must not lose those threads: the next one
 # lists them still. One still open keeps its earlier record, last included, so a reply GitHub
-# took, or a comment made since, is not passed over.
+# took, or a comment made since, is not passed over. Each recovery is checked with the label the
+# status ends on: a status that put the threads back and then failed would send no steward.
 FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null
 jq '.[0].last = "2026-11-14T09:00:00Z"' .fidfab/reviews/pr-threads.json > "$tmp/t" && mv "$tmp/t" .fidfab/reviews/pr-threads.json
 quiet env GH_FAIL_THREADS=1 FIDFAB_STEWARD_GATE=false fidfab-pr-status || true
-check "... nor lost to a status that failed"        test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = '["PRRT_1"]'
-check "... an open one keeps its earlier last"      test "$(FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null; jq -r '.[] | select(.id == "PRRT_1") | .last' .fidfab/reviews/pr-threads.json)" = 2026-11-14T09:00:00Z
+check "... nor lost to a status that failed"        test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status | label; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = $'work\n["PRRT_1"]'
+check "... an open one keeps its earlier last"      test "$(FIDFAB_STEWARD_GATE=false fidfab-pr-status | label; jq -r '.[] | select(.id == "PRRT_1") | .last' .fidfab/reviews/pr-threads.json)" = $'work\n2026-11-14T09:00:00Z'
 check "... the others are refreshed"                test "$(jq -r '.[] | select(.id == "PRRT_2") | .last' .fidfab/reviews/pr-threads.json)" = 2026-11-14T10:10:00Z
 # A status stopped while it wrote the listing leaves it empty: the copy is read, not overwritten.
 : > .fidfab/reviews/pr-threads.json
-check "... nor to a listing cut short"              test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = '["PRRT_1"]'
+check "... nor to a listing cut short"              test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status | label; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = $'work\n["PRRT_1"]'
+# A thread is kept for the pull request it was listed for, this branch's. A listing an older
+# image wrote names no branch: the run's stands in. A fork restores the queue and the listing of
+# the run it forked, on a branch of its own, whose pushes that pull request does not get: such a
+# thread is not kept, and its reply leaves the queue.
+jq 'map(del(.branch))' .fidfab/reviews/pr-threads.json > "$tmp/t" && mv "$tmp/t" .fidfab/reviews/pr-threads.json
+check "a kept thread without a branch goes by the run's" test "$(FIDFAB_BRANCH=feature THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status | label; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = $'work\n["PRRT_1"]'
+jq '[.[0] | .branch = "fabro/run/01FORKED"] + [.[0] | .id = "PRRT_2" | .branch = "feature"]' .fidfab/reviews/pr-threads.json > "$tmp/t" && mv "$tmp/t" .fidfab/reviews/pr-threads.json
+cp .fidfab/reviews/pr-threads.json "$tmp/forked-threads"
+# A queue the helper cannot read as an array is the steward's to rewrite: left as it is.
+echo '{"thread": "PRRT_1"}' > .fidfab/reviews/steward-replies.json
+check "a queue that is no array is left alone"      test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c . .fidfab/reviews/steward-replies.json)" = $'work\n{"thread":"PRRT_1"}'
+cp "$tmp/forked-threads" .fidfab/reviews/pr-threads.json
+jq -n '[{thread: "PRRT_1", body: "Handled", resolve: true}, {thread: "PRRT_2", body: "Ours", resolve: true}]' > .fidfab/reviews/steward-replies.json
+# Only a branch with a pull request of its own can answer another's threads. Without one (a fork
+# that has none, a rebase cut short that left HEAD on no branch) nothing leaves the queue.
+check "without a pull request the queue is left alone" test "$(GH_NO_PR=1 FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c 'map(.thread)' .fidfab/reviews/steward-replies.json)" = $'no-pr\n["PRRT_1","PRRT_2"]'
+cp "$tmp/forked-threads" .fidfab/reviews/pr-threads.json
+check "a thread listed for another branch is not kept" test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>"$tmp/err" | label; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = $'work\n["PRRT_2"]'
+check "... and its reply leaves the queue, ours stays" test "$(jq -c 'map(.thread)' .fidfab/reviews/steward-replies.json)" = '["PRRT_2"]'
+check "... which the status says"                   grep -qF "took out of the queue the replies to threads listed for another branch's pull request" "$tmp/err"
+jq 'map(.branch = "fabro/run/01FORKED")' .fidfab/reviews/pr-threads.json > "$tmp/t" && mv "$tmp/t" .fidfab/reviews/pr-threads.json
+check "... and with none of ours left, nothing waits" test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c . .fidfab/reviews/steward-replies.json)" = $'done\n[]'
 rm .fidfab/reviews/steward-replies.json
 FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null
 check "... and with no reply queued, no copy kept"  test ! -e .fidfab/reviews/pr-threads-kept.json
@@ -727,6 +751,36 @@ check "... which goes to GitHub, hash and all"      git -C "$tmp/origin.git" mer
 check "... and the drafted commit does not"         not on_github drafted.txt
 check "restore puts it back above the checkpoints"  test -n "$(fidfab-pr-commits restore | grep ' Drafted$')" -a "$(git rev-parse HEAD^)" = "$(github)"
 checkpoint draft   # as before, a draft that did not hold
+# An amend of such a checkpoint keeps its subject and trailer, and one that takes a new author date
+# (--reset-author, --date) has one date again. The reflog says an amend made it: it is the agent's,
+# with whatever it added, and is held.
+amend() { git commit -q --allow-empty -m "fabro(01RUN): screen (success)" -m "Fabro-Run: 01RUN" && echo amended > amended.txt && git add amended.txt && git commit -q --amend --no-edit --reset-author; }
+amend
+check "... and an amend of it has one date as well"  test "$(git log -1 --format=%at)" = "$(git log -1 --format=%ct)"
+check "an amended checkpoint with a new date is held" quiet fidfab-pr-commits hold
+check "... the branch left as GitHub has it"         test "$(git rev-parse HEAD)" = "$(github)" -a ! -e amended.txt -a -s "$b"
+quiet fidfab-pr-commits restore; git reset -q --hard "$(github)"
+# A long run's reflog names more amends than one environment string takes (128 KiB with pages of
+# 4 KiB), and awk would not start: it gets the hashes as a file.
+log="$(git rev-parse --git-path logs/HEAD)"
+awk -v h="$(github)" 'BEGIN { for (i = 0; i < 3300; i++) printf "%s %s t <t@example.invalid> 1 +0000\tcommit (amend): filler\n", h, h }' >> "$log"
+check "... whatever the number of amends in the reflog" quiet fidfab-pr-commits hold
+grep -v 'commit (amend): filler$' "$log" > "$tmp/reflog" && cp "$tmp/reflog" "$log"
+# Without the reflog's answer the amend would pass for a checkpoint and stay on the branch. No damage
+# to the reflog makes git fail (it reads the branch's, or prints nothing), so a git that does stands in.
+amend; mkdir "$tmp/noreflog"
+printf '#!/bin/sh\n[ "$1" = reflog ] && exit 128\nexec %s "$@"\n' "$(command -v git)" > "$tmp/noreflog/git" && chmod +x "$tmp/noreflog/git"
+check "a reflog git cannot read stops the hold"      not quiet env PATH="$tmp/noreflog:$PATH" fidfab-pr-commits hold
+check "... with nothing held, the branch as it was"  test -e amended.txt -a ! -e "$b"
+git reset -q --hard "$(github)"
+# The checkpoints below it are found as before: one Fabro has yet to push stays on the branch.
+git commit -q --allow-empty -m "fabro(01RUN): status (success)" -m "Fabro-Run: 01RUN"
+unpushed="$(git rev-parse HEAD)"
+amend   # anew: put back, the held one has the restore's committer date
+url="$(git remote get-url origin)"; git remote set-url origin "$tmp/missing.git"
+check "... also where the fetch fails"              quiet fidfab-pr-commits hold
+check "... above the newest checkpoint Fabro made"  test "$(git rev-parse HEAD)" = "$unpushed" -a ! -e amended.txt -a -s "$b"
+git remote set-url origin "$url"; quiet fidfab-pr-commits restore; git reset -q --hard "$(github)"
 # A drafted commit can carry a Fabro-Run trailer without being a checkpoint: the history rewrite
 # keeps one on every logical commit, so a cherry-pick from the base branch has it. A checkpoint is
 # told by its subject as well, fabro(<the trailer's run>): ..., which no logical commit keeps.
@@ -1193,6 +1247,10 @@ flat="$(tr -s '[:space:]' ' ' <<<"$ungated")"   # its words, so that rewrapping 
 line() { grep -n -m1 -F -- "$1" "$prompt" | cut -d: -f1; }   # where the prompt first says it
 check "the ungated steward posts through the helper" grep -qF 'Run `fidfab-pr-reply`' <<<"$flat"
 check "... the replies it wrote to the helper's file" grep -qF '`.fidfab/reviews/steward-replies.json`' <<<"$flat"
+# The listing cuts a long comment and a thread of more than 50: no thread is decided on a part.
+check "... having read a thread the listing cut"    grep -qF 'thread marked `(earlier comments not shown)`, was not shown to you in full: read the rest of that thread on GitHub before you decide on it' <<<"$flat"
+# A reply of ours ends a thread for the later rounds, so a read that failed is not answered at once.
+check "... a read that failed left to a later round" grep -qF 'Where that read fails, write no reply to the thread in this round' <<<"$flat"
 check "... with no mutation or marker of its own"   not grep -q -e addPullRequestReviewThreadReply -e resolveReviewThread -e 'fidfab-steward -->' "$prompt"
 check "... after committing its fixes"              test "$(line 'Commit each fix')" -lt "$(line 'Run `fidfab-pr-reply`')"
 check "... and before the rebase of a conflict"     test "$(line 'Run `fidfab-pr-reply`')" -lt "$(line 'git rebase')"

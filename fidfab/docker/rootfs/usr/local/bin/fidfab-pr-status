@@ -146,8 +146,24 @@ threads="$(jq -s --arg viewer "${viewer%\[bot\]}" '
 # A reply goes to the thread's first published comment: a pending one has no publishedAt.
 # A thread with a queued reply keeps its earlier record: refreshed, last would pass over that
 # reply where GitHub took it (posted again) and over a comment made since (resolved over it).
-jq --argjson kept "$kept" 'map({id, path, line, to: (first(.comments[] | select(.publishedAt)).author.login // "ghost"),
-    last: (.comments[-1].publishedAt // "")}) as $new
+# Each record names the branch whose pull request the thread is on, and is kept only on that one.
+# A fork restores the queue and the listing of the run it forked, on a branch of its own: what it
+# pushes is not on that pull request, whose threads fidfab-pr-reply would answer and resolve all
+# the same once this check has put the fork's branch in pr-head. So a thread listed for another
+# branch is not kept, and its reply, which no listing made here lets the helper post, leaves the
+# queue. Only here, with this branch's pull request read: a checkout on no branch for a moment (a
+# rebase cut short) has none, and loses nothing. A listing an older image wrote names no branch;
+# the run's then stands in (run.env, which a fork restores from that run).
+theirs="$(jq -c --arg b "$branch" --arg run "${FIDFAB_BRANCH:-}" 'map(select((.branch // $run) != $b) | .id)' <<<"$kept")"
+if [[ "$theirs" != '[]' ]]; then
+  kept="$(jq -c --argjson x "$theirs" 'map(select(.id | IN($x[]) | not))' <<<"$kept")"
+  jq --argjson x "$theirs" 'map(select((.thread? // null) | IN($x[]) | not))' "$out/steward-replies.json" > "$out/steward-replies.json.tmp" &&
+    mv "$out/steward-replies.json.tmp" "$out/steward-replies.json"
+  pending_replies="$(jq length "$out/steward-replies.json")"
+  echo "fidfab-pr-status: took out of the queue the replies to threads listed for another branch's pull request (a fork's, of the run it forked)" >&2
+fi
+jq --argjson kept "$kept" --arg branch "$branch" 'map({id, path, line, to: (first(.comments[] | select(.publishedAt)).author.login // "ghost"),
+    last: (.comments[-1].publishedAt // ""), $branch}) as $new
   | [$new[] | . as $t | (first($kept[] | select(.id == $t.id)) // $t)] + [$kept[] | select(.id | IN($new[].id) | not)]' \
   <<<"$threads" > "$out/pr-threads.json"
 unresolved="$(jq length <<<"$threads")"

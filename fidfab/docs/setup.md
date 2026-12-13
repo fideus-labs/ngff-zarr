@@ -311,7 +311,7 @@ select the account and model. Set `FIDFAB_MODEL_OPUS` / `FIDFAB_MODEL_FABLE` in
 `[run.environment.env]` to pin exact model IDs (defaults pass `opus` / `fable` through).
 Workflows name aliases only (`tests/check-model-aliases.sh` rejects literal IDs); the
 Codex `astra` alias is pinned the same way with `FIDFAB_MODEL_ASTRA` (default
-`gpt-6.2-astra`). The former `luna` and `terra` aliases were replaced by `astra`: `--model luna`
+`gpt-6.3-astra`). The former `luna` and `terra` aliases were replaced by `astra`: `--model luna`
 and `--model terra` now fail with exit 64, and `FIDFAB_MODEL_LUNA` and `FIDFAB_MODEL_TERRA` are
 ignored with a warning.
 

@@ -168,12 +168,14 @@ fidfab-state restore 2>/dev/null || fail "restore of the second note failed"
 # steward's held commits, in the sandbox: fidfab-pr-reply would not push those commits there either.
 cd "$tmp/run"
 git init -q --bare "$tmp/mirror.git"
-for cfg in "remote.origin.pushurl $tmp/mirror.git" "url.$tmp/mirror.git.pushInsteadOf $tmp/origin.git"; do
-  git config $cfg
+set -- remote.origin.pushurl "$tmp/mirror.git" "url.$tmp/mirror.git.pushInsteadOf" "$tmp/origin.git"   # key, value
+while (( $# )); do
+  git config "$1" "$2"
   checkpoint 01RUN "elsewhere"
   fidfab-state save 2>/dev/null
-  git notes --ref=refs/notes/fidfab/01RUN show HEAD >/dev/null 2>&1 || fail "the save did not note the checkpoint ($cfg)"
-  [[ -z "$(git -C "$tmp/mirror.git" for-each-ref)" ]] || fail "the save pushed the note to another URL ($cfg)"
-  git config --unset "${cfg%% *}"
+  git notes --ref=refs/notes/fidfab/01RUN show HEAD >/dev/null 2>&1 || fail "the save did not note the checkpoint ($1)"
+  [[ -z "$(git -C "$tmp/mirror.git" for-each-ref)" ]] || fail "the save pushed the note to another URL ($1)"
+  git config --unset "$1"
+  shift 2
 done
 echo "test-fork-state: ok"

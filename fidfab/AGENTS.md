@@ -155,7 +155,9 @@ a Docker sandbox image and tests. Keep the following in mind.
   A checkpoint is told by its `fabro(<run>): …` subject with that run's `Fabro-Run:`
   trailer, and by one date for author and committer: the history rewrite keeps the trailer alone
   on its commits, and a cherry-pick, amend or rebase of a checkpoint keeps subject, trailer and
-  author date, with a committer date of its own. What
+  author date, with a committer date of its own; an amend that takes a new author date
+  (`--reset-author`, `--date`) has one date again, and the hold tells it by the reflog
+  (`commit (amend)`). What
   `fidfab-pr-reply --preview` says of a commit (held, or already on the branch) it reads from
   the bundle and from `.fidfab/reviews/pr-head`, and whether GitHub has it from a fetch, never
   from `@{u}`.
