@@ -1,3 +1,9 @@
+## ts-v0.44.0 (2026-12-14)
+
+### 🐛 Bug Fixes
+
+- **py,ts**: apply multiscale-level scale and translation to every image ([67f78ff](https://github.com/fideus-labs/ngff-zarr/commit/67f78fff9456ab7f6c19d84c08d91af77529351b))
+
 ## ts-v0.43.0 (2026-12-03)
 
 ### BREAKING CHANGE
