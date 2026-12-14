@@ -54,7 +54,8 @@
   the branch. An amend of a checkpoint that takes a new author date is told from the
   checkpoint by the reflog alone: in a checkout that keeps none (`core.logAllRefUpdates=false`,
   or `.git/logs` removed), where `git reflog` prints nothing and does not fail, the hold takes
-  it for the checkpoint and leaves it on the branch. The held commits travel in the
+  it for the checkpoint and leaves it on the branch, as it does, saying so, where `git reflog`
+  fails; the commits above the amend are held either way. The held commits travel in the
   run's git notes on origin, which anyone who can read the repository can read and GitHub's push
   protection does not scan, from the end of the stage that drafted them, approved or not, until
   the notes are deleted
