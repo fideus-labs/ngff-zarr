@@ -339,16 +339,14 @@ function* datasetTransformFindings(ome: Json): Generator<Finding> {
         const where = `multiscales[${m}].datasets[${d}].coordinateTransformations[${i}]`;
         const kind = transform.type;
         const sequence = steps(transform);
-        if (
-          !(
-            kind === "scale" ||
-            kind === "identity" ||
-            (kind === "sequence" &&
-              sequence.length === 2 &&
-              sequence[0] === "scale" &&
-              sequence[1] === "translation")
-          )
-        ) {
+        if (!(
+          kind === "scale" ||
+          kind === "identity" ||
+          (kind === "sequence" &&
+            sequence.length === 2 &&
+            sequence[0] === "scale" &&
+            sequence[1] === "translation")
+        )) {
           yield [
             "NGFF-CT-005",
             `${where}: a dataset takes a scale, an identity or a scale then a translation, not this ${plain(kind)}`,
@@ -515,13 +513,11 @@ function* plateFindings(ome: Json): Generator<Finding> {
       ["NGFF-PL-004", row, rows, "rowIndex"],
       ["NGFF-PL-005", column, columns, "columnIndex"],
     ] as const) {
-      if (
-        !(
-          Number.isInteger(index) &&
-          (index as number) >= 0 &&
-          (index as number) < names.length
-        )
-      ) {
+      if (!(
+        Number.isInteger(index) &&
+        (index as number) >= 0 &&
+        (index as number) < names.length
+      )) {
         indexed = false;
         yield [
           code,
