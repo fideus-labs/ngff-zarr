@@ -1,3 +1,17 @@
+## py-v0.55.0 (2026-12-14)
+
+### ✨ Features
+
+- **py**: read URL-backed inputs on the pyodide-pool workers ([be3804e](https://github.com/fideus-labs/ngff-zarr/commit/be3804efc9b82e85e3e7b021c0a0139cef73c283))
+- **py**: downsample on a pyodide-pool worker pool under Pyodide ([6eab6f4](https://github.com/fideus-labs/ngff-zarr/commit/6eab6f4c989389f72d28da0eb046eb611fa909e9))
+
+### 🐛 Bug Fixes
+
+- **py**: keep region-split writes on the pyodide-pool ([491e798](https://github.com/fideus-labs/ngff-zarr/commit/491e7983d4517d891a7d608783d913f1755646c3))
+- **py**: keep itkwasm tasks unfused for chunk-aligned pool inputs ([410b53c](https://github.com/fideus-labs/ngff-zarr/commit/410b53c95159a4c0d3c61da5c2132f8aeca20ce8))
+- **py,ts**: apply multiscale-level scale and translation to every image ([67f78ff](https://github.com/fideus-labs/ngff-zarr/commit/67f78fff9456ab7f6c19d84c08d91af77529351b))
+- **py**: downsample by 1 along dims left out of a scale factor dict ([5613576](https://github.com/fideus-labs/ngff-zarr/commit/56135769e9d9edd44841aa750dbc4e7844e5e6b9))
+
 ## py-v0.54.0 (2026-12-03)
 
 ### BREAKING CHANGE
