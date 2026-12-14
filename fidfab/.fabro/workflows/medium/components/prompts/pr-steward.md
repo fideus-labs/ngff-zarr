@@ -17,9 +17,12 @@ is missing, the status check failed; use `gh pr view --json mergeable` and `gh p
    on GitHub before you decide on it (`gh api graphql` with a query, which changes nothing).
    Where that read fails, write no reply to the thread in this round, and name the thread and
    the error in the steward log (step 5): a later round lists it again and reads once more,
-   which it does not for a thread that ends with a reply of ours. Where the log shows the read
-   of that thread failing in an earlier round too, set `"resolve"` to `false` for it and say
-   in the reply what was not read.
+   which it does not for a thread that ends with a reply of ours. A failed read is no reason
+   to take out or change a reply an earlier round left for the thread (`replies not posted`,
+   below): it answers the thread as that round read it, and `fidfab-pr-reply` holds it back
+   where a comment was made on the thread since. The one exception to writing no reply: where
+   the thread has no such reply and the log shows its read failing in an earlier round too,
+   write one, with `"resolve"` set to `false`, that says what was not read.
 
    A thread can repeat a finding that a review of this run decided before the pull request
    was opened; the CodeRabbit app, for one, comments on the diff the CodeRabbit CLI reviewed.

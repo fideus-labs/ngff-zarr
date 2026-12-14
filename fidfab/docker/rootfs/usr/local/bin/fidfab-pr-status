@@ -50,7 +50,12 @@ if [[ "$gated" == false && -f "$out/steward-replies.json" ]]; then
       '[.[] | select(.id | IN($r[0] | arrays | .[] | objects | .thread))]' "$f" 2>/dev/null)" || kept='[]'
     break
   done
-  printf '%s\n' "$kept" > "$out/pr-threads-kept.json.tmp" && mv "$out/pr-threads-kept.json.tmp" "$out/pr-threads-kept.json"
+  # A copy that cannot be written stops the check (left of && alone, the failure would not, under
+  # set -e) before the rm below takes the listing, which the next check then still has. Not its
+  # text or the head: the steward is to find this round without a listing, not with the last one's.
+  printf '%s\n' "$kept" > "$out/pr-threads-kept.json.tmp" && mv "$out/pr-threads-kept.json.tmp" "$out/pr-threads-kept.json" || {
+    rm -f "$out/pr-status.md" "$out/pr-head"
+    echo "fidfab-pr-status: cannot write $out/pr-threads-kept.json" >&2; exit 1; }
 else
   rm -f "$out/pr-threads-kept.json"
 fi
@@ -153,12 +158,17 @@ threads="$(jq -s --arg viewer "${viewer%\[bot\]}" '
 # branch is not kept, and its reply, which no listing made here lets the helper post, leaves the
 # queue. Only here, with this branch's pull request read: a checkout on no branch for a moment (a
 # rebase cut short) has none, and loses nothing. A listing an older image wrote names no branch;
-# the run's then stands in (run.env, which a fork restores from that run).
+# the run's then stands in (run.env, which a fork restores from that run). With neither (a restore
+# cut short moves run.env in last), nothing says the thread is this branch's, and it is not kept:
+# kept, its reply would be posted, since this check puts the branch in pr-head.
 theirs="$(jq -c --arg b "$branch" --arg run "${FIDFAB_BRANCH:-}" 'map(select((.branch // $run) != $b) | .id)' <<<"$kept")"
 if [[ "$theirs" != '[]' ]]; then
   kept="$(jq -c --argjson x "$theirs" 'map(select(.id | IN($x[]) | not))' <<<"$kept")"
-  jq --argjson x "$theirs" 'map(select((.thread? // null) | IN($x[]) | not))' "$out/steward-replies.json" > "$out/steward-replies.json.tmp" &&
-    mv "$out/steward-replies.json.tmp" "$out/steward-replies.json"
+  # A queue that cannot be rewritten stops the check before the listing is written without those
+  # threads: fidfab-pr-reply takes no queue that names a thread the listing lacks, and no later
+  # check would find them to take out. Stopped, the next one has them in the copy.
+  jq --argjson x "$theirs" 'map(select((.thread? // null) | IN($x[]) | not))' "$out/steward-replies.json" > "$out/steward-replies.json.tmp" && mv "$out/steward-replies.json.tmp" "$out/steward-replies.json" ||
+    { echo "fidfab-pr-status: cannot rewrite $out/steward-replies.json" >&2; exit 1; }
   pending_replies="$(jq length "$out/steward-replies.json")"
   echo "fidfab-pr-status: took out of the queue the replies to threads listed for another branch's pull request (a fork's, of the run it forked)" >&2
 fi
