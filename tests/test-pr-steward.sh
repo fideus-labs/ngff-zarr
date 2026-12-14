@@ -311,11 +311,29 @@ jq -n '[{thread: "PRRT_1", body: "Handled", resolve: true}, {thread: "PRRT_2", b
 # that has none, a rebase cut short that left HEAD on no branch) nothing leaves the queue.
 check "without a pull request the queue is left alone" test "$(GH_NO_PR=1 FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c 'map(.thread)' .fidfab/reviews/steward-replies.json)" = $'no-pr\n["PRRT_1","PRRT_2"]'
 cp "$tmp/forked-threads" .fidfab/reviews/pr-threads.json
+# The copy and the queue are written or the check stops: one that went on would remove the listing
+# without its copy, or write one without the other branch's threads while their replies are still
+# queued, which fidfab-pr-reply refuses the whole queue for, and no later check takes out. Stopped,
+# the next check has the threads, in the listing or the copy, and takes them out. The listing's
+# text does not stay for the steward to read as this round's.
+echo stale > .fidfab/reviews/pr-status.md
+mkdir .fidfab/reviews/pr-threads-kept.json.tmp
+check "a copy that cannot be written fails the status" not quiet env THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status
+check "... the listing kept, but not its text"      test -s .fidfab/reviews/pr-threads.json -a ! -e .fidfab/reviews/pr-status.md
+rmdir .fidfab/reviews/pr-threads-kept.json.tmp; mkdir .fidfab/reviews/steward-replies.json.tmp
+check "a queue that cannot be rewritten fails it too" not quiet env THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status
+check "... before a listing without those threads"  test ! -e .fidfab/reviews/pr-threads.json -a "$(jq -c 'map(.id)' .fidfab/reviews/pr-threads-kept.json)" = '["PRRT_1","PRRT_2"]'
+rmdir .fidfab/reviews/steward-replies.json.tmp
 check "a thread listed for another branch is not kept" test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>"$tmp/err" | label; jq -c 'map(.id)' .fidfab/reviews/pr-threads.json)" = $'work\n["PRRT_2"]'
 check "... and its reply leaves the queue, ours stays" test "$(jq -c 'map(.thread)' .fidfab/reviews/steward-replies.json)" = '["PRRT_2"]'
 check "... which the status says"                   grep -qF "took out of the queue the replies to threads listed for another branch's pull request" "$tmp/err"
 jq 'map(.branch = "fabro/run/01FORKED")' .fidfab/reviews/pr-threads.json > "$tmp/t" && mv "$tmp/t" .fidfab/reviews/pr-threads.json
 check "... and with none of ours left, nothing waits" test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c . .fidfab/reviews/steward-replies.json)" = $'done\n[]'
+# A listing without a branch, in a checkout without the run's (a restore cut short, which moves
+# run.env in last): nothing says the thread is this branch's, and kept, its reply would be posted.
+jq 'map(del(.branch))' "$tmp/forked-threads" > .fidfab/reviews/pr-threads.json
+jq -n '[{thread: "PRRT_1", body: "Handled", resolve: true}]' > .fidfab/reviews/steward-replies.json
+check "a thread no record names a branch for is not kept" test "$(THREADS="$FIX/resolved.json" FIDFAB_STEWARD_GATE=false fidfab-pr-status 2>/dev/null | label; jq -c . .fidfab/reviews/steward-replies.json)" = $'done\n[]'
 rm .fidfab/reviews/steward-replies.json
 FIDFAB_STEWARD_GATE=false fidfab-pr-status >/dev/null
 check "... and with no reply queued, no copy kept"  test ! -e .fidfab/reviews/pr-threads-kept.json
@@ -766,13 +784,17 @@ log="$(git rev-parse --git-path logs/HEAD)"
 awk -v h="$(github)" 'BEGIN { for (i = 0; i < 3300; i++) printf "%s %s t <t@example.invalid> 1 +0000\tcommit (amend): filler\n", h, h }' >> "$log"
 check "... whatever the number of amends in the reflog" quiet fidfab-pr-commits hold
 grep -v 'commit (amend): filler$' "$log" > "$tmp/reflog" && cp "$tmp/reflog" "$log"
-# Without the reflog's answer the amend would pass for a checkpoint and stay on the branch. No damage
-# to the reflog makes git fail (it reads the branch's, or prints nothing), so a git that does stands in.
-amend; mkdir "$tmp/noreflog"
+# Without the reflog's answer the amend passes for a checkpoint and stays on the branch. The hold
+# says so and goes on: stopped, it would leave what is drafted above the amend, and every drafted
+# commit where there is no amend, for the checkpoint to push as well. No damage to the reflog makes
+# git fail (it reads the branch's, or prints nothing), so a git that does stands in.
+amend; echo unread > unread.txt && git add unread.txt && git commit -q -m "Drafted above"; mkdir "$tmp/noreflog"
 printf '#!/bin/sh\n[ "$1" = reflog ] && exit 128\nexec %s "$@"\n' "$(command -v git)" > "$tmp/noreflog/git" && chmod +x "$tmp/noreflog/git"
-check "a reflog git cannot read stops the hold"      not quiet env PATH="$tmp/noreflog:$PATH" fidfab-pr-commits hold
-check "... with nothing held, the branch as it was"  test -e amended.txt -a ! -e "$b"
-git reset -q --hard "$(github)"
+rc=0; env PATH="$tmp/noreflog:$PATH" fidfab-pr-commits hold > "$h" 2>&1 || rc=$?
+check "a reflog git cannot read does not stop the hold" test "$rc" = 0
+check "... which says an amend is not told"          grep -qF "cannot read the reflog, which tells an amended checkpoint from one of Fabro's" "$h"
+check "... and holds what is drafted above it"       test -e amended.txt -a ! -e unread.txt -a -s "$b"
+quiet fidfab-pr-commits restore; git reset -q --hard "$(github)"
 # The checkpoints below it are found as before: one Fabro has yet to push stays on the branch.
 git commit -q --allow-empty -m "fabro(01RUN): status (success)" -m "Fabro-Run: 01RUN"
 unpushed="$(git rev-parse HEAD)"
@@ -1251,6 +1273,11 @@ check "... the replies it wrote to the helper's file" grep -qF '`.fidfab/reviews
 check "... having read a thread the listing cut"    grep -qF 'thread marked `(earlier comments not shown)`, was not shown to you in full: read the rest of that thread on GitHub before you decide on it' <<<"$flat"
 # A reply of ours ends a thread for the later rounds, so a read that failed is not answered at once.
 check "... a read that failed left to a later round" grep -qF 'Where that read fails, write no reply to the thread in this round' <<<"$flat"
+# Said as the exception it is: read as one more rule beside "write no reply", the second failure
+# would be put off like the first, round after round. And not for a thread an earlier round left
+# a reply for (a push that failed): that one was written with the thread read, and stays.
+check "... but for a second failure, as an exception" grep -qF 'The one exception to writing no reply: where the thread has no such reply and the log shows its read failing in an earlier round too, write one, with `"resolve"` set to `false`, that says what was not read' <<<"$flat"
+check "... and keeps that thread's earlier reply"   grep -qF 'A failed read is no reason to take out or change a reply an earlier round left for the thread' <<<"$flat"
 check "... with no mutation or marker of its own"   not grep -q -e addPullRequestReviewThreadReply -e resolveReviewThread -e 'fidfab-steward -->' "$prompt"
 check "... after committing its fixes"              test "$(line 'Commit each fix')" -lt "$(line 'Run `fidfab-pr-reply`')"
 check "... and before the rebase of a conflict"     test "$(line 'Run `fidfab-pr-reply`')" -lt "$(line 'git rebase')"

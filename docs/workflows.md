@@ -374,8 +374,10 @@ change the default in your copy of `workflow.toml`). The steward then reads the 
 screen, and runs `fidfab-pr-reply` itself, without an approval. A thread the listing does not
 show in full (a comment cut at 4000 characters, more than 50 comments) it reads on GitHub before
 it decides on it. A read that fails it leaves to the next round, without a reply (a thread that
-ends with a reply of ours is not taken up again); after a second failure it answers the thread
-unresolved, saying what it did not read. The order is the same: it commits
+ends with a reply of ours is not taken up again); only after a second failure does it answer the
+thread unresolved, saying what it did not read. A failed read does not take a reply an
+earlier round left unposted for that thread out of the queue: it answers the thread as that round
+read it, and the helper holds it back where a comment was made since. The order is the same: it commits
 its fixes, and the helper pushes them, then resolves each thread, then replies. A push GitHub
 rejects therefore resolves and answers nothing, and a later round lists the threads again; a push it
 rejects for what a commit changes (a workflow file, without the `workflow` scope) never goes
@@ -398,7 +400,9 @@ replies against, and sends the steward back, which keeps it beside its new repli
 such a thread only on the branch whose pull request it was listed for: a fork, a new run on a
 branch of its own, restores the queue of the run it forked, whose pull request does not get what
 the fork pushes, so a status check of the fork that finds its branch a pull request of its own
-takes those replies out of the queue and says so; without one it changes nothing.
+takes those replies out of the queue and says so; without one it changes nothing. A thread whose
+branch nothing records (a listing an older image wrote, restored without `run.env`) is not kept
+either, since its reply would be posted.
 
 ### Commit history
 

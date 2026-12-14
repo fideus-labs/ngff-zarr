@@ -77,11 +77,13 @@ case "${1:-}" in
     # Not an amend that takes a new author date (--reset-author, --date): it has one date again,
     # and of a checkpoint the subject and the trailer. The reflog says how HEAD came by a commit,
     # and an amend made in this sandbox is the agent's: Fabro commits each checkpoint anew. Without
-    # the reflog's answer an amend would pass for a checkpoint and stay on the branch, so a read that
-    # fails stops the hold (a checkout that keeps no reflog has no such answer: git prints nothing).
+    # the reflog's answer such an amend passes for a checkpoint and stays on the branch, as in a
+    # checkout that keeps no reflog (git prints nothing). A read that fails is said and does not stop
+    # the hold: stopped, it would leave that amend and every other drafted commit for the checkpoint
+    # to push, where going on holds all above the amend, and all there is without one.
     # The hashes reach awk as a file: a long reflog's are more than one environment string takes.
     amended="$(git reflog --format='%H %gs' | awk '$2 == "commit" && $3 == "(amend):" { print $1 }')" ||
-      die "cannot read the reflog, which tells an amended checkpoint from one of Fabro's: nothing held"
+      echo "fidfab-pr-commits: cannot read the reflog, which tells an amended checkpoint from one of Fabro's: an amend of a checkpoint, if there is one, is taken for the checkpoint and stays on the branch, not held" >&2
     base="$(git log --format='%H%x09%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x09%at%x09%ct%x09%s' "${known:+$known..}HEAD" |
       awk -F '\t' 'reflog { amended[$1]; next }
         $2 != "" && $3 == $4 && index($5, "fabro(" $2 "): ") == 1 && !($1 in amended) && !n++ { print $1 }' \
