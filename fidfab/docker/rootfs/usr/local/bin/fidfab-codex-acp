@@ -4,7 +4,7 @@
 # Usage: fidfab-codex-acp [--model <alias|id>] [--effort <minimal|low|medium|high|xhigh>]
 #
 # Model aliases:
-#   astra -> ${FIDFAB_MODEL_ASTRA:-gpt-6.2-astra}   (independent review)
+#   astra -> ${FIDFAB_MODEL_ASTRA:-gpt-6.3-astra}   (independent review)
 # Any other value is passed to Codex unchanged. Workflows in this repository use
 # aliases only (tests/check-model-aliases.sh); pin IDs with FIDFAB_MODEL_ASTRA.
 # The former luna and terra aliases were replaced by astra and are rejected.
@@ -45,7 +45,7 @@ for former in luna terra; do
 done
 
 case "$model" in
-  astra|"") model="${FIDFAB_MODEL_ASTRA:-gpt-6.2-astra}" ;;
+  astra|"") model="${FIDFAB_MODEL_ASTRA:-gpt-6.3-astra}" ;;
 esac
 
 # CODEX_CONFIG below is JSON built by interpolation; restrict both values to plain tokens so a

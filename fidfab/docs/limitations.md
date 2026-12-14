@@ -51,7 +51,10 @@
   before it or changes the checkout after it is pushed with Fabro's checkpoint all the same,
   with the held commits a revise stage had put back when it failed;
   the reply preview, which a failed draft or revise leads to, lists that work as already on
-  the branch. The held commits travel in the
+  the branch. An amend of a checkpoint that takes a new author date is told from the
+  checkpoint by the reflog alone: in a checkout that keeps none (`core.logAllRefUpdates=false`,
+  or `.git/logs` removed), where `git reflog` prints nothing and does not fail, the hold takes
+  it for the checkpoint and leaves it on the branch. The held commits travel in the
   run's git notes on origin, which anyone who can read the repository can read and GitHub's push
   protection does not scan, from the end of the stage that drafted them, approved or not, until
   the notes are deleted

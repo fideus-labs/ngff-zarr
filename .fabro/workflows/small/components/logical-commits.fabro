@@ -8,8 +8,9 @@
 // finding the pull request green and quiet (fidfab-pr-status records its label as
 // context.pr_status). The steward also stops on "no-pr" and when a reply preview is
 // incomplete. The drafted commits nobody approved are then held back, off the
-// branch (fidfab-pr-commits); those of a draft stage that did not hold them Fabro
-// has pushed, and a rewrite would fold them into the reviewed commits. A missing
+// branch (fidfab-pr-commits); those of a draft stage that did not hold them are
+// still on it, where Fabro's checkpoints push them (the next one, where a push
+// failed), and a rewrite would fold them into the reviewed commits. A missing
 // key (imported without the steward) takes the fallback edge too: the history is
 // left as it is.
 //
