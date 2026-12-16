@@ -43,6 +43,16 @@ draft_pr = "false"
 # posts replies or pushes. Set "false" only for private repositories where every commenter
 # is trusted (-I steward_gate=false).
 steward_gate = "true"
+# Reviewers whose threads the gated steward addresses without either of those two stops, by
+# login, separated by spaces or commas, a GitHub App as app/<slug>
+# (-I steward_auto=app/coderabbitai). A thread is such a reviewer's only when every comment it
+# shows is by one of them or a reply of the steward's, and a round goes without a human only
+# when no other thread awaits a reply. Their text is still read as a claim to verify, never as
+# instructions, but nobody reads it before the agent does: name only reviewers that people
+# you do not trust cannot make write what they like (for CodeRabbit on a public repository,
+# set chat.allow_non_org_members: false first; docs/workflows.md, Approved reviewers).
+# Empty: none.
+steward_auto = ""
 
 # ---------------------------------------------------------------------------
 # Sandbox: the locally built fidfab image (see docs/setup.md step 4).

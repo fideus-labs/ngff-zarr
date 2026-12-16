@@ -122,7 +122,7 @@ a Docker sandbox image and tests. Keep the following in mind.
   `docker/config/codex-config.toml`.
 - `tests/test-pr-steward.sh` must pass after any change to `fidfab-pr-status`,
   `fidfab-pr-reply`, `fidfab-pr-commits`, `fidfab-pr-wait`, `fidfab-pr-label`, `quote.jq`,
-  `checks.jq`, the mark, wait, backoff or publish node of `pr-steward.fabro`, `pr-steward.md`,
+  `checks.jq`, the mark, wait, backoff, auto or publish node of `pr-steward.fabro`, `pr-steward.md`,
   `pr-steward-revise.md`, `partials/steward-replies.md` or a workflow graph's `stall_timeout`.
   Only `fidfab-pr-reply` resolves a review thread or replies to
   one, from the checkout's top level wherever it is started, in one order: push, resolve, reply. It
@@ -161,6 +161,23 @@ a Docker sandbox image and tests. Keep the following in mind.
   `fidfab-pr-reply --preview` says of a commit (held, or already on the branch) it reads from
   the bundle and from `.fidfab/reviews/pr-head`, and whether GitHub has it from a fetch, never
   from `@{u}`.
+  `steward_auto` names reviewers whose threads take neither gate, and `fidfab-pr-status` alone
+  says which threads those are (label `auto`), never an agent: every comment the listing shows
+  of the thread is written by one of them (one at least), or by the viewer with the marker, and
+  last edited by nobody else, each by login and kind of account (`app/<slug>` is the `Bot`, a bare login the
+  `User`: GraphQL gives a Bot's login without `[bot]`, and a user may take an App's slug as
+  login; cli/cli review comments, read on 2026-12-15). A round is `auto` only when every thread
+  that awaits a reply is such a thread and no draft's held commits or replies wait for a
+  human's approval (no edge leads from such a draft to a status check but through `publish`,
+  and the check does not rest on that), and then the listing and `pr-threads.json` hold those
+  alone. Its stage has the draft's prompt and leads to `publish`, so the hold, the push before
+  any reply and the refusals stay as on the gated path; a failure or a refusal leads to the
+  human. `auto` is the first target of `status` and `wait` by name, so their `done` edges carry
+  the weight: a label without an edge ends the steward, and starts no agent. A comment its
+  author deleted is in no listing, so the rule does not see a stranger who had an approved bot
+  answer in its own thread; only the bot's own settings keep strangers from it
+  (`chat.allow_non_org_members: false` in `.coderabbit.yaml`). The prompts say what an unscreened listing is, not that a human screened it: that is
+  the listing's to say.
 - `tests/test-review-wrappers.sh` must pass after any change to `fidfab-codex-acp`,
   `fidfab-coderabbit`, `fidfab-walls`, `preflight.fabro` or the credential step of `fidfab-bootstrap`.
 - `tests/test-fork-state.sh` must pass after any change to `fidfab-state`, to a helper that
