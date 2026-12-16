@@ -27,6 +27,18 @@
 // fidfab-pr-reply itself (prompts/pr-steward.md), so a thread is resolved and
 // answered only after its fix is pushed, as on the gated path.
 //
+// The steward_auto input, which the importing workflow must define too, names reviewers
+// whose threads take neither gate (logins, a GitHub App as app/<slug>; empty for none).
+// fidfab-pr-status decides, not an agent: a thread is such a reviewer's when every comment
+// it shows was written by one of them (one at least) or is a reply of ours, by login and
+// kind of account, and last edited by nobody else. Where every thread that awaits a reply
+// is one, and no draft's held commits or replies wait for the approval, the status says
+// auto, lists those threads alone, and the round goes from auto, a stage with the draft's
+// prompt, straight to publish: fidfab-pr-reply still accepts only the listed threads and
+// pushes before it resolves or answers. Whatever it refuses, and a stage that failed, goes
+// to the human like a draft's (the preview, then approve). What such a reviewer writes is
+// untrusted text all the same, which nobody reads before the agent does.
+//
 // Fabro pushes a checkpoint of every stage to the pull request's branch, with
 // whatever the stage committed or left in the work tree, and nothing comes
 // between an agent's stage and its checkpoint. So draft and revise end by taking
@@ -63,7 +75,7 @@ digraph PRSteward {
   exit  [shape=Msquare,  label="Exit"]
 
   mark    [label="Label the PR steward-in-progress", script="fidfab-pr-label add", retry_policy="none"]
-  status  [label="PR status", script="FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} fidfab-pr-status",
+  status  [label="PR status", script="FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} FIDFAB_STEWARD_AUTO={{ inputs.steward_auto }} fidfab-pr-status",
            output_schema="routing", retry_policy="linear", max_visits=200]
   steward [label="Steward PR (Claude opus)", class="claude opus git",
            backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
@@ -71,6 +83,9 @@ digraph PRSteward {
   screen  [shape=hexagon, max_visits=200,
            label="Unresolved review threads and their authors are listed above. No agent has read them. Let the steward address them, or resolve or hide comments on GitHub first and re-check. Typed text also re-checks; it is not passed to the steward."]
   draft   [label="Draft replies (Claude opus)", class="claude opus git",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/pr-steward-draft.md", fidelity="truncate", max_visits=200]
+  auto    [label="Address approved reviewers (Claude opus)", class="claude opus git",
            backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
            prompt="@prompts/pr-steward-draft.md", fidelity="truncate", max_visits=200]
   preview [label="Preview replies", script="fidfab-pr-reply --preview", max_visits=200]
@@ -89,7 +104,7 @@ digraph PRSteward {
            script="fidfab-pr-reply; case $? in 0) echo '{\"preferred_next_label\":\"posted\"}' ;; 3) echo '{\"preferred_next_label\":\"refused\"}' ;; *) exit 1 ;; esac"]
   wait    [label="Wait for a PR event (3 hours at most, 1 hour without events), then PR status", timeout="185m", max_visits=200,
            output_schema="routing",
-           script="if command -v fidfab-pr-wait >/dev/null; then fidfab-pr-wait; else sleep 3600; fi; FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} fidfab-pr-status"]
+           script="if command -v fidfab-pr-wait >/dev/null; then fidfab-pr-wait; else sleep 3600; fi; FIDFAB_STEWARD_GATE={{ inputs.steward_gate }} FIDFAB_STEWARD_AUTO={{ inputs.steward_auto }} fidfab-pr-status"]
   backoff [label="Wait 1 hour", shape=insulator, duration="60m", max_visits=200]
   done    [shape=diamond, label="PR green & quiet"]
 
@@ -97,8 +112,12 @@ digraph PRSteward {
   mark    -> status  [condition="outcome=failed"]  // unlabelled, the steward works all the same
   status  -> steward [label="work"]
   status  -> screen  [label="review"]
+  status  -> auto    [label="auto"]
   status  -> wait    [label="pending"]
-  status  -> done    [label="done"]
+  // weight: where no label matches (an image newer than this graph), Fabro takes the heaviest
+  // edge without a condition, then the first by its target's name, which auto would be: an
+  // unknown label ends the steward, it does not start an agent on threads nobody screened.
+  status  -> done    [label="done", weight=1]
   status  -> done    [label="no-pr"]
   status  -> steward [condition="outcome=failed"]
   screen  -> draft   [label="[A] Address these threads"]
@@ -109,6 +128,10 @@ digraph PRSteward {
   // on the branch included: the preview lists them under ALREADY ON THE BRANCH, in this run.
   draft   -> unfinished [condition="outcome=failed"]
   unfinished -> preview
+  // Approved reviewers' threads alone: no screen and no approval. What publish refuses, and a
+  // stage that failed, has the human's preview and approval after all.
+  auto    -> publish
+  auto    -> unfinished [condition="outcome=failed"]
   preview -> done     [condition="outcome=failed"]  // incomplete preview: stop, never approve or push it
   approve -> publish  [label="[P] Post replies and push"]
   approve -> feedback [freeform=true]
@@ -127,8 +150,9 @@ digraph PRSteward {
   backoff -> status
   wait    -> steward [label="work"]
   wait    -> screen  [label="review"]
+  wait    -> auto    [label="auto"]
   wait    -> wait    [label="pending"]
-  wait    -> done    [label="done"]
+  wait    -> done    [label="done", weight=1]
   wait    -> done    [label="no-pr"]
   wait    -> status  [condition="outcome=failed"]
   done    -> exit

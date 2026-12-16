@@ -60,6 +60,14 @@
   protection does not scan, from the end of the stage that drafted them, approved or not, until
   the notes are deleted
   ([Review comments are untrusted](workflows.md#review-comments-are-untrusted)).
+- A round for approved reviewers (`steward_auto`) has not run in Fabro or against GitHub.
+  `fidfab-pr-status` is tested against a stubbed `gh`, and the graph with `fabro validate`; that
+  GitHub's API names an App's comments by a `Bot` with a login without `[bot]`, and gives a
+  comment's `editor`, was read from the review comments of a public repository (cli/cli,
+  2026-12-15). Not seen: how it names the account of a GitHub App's own token (`viewer`), which
+  the helper takes to end in `[bot]`; named otherwise, the steward's replies are not known as its
+  own, and a thread it answered goes to the screen. The list does not vouch for what an
+  approved reviewer writes ([Approved reviewers](workflows.md#approved-reviewers)).
 - The ungated steward (`steward_gate=false`) has not posted through `fidfab-pr-reply` in a live run
   yet. Probe runs (Fabro 0.423, the `local` environment, a stand-in ACP agent) showed the prompt
   each setting of the gate renders, and the helper is tested against a stubbed `gh`. In three

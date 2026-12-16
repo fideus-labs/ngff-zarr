@@ -61,7 +61,9 @@
 | `verify` | Existing branch | the preflight's, only when a wall is down; steward review screening and reply approval | Verification pipeline only, PR and steward |
 
 The steward gates are on by default and only appear when a PR has review threads awaiting a
-reply; `-I steward_gate=false` turns them off for private repositories.
+reply; `-I steward_gate=false` turns them off for private repositories, and
+`-I steward_auto=app/coderabbitai` for the threads of the reviewers it names
+([what that trusts](docs/workflows.md#approved-reviewers)).
 
 <p align="center">
   <img src="docs/graphs/medium.svg" alt="fidfab medium workflow graph" width="320">
@@ -88,7 +90,7 @@ Each stage is a Fabro subgraph in `components/` that can be imported into your o
 | `security-review.fabro` | opus security review of the changes, then verify and address |
 | `personal-data-audit.fabro` | Codex decides whether the changes touch potentially personal data; if so runs the [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill) and opus addresses the findings |
 | `commit-and-pr.fabro` | Descriptive commit, `gh pr create --fill`, then title and body rewritten from the diff |
-| `pr-steward.fabro` | Labels the pull request `steward-in-progress`, then an hourly loop: review threads (human-screened, replies approved before they are posted, and the commits the steward holds back before they are pushed; a stage that fails before its hold pushes them all the same, see [what the hold does not do](docs/workflows.md#review-comments-are-untrusted); unless `steward_gate=false`), conflicts, CI; exits when all clear |
+| `pr-steward.fabro` | Labels the pull request `steward-in-progress`, then an hourly loop: review threads (human-screened, replies approved before they are posted, and the commits the steward holds back before they are pushed; a stage that fails before its hold pushes them all the same, see [what the hold does not do](docs/workflows.md#review-comments-are-untrusted); unless `steward_gate=false`, or for threads that are wholly those of reviewers named in `steward_auto`), conflicts, CI; exits when all clear |
 | `logical-commits.fabro` | After the steward, if it ended green and quiet: opus rewrites the branch into logically related commits with meaningful messages, leaving the code unchanged, and force-pushes the pull request branch. Rewritten or not, the `steward-in-progress` label then comes off |
 | `plan-with-files.fabro` | planning-with-files draft, human approve/revise loop |
 
