@@ -92,8 +92,9 @@ is missing, the status check failed; use `gh pr view --json mergeable` and `gh p
    again. If that reply fails once more, take it out and name the thread in the steward log and
    in your summary as resolved without its reply.
 {% else %}
-1. **Review comments.** A human screens review threads and approves the replies in a
-   separate step. Do not read, reply to or resolve PR comments, reviews or threads here.
+1. **Review comments.** Review threads are addressed in a separate step: a human screens
+   them and approves the replies, but for those of reviewers the operator approved. Do not
+   read, reply to or resolve PR comments, reviews or threads here.
 {% endif %}
 2. **Merge conflicts.** If `mergeable` is `CONFLICTING`, `git fetch origin`, then check the
    base branch before you rebase onto it:

@@ -11,7 +11,7 @@ refuses a branch that has lost a commit GitHub has. Then check that the fix of e
 reply resolves is still on the branch: where it is not, set `"resolve"` to `false` for that
 thread unless its reply shows with evidence that the thread's point does not hold, and say in
 the reply what became of the fix. Write the replies file again even where the replies stay as
-they were: replies older than the feedback are refused. The screened threads are still in
+they were: replies older than the feedback are refused. The threads are still listed in
 `.fidfab/reviews/pr-status.md`.
 
 {% include "partials/steward-replies.md" %}

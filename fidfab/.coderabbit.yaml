@@ -1,0 +1,10 @@
+# CodeRabbit's settings for this repository's pull requests. With inheritance, the web app's
+# settings and the organization's defaults stay in force: a file here replaces them otherwise.
+inheritance: true
+chat:
+  # Only members of the organization may address CodeRabbit in a comment: a question, or a
+  # command such as `@coderabbitai review`. The PR steward can address CodeRabbit's review
+  # threads without a human (steward_auto, docs/workflows.md#approved-reviewers), so nobody
+  # else is to have a say in what CodeRabbit writes there. Its automatic reviews are not
+  # affected.
+  allow_non_org_members: false

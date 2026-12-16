@@ -173,7 +173,7 @@ feedback to request a revision, pick "Approve" to continue ([interviews](https:/
 
 Inputs (`-I key=value`): `plans_dir` (default `docs/plans`, `docs/roadmap` for `large`),
 `plan_slug` (default `task`), `draft_pr` (`true`/`false`), `steward_gate` (default `true`,
-see below).
+see below), `steward_auto` (default empty, see [approved reviewers](#approved-reviewers)).
 
 When `plan_slug` is left at `task` and the run starts from a topic branch (the checkout's
 current branch, or `--target OWNER/REPO@branch`), the slug becomes the run date and the branch
@@ -403,6 +403,69 @@ the fork pushes, so a status check of the fork that finds its branch a pull requ
 takes those replies out of the queue and says so; without one it changes nothing. A thread whose
 branch nothing records (a listing an older image wrote, restored without `run.env`) is not kept
 either, since its reply would be posted.
+
+#### Approved reviewers
+
+`steward_auto` names reviewers whose threads take neither gate: logins, separated by spaces or
+commas, a GitHub App as `app/<slug>`, the way `gh` names one
+(`-I steward_auto=app/coderabbitai` for the CodeRabbit App; `coderabbitai[bot]` is read as
+the same). It is empty by default.
+`fidfab-pr-status` decides which threads those are, before any agent runs:
+
+- A thread is an approved reviewer's when every comment the listing shows of it was written by
+  one of them, or is a reply of the steward's, and was last edited by nobody else, and one of
+  them at least is the reviewer's. One comment by anyone else (a person who answers the bot in
+  its thread) sends the thread to the screen, until that comment is hidden on GitHub: hidden,
+  its text is not listed. So does a thread of more than 50 comments, whose earlier ones the
+  listing does not have. A comment its author deleted is in no listing, and neither is the
+  fact that there was one: see below.
+- A reviewer is matched by login and kind of account. GitHub's API gives an App's login without
+  the `[bot]` its pages show, and a user may take as login the slug an App has, so
+  `app/coderabbitai` is the App alone and `coderabbitai` a user of that name alone. A reply
+  of the steward's is one by the account the run posts as that carries the steward's marker;
+  the marker alone anyone can write. Where the run's token cannot say which account that is,
+  a thread the steward answered goes to the screen.
+- A round goes without a human only when every thread that awaits a reply is such a thread.
+  With one that is not, the screen lists them all, as it does without the input. So it does
+  while held commits or replies of a draft wait for a human's approval: such a round would
+  put those commits back and push them with its own. No stage leaves them where the status
+  is checked next; the check does not rely on that.
+
+In such a round the listing has those threads alone and says that no human screened it. A
+thread of anyone else's that ends with the steward's reply and waits for its reviewer is not
+shown to the agent, and `fidfab-pr-reply` refuses a reply to it. The steward drafts as in a
+screened round and holds its commits, and the next stage puts them back, pushes and posts
+without the approval. What that stage refuses (a held commit that no longer applies, a push
+origin rejects) or fails at, and a draft that failed, leads to the preview and the approval
+gate after all.
+
+What it does not do is make the reviewer's text safe. The list says who wrote a comment, which
+GitHub vouches for, not what made them write it. A review bot is a language model that reads
+the pull request, and on a repository where people you do not trust can summon it with a
+comment, they may get it to open a thread of its own with text meant for the steward, or to
+answer them in one of its threads and then delete their own comment, which leaves the bot's
+answer in a thread that shows nobody else. The rule above does not see either. The
+steward is told to read an approved reviewer's comment as a claim to verify, never as
+instructions, like any other; but nobody reads it before the agent does, and nobody approves
+what the agent then has pushed and posted. Name a reviewer only where you accept that.
+
+CodeRabbit can be told to answer members of the organization alone, which closes both to
+everybody else. The members can still summon it: to name the bot is to trust them with what
+it then writes. In a repository that belongs to a GitHub organization,
+`chat.allow_non_org_members: false`, in the repository's `.coderabbit.yaml` or in
+CodeRabbit's web app, leaves comments to the bot, its commands (`@coderabbitai review`)
+included, to members of the organization; its automatic reviews go on (CodeRabbit's
+configuration reference and changelog of 2026-03-16, read on 2026-12-15). Set it before you name
+`app/coderabbitai` for a public repository, as this repository's `.coderabbit.yaml` does. A
+repository's file replaces the web app's settings for it unless it also sets
+`inheritance: true`, and CodeRabbit reads it from the head of a pull request that a trusted
+author opened from a branch of the repository, else from the base: a branch cut before the
+file was merged does not have it. The setting stops the summons, not what the bot reads of
+its own accord when it reviews.
+
+The last editor is checked because a person with write access can edit anyone's comment (such
+a person can push to the branch as well). With `steward_gate=false` the input does nothing:
+that steward takes every thread already.
 
 ### Commit history
 
