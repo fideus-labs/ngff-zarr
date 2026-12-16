@@ -259,7 +259,7 @@ development with fidfab"); fidfab's own constraints are in `fidfab/AGENTS.md`.
   pixi environments, Playwright browsers) and adds the Fabro environment
   `ngff-zarr` to the server's settings; it never restarts the server, which
   would interrupt runs in progress. `docker/smoke.sh` checks a built image.
-  In a sandbox the pixi environments of `py/` (`test`, `lint`),
+  In a sandbox the pixi environments of `py/` (`test`, `lint`, `data`),
   `mcp/` (`dev`) and `ts/` are already installed for a checkout at
   `/workspace`.
 - `fabro validate`, `fabro graph` and `fabro preflight` are not read-only: on a
@@ -428,9 +428,16 @@ import { FetchStore, FileSystemStore } from "@zarrita/storage";
 
 ## Testing Infrastructure
 
-- **Fixtures**: `input_images` fixture provides test datasets via pooch
-  downloads
-- **Test Data**: Located in `py/test/_data.py` with `extract_dir` and
+- **Test Data**: the Hugging Face dataset `fideus-labs/ngff-zarr-test-data`,
+  pinned to a commit by the `download-test-data` task of `py/pyproject.toml`,
+  which downloads its archive `ngff-zarr-test-data.tar` with the `hf` CLI of
+  the pixi `data` environment and extracts it into `py/test/data`
+  (`py/test/_archive.py`), plus the oztest cases from GitHub
+  (`py/test/_oztest.py`). The `test` tasks of `py/` and `ts/` depend on it;
+  plain `pytest` and `npm test` do not. New data goes in a pull request on the
+  dataset, with the archive repacked by `pixi run pack-test-data`: see "Update
+  the test data" in `docs/development.md`
+- **Fixtures**: `input_images` (`py/test/_data.py`) loads images from
   `test_data_dir`
 - **Baseline Testing**: Compare outputs to known-good results
 - **Version Skips**: Use `@pytest.mark.skipif(zarr_version < ...)` for version
@@ -508,7 +515,7 @@ export class NgffImage {
    zarr-python store object; writes require local directory or `.ozx` paths
 2. **Memory errors** → Check `config.memory_target`, enable caching
 3. **TypeScript import errors** → Use relative imports with `.ts` extension
-4. **Test fixture failures** → Ensure test data downloaded via pooch
+4. **Test fixture failures** → Run `pixi run download-test-data` from `py/`
 
 ### Performance Optimization
 

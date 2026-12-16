@@ -85,7 +85,6 @@ remote = [
 ]
 test = [
   "pytest >=6",
-  "pooch",
   "deepdiff",
   # zarr-python is a test-only dependency: it verifies round-trip
   # compatibility of zarrista-written stores with the reference reader.
@@ -265,8 +264,7 @@ python = "3.11.*"
 zarr = ">=2.18,<3"
 
 [tool.pixi.feature.test.tasks]
-test = { cmd = "pytest", description = "Run the test suite" }
-download-test-data = "pytest -k 'test_from_ngff_zarr or test_oztest' --maxfail=1 -v"
+test = { cmd = "pytest", depends-on = [{ task = "download-test-data", environment = "data" }], description = "Download the test data, then run the test suite" }
 
 [tool.pixi.feature.lint.dependencies]
 prek = "*"
@@ -302,12 +300,16 @@ build-docs = { cmd = "make html", cwd = "../docs", description = "Build the docu
 [tool.pixi.feature.docs.target.osx-arm64.tasks]
 build-docs = { cmd = "make html", cwd = "../docs", description = "Build the documentation" }
 
+# The hf CLI fetches the test data archive from the Hugging Face dataset, pinned
+# to a commit; see "Update the test data" in docs/development.md to change it.
 [tool.pixi.feature.data.dependencies]
-python = ">=3.10,<4"
-pooch = ">=1.8.2,<2"
+# 3.11.4: tarfile's extraction filter, which test/_archive.py and test/_oztest.py use.
+python = ">=3.11.4,<4"
+huggingface_hub = ">=2.7,<3"
 
 [tool.pixi.feature.data.tasks]
-hash-data = { cmd = "tar cvf ../data.tar * && gzip -9 -f ../data.tar && echo 'New SHA256:' && python3 -c 'import pooch; print(pooch.file_hash(\"../data.tar.gz\"))'", cwd = "test/data", description = "Update the testing data tarball and get its sha256 hash" }
+download-test-data = { cmd = "hf download fideus-labs/ngff-zarr-test-data ngff-zarr-test-data.tar --repo-type dataset --revision 19f407cc43491aba752c27f292be4b5f3d83216b --local-dir test/data && python test/_archive.py unpack && python test/_oztest.py", description = "Download the test data archive from Hugging Face and extract it, and the oztest cases from GitHub, into test/data" }
+pack-test-data = { cmd = "python test/_archive.py pack", description = "Pack test/data/input and test/data/baseline into test/data/ngff-zarr-test-data.tar, for a pull request on the test data" }
 
 [tool.pixi.dependencies]
 matplotlib = ">=3.10.6,<4"
