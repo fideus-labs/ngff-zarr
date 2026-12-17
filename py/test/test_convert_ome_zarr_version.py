@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 from pathlib import Path
 
+import numpy as np
 import pytest
 import zarr
-from ngff_zarr import from_ome_zarr, to_ome_zarr
+from ngff_zarr import from_ome_zarr, to_multiscales, to_ngff_image, to_ome_zarr
 from packaging import version
 
 zarr_version = version.parse(zarr.__version__)
@@ -37,3 +38,16 @@ def test_conversion(input_version, output_version, tmp_path):
     new_store = tmp_path / "output.ome.zarr"
     to_ome_zarr(new_store, multiscales, version=output_version)
     from_ome_zarr(new_store, validate=True, version=output_version)
+
+
+@pytest.mark.parametrize("ome_zarr_version", ["0.4", "0.5", "0.6"])
+def test_read_dims_is_tuple(ome_zarr_version, tmp_path):
+    # Every version reads dims back as a tuple, so image.dims == ("z", "y", "x").
+    image = to_ngff_image(np.zeros((4, 8, 8), np.uint8), dims=["z", "y", "x"])
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(
+        store, to_multiscales(image, scale_factors=[]), version=ome_zarr_version
+    )
+
+    for level in from_ome_zarr(store).images:
+        assert level.dims == ("z", "y", "x"), level.dims

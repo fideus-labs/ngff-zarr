@@ -800,7 +800,7 @@ class Metadata:
             # The image's axes are those of the system its datasets map into,
             # which need not be listed first.
             cs_intrinsic = _coordinate_system_named(coordinate_systems, output_name)
-            dims = [ax.name for ax in cs_intrinsic.axes]
+            dims = tuple(ax.name for ax in cs_intrinsic.axes)
             scale = Scale(scale=[1.0 for d in dims])
             translation = Translation(translation=[0.0 for d in dims])
             if "coordinateTransformations" in dataset:
