@@ -118,47 +118,10 @@ for number, level in enumerate(multiscales.images):
 ```
 
 The scale doubles from level to level, as expected. The translation changes
-too, though the image did not move. A pixel of level 1 stands for two pixels of
-level 0, so its centre lies between their centres:
-
-```{code-cell} python
-fig, ax = plt.subplots(figsize=(7, 2.1), layout="constrained")
-for row, level in enumerate(multiscales.images[:3]):
-    width, first = level.scale["x"], level.translation["x"]
-    centres = first + width * np.arange(round(4 / width))
-    ax.barh(
-        [row] * len(centres),
-        width,
-        left=centres - width / 2,
-        height=0.6,
-        color="#257de0",
-        alpha=0.25,
-        edgecolor="white",
-        linewidth=2,
-    )
-    ax.plot(centres, [row] * len(centres), "o", color="#257de0", markersize=6)
-    ax.annotate(
-        f"first centre at {first:g}",
-        (centres[-1] + width / 2, row),
-        xytext=(8, 0),
-        textcoords="offset points",
-        va="center",
-    )
-ax.set_yticks(range(3), ["level 0", "level 1", "level 2"])
-ax.invert_yaxis()
-ax.set_xlim(-0.5, 6.2)
-ax.set_xticks(np.arange(0, 4.5, 0.5))
-ax.spines[["top", "right", "left"]].set_visible(False)
-ax.tick_params(left=False)
-ax.set_xlabel("x (µm)")
-ax.set_title("The first pixels of three levels and their centres", fontsize=10)
-plt.show()
-```
-
-All three rows cover the same stretch, from −0.25 to 3.75 µm. That is what a
-correct pyramid looks like: a viewer that switches levels shows the same place.
-A pyramid that keeps a translation of zero at every level shifts a little at
-each switch, a common fault in hand-made metadata.
+too, even though the image has not moved. The translation is the position of
+the centre of the first pixel, and the pixels get bigger at each level.
+[The first lesson](https://ngff-zarr.readthedocs.io/en/latest/tutorial/structure.html#why-is-the-translation-not-0)
+explains this with a figure.
 
 Each level is chunked for viewing: `chunks=128` here, and by default 256 for a
 2D image and 128 for a 3D one.
