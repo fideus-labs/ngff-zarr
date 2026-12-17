@@ -19,6 +19,12 @@ const NETWORK = Boolean(process.env.NGFF_ZARR_NETWORK_TESTS);
 const HF_TOKEN = process.env.HF_TOKEN;
 const PRIVATE_STORE = process.env.NGFF_ZARR_HF_PRIVATE_STORE;
 
+// A trace records request headers, the token among them: with a token, the
+// tests of this file keep none. Playwright takes `trace` at the top level only.
+if (HF_TOKEN) {
+  test.use({ trace: "off" });
+}
+
 // A model repository, Xet-backed: OME-Zarr 0.5, unsharded, with RFC-4
 // anatomical orientations.
 const MOUSE_REPO = "fideus-labs/ome-zarr-rfc4-data";
@@ -40,23 +46,31 @@ const VIP_URI = `hf://datasets/LuciexJune/ome-vip-dataset@${VIP_COMMIT}`;
 
 /**
  * Record every request the page sends from here on: the Hub's resolver and
- * API, the CDN it redirects to, and anything else.
+ * API, the CDN it redirects to, and anything else. Await `requests.settled()`
+ * before reading the headers: they are those `allHeaders()` reports, since
+ * `headers()` may leave out security-related ones.
  */
 function recordRequests(page) {
   const requests = [];
+  const pending = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    const headers = request.headers();
-    requests.push({
+    const entry = {
       host: url.hostname,
       path: url.pathname,
       method: request.method(),
-      range: headers.range,
-      authorization: headers.authorization,
       // A request the browser made to follow a redirect, not one of ours.
       followed: request.redirectedFrom() !== null,
-    });
+    };
+    requests.push(entry);
+    pending.push(
+      request.allHeaders().then((headers) => {
+        entry.range = headers.range;
+        entry.authorization = headers.authorization;
+      }),
+    );
   });
+  requests.settled = () => Promise.all(pending);
   return requests;
 }
 
@@ -113,6 +127,7 @@ test.describe("Hugging Face Hub network tests", () => {
   test("reads a model repository from an hf:// URI", async ({ page }) => {
     const requests = recordRequests(page);
     const result = await readImage(page, MOUSE_URI);
+    await requests.settled();
 
     expect(result.error).toBeUndefined();
     expect(result.version).toBe("0.5");
@@ -137,6 +152,7 @@ test.describe("Hugging Face Hub network tests", () => {
       page,
       `https://huggingface.co/${MOUSE_REPO}/tree/main/${MOUSE_PATH}`,
     );
+    await requests.settled();
 
     expect(result.error).toBeUndefined();
     expect(result.shape).toEqual([132, 80, 114]);
@@ -184,6 +200,7 @@ test.describe("Hugging Face Hub network tests", () => {
         return { error: `${error.name}: ${error.message}` };
       }
     }, VIP_URI);
+    await requests.settled();
 
     expect(result.error).toBeUndefined();
     expect(result.shape).toEqual([1937, 2048, 2048]);
@@ -285,6 +302,7 @@ test.describe("Hugging Face Hub network tests", () => {
 
     const requests = recordRequests(page);
     const result = await readImage(page, input, { token: HF_TOKEN });
+    await requests.settled();
     expect(result.error).toBeUndefined();
     expect(result.pixelsShape).toEqual(result.shape);
 
@@ -294,9 +312,13 @@ test.describe("Hugging Face Hub network tests", () => {
     for (const request of resolved) {
       expect(request.authorization === `Bearer ${HF_TOKEN}`).toBe(true);
     }
-    // Not to the CDN, even where the browser followed a redirect there.
+    // Not to the CDN, even where the browser followed a redirect there. The
+    // public store is kept in Xet, so its chunks come from the CDN; a private
+    // store given here may keep every file in git, served by the Hub alone.
     const elsewhere = requests.filter((r) => !toHub(r));
-    expect(elsewhere.some((r) => r.host.endsWith(".hf.co"))).toBeTruthy();
+    if (!PRIVATE_STORE) {
+      expect(elsewhere.some((r) => r.host.endsWith(".hf.co"))).toBeTruthy();
+    }
     expect(elsewhere.filter((r) => r.authorization).map((r) => r.host)).toEqual(
       [],
     );

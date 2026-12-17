@@ -448,6 +448,23 @@ export class HfStore extends zarr.FetchStore {
   }
 }
 
+/** `value`, or `fallback` when absent; refused unless a whole number ≥ 0. */
+function countOption(
+  name: string,
+  value: number | undefined,
+  fallback: number,
+): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new RangeError(
+      `HfStoreOptions.${name} must be a whole number of 0 or more, not ${value}.`,
+    );
+  }
+  return value;
+}
+
 /** Resolve after `ms`, or reject with the signal's reason once it aborts. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -589,8 +606,12 @@ export async function createHfStore(
   const base = endpoint.origin + endpoint.prefix;
   const fetchImpl: typeof fetch =
     options.fetch ?? ((url, init) => fetch(url, init));
-  const maxRetries = options.maxRetries ?? 3;
-  const maxSignedUrls = options.maxSignedUrls ?? 10_000;
+  const maxRetries = countOption("maxRetries", options.maxRetries, 3);
+  const maxSignedUrls = countOption(
+    "maxSignedUrls",
+    options.maxSignedUrls,
+    10_000,
+  );
 
   /**
    * `fetch` of `url` without cookies, and with the token only when `url` is
@@ -599,7 +620,12 @@ export async function createHfStore(
    */
   const send = async (
     url: string,
-    init: { method: string; headers?: Headers; signal?: AbortSignal },
+    init: {
+      method: string;
+      headers?: Headers;
+      signal?: AbortSignal;
+      integrity?: string;
+    },
   ): Promise<Response> => {
     const headers = new Headers(init.headers);
     headers.delete("Authorization");
@@ -713,10 +739,13 @@ export async function createHfStore(
    */
   const exchange = async (request: Request): Promise<Exchange> => {
     const key = request.url;
+    // The caller's integrity is checked against the bytes that come back,
+    // after any redirect: from the CDN, or the Hub for a file kept in git.
     const init = {
       method: request.method,
       headers: request.headers,
       signal: request.signal,
+      ...(request.integrity && { integrity: request.integrity }),
     };
     const fromHub = (response: Response, sentTo: string): boolean =>
       new URL(response.url || sentTo).origin === endpoint.origin;

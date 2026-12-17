@@ -935,7 +935,7 @@ The `hf` option of `fromOmeZarr`, and of `HCSPlate` and `HCSWell`, takes:
 |--------|---------|---------|
 | `token` | none | An access token, or a function that returns one, for a private or gated repository |
 | `revision` | `"main"` | The branch, tag or commit to read; overrides the one in the location |
-| `pinRevision` | `true` | Resolve a branch or tag to its commit once, and read every file at that commit |
+| `pinRevision` | `true` | Resolve a branch or tag to its commit once, and read every file at that commit; when the Hub cannot answer, warn and read unpinned |
 | `endpoint` | `https://huggingface.co` | The Hub to read from, for a mirror or a private Hub; its URLs are then Hugging Face locations too |
 | `maxRetries` | `3` | How often a request answered with 429 or 5xx is sent again |
 | `maxSignedUrls` | `10000` | How many signed download URLs are remembered |
@@ -990,7 +990,9 @@ and the other chunks of a shard, go to the CDN and do not count.
 - **Pin a commit.** With `@<commit>` in the location, the read is reproducible
   and the request that resolves the branch is saved. Without it, a branch or
   tag is resolved once when the store opens, so a push during a read cannot mix
-  two versions of the store.
+  two versions of the store. If that request is rate-limited or fails, the
+  store warns and reads the branch as it moves: `store.hfCommit` is then
+  `undefined`. Name the commit where the read must be reproducible.
 
 When the limit is reached, the store waits for as long as the Hub says, calls
 `onRateLimit`, and sends the request again, `maxRetries` times at most. A
@@ -1024,7 +1026,9 @@ try {
 
 #### Storage Buckets
 
-Reads from buckets go through the same store, without a revision to pin. They
+Reads from buckets go through the same store, without a revision to pin: a
+store rewritten while it is read can be read partly old and partly new, as
+from any mutable store, since an array keeps the shard indexes it has read. They
 were checked in Chrome, Firefox and WebKit against a file of a public bucket:
 ranges, the signed URLs and a missing file. A whole OME-Zarr store in a bucket
 and a private bucket were not, for want of one: treat bucket reads as

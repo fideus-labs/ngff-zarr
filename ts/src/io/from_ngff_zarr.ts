@@ -93,6 +93,10 @@ export async function fromOmeZarr(
   store: string | MemoryStore | zarr.FetchStore | zarr.Readable,
   options: FromOmeZarrOptions = {},
 ): Promise<NgffMultiscales | NgffScene | V06Transform> {
+  if (options.path !== undefined) {
+    // Refused before the Hub is asked for anything.
+    checkPathBelowRoot(options.path);
+  }
   if (typeof store === "string" && isHfLocation(store, options.hf)) {
     // Opened once, first: a path below it and the images of a scene are read
     // through this store, with its token, pinned commit and signed URLs.
@@ -111,7 +115,6 @@ export async function fromOmeZarr(
   }
   if (options.path !== undefined) {
     const { path, ...rest } = options;
-    checkPathBelowRoot(path);
     const read = fromOmeZarr as (
       store: string | zarr.Readable,
       options: FromOmeZarrOptions,

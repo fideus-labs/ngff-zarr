@@ -389,6 +389,17 @@ test("an invalid location is refused before any request", async () => {
     Error,
     "the '/settings/' route names no file or folder",
   );
+  // A path that leaves the store is refused before the revision is looked up,
+  // so a Hub that would refuse the lookup cannot hide the reason.
+  for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+    for (const path of ["../other", "a//b", "/abs"]) {
+      await assertRejects(
+        () => read("hf://datasets/org/repo", { path, hf }),
+        Error,
+        `The path '${path}' must be a relative path below the store's root`,
+      );
+    }
+  }
   assertEquals(hub.calls, []);
 });
 

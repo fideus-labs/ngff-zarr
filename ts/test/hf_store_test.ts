@@ -1292,10 +1292,11 @@ test("the wait for a rate limit ends when the request is aborted", async () => {
     const error = await read;
     assertInstanceOf(error, Error);
     assertEquals(error.name, "AbortError");
-    // Nothing is sent again, and no timer is left behind.
+    // No timer is left behind, before one could have fired on its own.
+    assertEquals(vi.getTimerCount(), 0);
+    // Nothing is sent again.
     await vi.advanceTimersByTimeAsync(600_000);
     assertEquals(hub.sent("resolver").length, 1);
-    assertEquals(vi.getTimerCount(), 0);
   } finally {
     vi.useRealTimers();
   }
@@ -1341,4 +1342,47 @@ test("maxRetries: 0 fails at once", async () => {
   const error = await assertRejects(() => store.get("/c/0"), HfRateLimitError);
   assertEquals(error.resetSeconds, undefined);
   assertEquals(hub.sent("resolver").length, 1);
+});
+
+test("a retry count or a cache size that is not a whole number is refused", async () => {
+  const hub = hubWithChunk();
+  for (const [name, value] of [
+    ["maxRetries", NaN],
+    ["maxRetries", -1],
+    ["maxRetries", 1.5],
+    ["maxRetries", Infinity],
+    ["maxSignedUrls", NaN],
+    ["maxSignedUrls", -1],
+  ] as const) {
+    await assertRejects(
+      () => open(hub, { [name]: value }),
+      RangeError,
+      `HfStoreOptions.${name} must be a whole number of 0 or more`,
+      `${name}: ${value}`,
+    );
+  }
+  assertEquals(hub.calls, []);
+});
+
+test("the caller's integrity is sent with the request for the file", async () => {
+  const hub = hubWithChunk();
+  const integrities: (string | undefined)[] = [];
+  const store = await open(hub, {
+    fetch: (input, init) => {
+      integrities.push(init?.integrity);
+      return hub.fetch(input, init);
+    },
+  });
+  integrities.length = 0;
+  const integrity = "sha256-AAAA";
+  // Through the resolver, then with the signed URL, then a file kept in git.
+  await store.get("/c/0", { integrity });
+  await store.get("/c/0", { integrity });
+  await store.get("/zarr.json", { integrity });
+  await store.get("/zarr.json");
+  assertEquals(integrities, [integrity, integrity, integrity, undefined]);
+  assertEquals(
+    hub.calls.slice(1).map((call) => call.kind),
+    ["resolver", "cdn", "resolver", "resolver"],
+  );
 });
