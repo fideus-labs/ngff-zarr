@@ -808,6 +808,44 @@ test("concurrent first reads of a file wait for one resolver call", async () => 
   assertEquals(hub.sent("cdn").length, 5);
 });
 
+test("concurrent reads of a file kept in git each call the resolver once", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gated = true;
+  hub.intercept = async (call) => {
+    if (call.kind === "resolver" && gated) {
+      gated = false;
+      await gate;
+    }
+    return undefined;
+  };
+
+  // The first read has no signed URL to share: the waiting reads then go to
+  // the resolver themselves, once each, instead of waiting again.
+  const reads = [0, 1, 2].map(() => store.get("/zarr.json"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assertEquals(hub.sent("resolver").length, 1);
+  release();
+  const expected = new TextEncoder().encode("{}");
+  assertEquals(await Promise.all(reads), [expected, expected, expected]);
+  assertEquals(hub.sent("resolver").length, 3);
+  assertEquals(hub.sent("cdn"), []);
+});
+
+test("maxSignedUrls: 0 remembers no signed URL", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub, { maxSignedUrls: 0 });
+  assertEquals(await store.get("/c/0"), CHUNK);
+  assertEquals(await store.get("/c/0"), CHUNK);
+  // Each read is redirected by the resolver; none goes to the CDN directly.
+  assertEquals(hub.sent("resolver").length, 2);
+  assertEquals(hub.sent("cdn"), []);
+});
+
 test("waiting reads take over when the first one fails or is aborted", async () => {
   const hub = hubWithChunk();
   const store = await open(hub);

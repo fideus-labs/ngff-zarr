@@ -451,11 +451,15 @@ test("a plate on the Hub is read through one store", async () => {
     call.kind === "cdn" ? undefined : hubResponse(401, { url: call.url });
   await assertRejects(() => unread!.getImage(0), HfHubError);
   await assertRejects(() => second.getWell("A", "2"), HfHubError);
-  // Nor is a plate whose revision lookup is refused.
-  await assertRejects(
-    () => new HCSPlate({ store: location, metadata, hf }).getWell("A", "1"),
-    HfHubError,
-  );
+  // Nor is a plate whose revision lookup is refused; the next read of the
+  // same plate opens the store again instead of keeping the refusal.
+  const refused = new HCSPlate({ store: location, metadata, hf });
+  await assertRejects(() => refused.getWell("A", "1"), HfHubError);
+  hub.intercept = undefined;
+  hub.calls.length = 0;
+  const reopened = await refused.getWell("A", "1");
+  assert((await reopened!.getImage(0)) !== null);
+  assertEquals(hub.sent("api").length, 1);
 });
 
 test("Hugging Face locations are read-only", async () => {
