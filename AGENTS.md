@@ -98,6 +98,15 @@ which run [Vite+](https://viteplus.dev) (`vp`): Vitest, Oxlint, Oxfmt and
 tsdown behind one dev dependency. `npm run <script>` from `ts/` works just as
 well once `npm ci` has run.
 
+The browser tests that read from the Hugging Face Hub
+(`ts/test/browser-npm/hf-network.test.js`) are opt-in:
+`NGFF_ZARR_NETWORK_TESTS=1 pixi run --as-is test-browser`. With `HF_TOKEN` set
+as well, one more reads with the token: `NGFF_ZARR_HF_PRIVATE_STORE`, the
+`hf://` URI of a private store the token may read, or else a public store. Run
+them after a change to `ts/src/io/hf_store.ts`; its unit tests
+(`ts/test/hf_store_test.ts`, `ts/test/hf_read_test.ts`) use the stand-in Hub of
+`ts/test/_hf_hub.ts` and need no network.
+
 ### Documentation (docs/)
 
 ```bash

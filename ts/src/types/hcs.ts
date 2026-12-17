@@ -9,6 +9,13 @@ import type {
   WellImage,
 } from "../schemas/index.ts";
 import * as zarr from "zarrita";
+import {
+  createHfStore,
+  HfHubError,
+  HfStore,
+  type HfStoreOptions,
+  isHfLocation,
+} from "../io/hf_store.ts";
 import { isPathBelowRoot } from "../utils/store_below.ts";
 import { ValidationError, wellProblems } from "../utils/validate.ts";
 
@@ -84,6 +91,11 @@ export interface HCSPlateOptions {
    * unvalidated. Set by `fromHcsZarr` when its own `validate` flag is enabled.
    */
   validate?: boolean | undefined;
+  /**
+   * How a plate on the Hugging Face Hub is read, for a `store` that is an
+   * `hf://` URI or a URL of the Hub. See {@link HfStoreOptions}.
+   */
+  hf?: HfStoreOptions | undefined;
 }
 
 export interface HCSWellOptions {
@@ -92,17 +104,22 @@ export interface HCSWellOptions {
   plateMetadata: PlateWell;
   wellGroupMetadata: WellMetadata;
   imageCacheSize?: number | undefined;
+  /**
+   * How a well on the Hugging Face Hub is read, for a `store` that is an
+   * `hf://` URI or a URL of the Hub. See {@link HfStoreOptions}.
+   */
+  hf?: HfStoreOptions | undefined;
 }
 
 export class HCSWell {
-  private readonly store: string | object;
+  private readonly readStore: () => Promise<string | object>;
   public readonly path: string;
   public readonly plateMetadata: PlateWell;
   public readonly metadata: WellMetadata;
   private readonly _images: LRUCache<string, NgffMultiscales>;
 
   constructor(options: HCSWellOptions) {
-    this.store = options.store;
+    this.readStore = hfOpener(options.store, options.hf);
     this.path = options.wellPath;
     this.plateMetadata = { ...options.plateMetadata };
     this.metadata = {
@@ -146,10 +163,13 @@ export class HCSWell {
     // Load the image using fromOmeZarr
     const { fromOmeZarr } = await import("../io/from_ngff_zarr.ts");
 
+    const store = await this.readStore();
     let fullImagePath: string;
-    if (typeof this.store === "string") {
+    if (typeof store === "string") {
       // If store is a path string, append the image path
-      fullImagePath = `${this.store}/${this.path}/${imageMeta.path}`;
+      fullImagePath = `${store}/${this.path}/${imageMeta.path}`;
+    } else if (store instanceof HfStore) {
+      fullImagePath = `${store}/${imagePath}`;
     } else {
       // For other store types, we need to handle differently
       // This would need to be adapted based on the specific store type
@@ -157,10 +177,17 @@ export class HCSWell {
     }
 
     try {
-      const multiscales = await fromOmeZarr(fullImagePath);
+      // A Hugging Face store is read below the image's path, so the image
+      // shares the token, pinned commit and signed URLs of its plate.
+      const multiscales =
+        store instanceof HfStore
+          ? await fromOmeZarr(store, { path: imagePath })
+          : await fromOmeZarr(fullImagePath);
       this._images.set(imagePath, multiscales);
       return multiscales;
     } catch (error) {
+      // A refusal by the Hub is not an image that is missing.
+      if (error instanceof HfHubError) throw error;
       console.error(`Failed to load image at ${fullImagePath}:`, error);
       return null;
     }
@@ -188,7 +215,8 @@ export class HCSWell {
 
   /**
    * Load a well from a zarr store. With `plateAttributes`, the well's own
-   * metadata is checked first, with the plate's beside it.
+   * metadata is checked first, with the plate's beside it. `hf` is how a
+   * `store` on the Hugging Face Hub is read.
    */
   static async fromStore(
     store: string | object,
@@ -196,12 +224,13 @@ export class HCSWell {
     wellMetadata: PlateWell,
     imageCacheSize?: number | undefined,
     plateAttributes?: Record<string, unknown> | undefined,
+    hf?: HfStoreOptions | undefined,
   ): Promise<HCSWell> {
     checkBelow(wellPath, "plate group");
-    const group = await zarr.open(
-      zarr.root(await readableStore(store)).resolve(wellPath),
-      { kind: "group" },
-    );
+    const readable = await readableStore(store, hf);
+    const group = await zarr.open(zarr.root(readable).resolve(wellPath), {
+      kind: "group",
+    });
     const attributes = group.attrs as Record<string, unknown>;
     if (plateAttributes !== undefined) {
       const problems = await wellProblems(
@@ -245,7 +274,9 @@ export class HCSWell {
           : "0.4";
 
     return new HCSWell({
-      store,
+      // A store opened on the Hugging Face Hub is kept, and the images of
+      // the well are read through it.
+      store: readable instanceof HfStore ? readable : store,
       wellPath,
       plateMetadata: wellMetadata,
       wellGroupMetadata: { images, version },
@@ -267,10 +298,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** A zarrita store for `store`: a local path, an HTTP(S) URL, or a store. */
-async function readableStore(store: string | object): Promise<zarr.Readable> {
+/**
+ * `store`, opened on first use when it is a location on the Hugging Face Hub,
+ * and once: what is read below it then shares its token, pinned commit and
+ * signed URLs. A failed attempt is made again by the next call. Any other
+ * store is handed back as it is.
+ */
+function hfOpener(
+  store: string | object,
+  hf: HfStoreOptions | undefined,
+): () => Promise<string | object> {
+  let opened: Promise<HfStore> | undefined;
+  return async () => {
+    if (typeof store !== "string" || !isHfLocation(store, hf)) {
+      return store;
+    }
+    const attempt = (opened ??= createHfStore(store, hf));
+    try {
+      return await attempt;
+    } catch (error) {
+      if (opened === attempt) {
+        opened = undefined;
+      }
+      throw error;
+    }
+  };
+}
+
+/**
+ * A zarrita store for `store`: a local path, an HTTP(S) URL, a location on
+ * the Hugging Face Hub (read with the options `hf`), or a store.
+ */
+async function readableStore(
+  store: string | object,
+  hf?: HfStoreOptions,
+): Promise<zarr.Readable> {
   if (typeof store !== "string") {
     return store as zarr.Readable;
+  }
+  if (isHfLocation(store, hf)) {
+    return await createHfStore(store, hf);
   }
   if (/^https?:\/\//.test(store)) {
     return new zarr.FetchStore(store);
@@ -280,14 +347,14 @@ async function readableStore(store: string | object): Promise<zarr.Readable> {
 }
 
 export class HCSPlate {
-  private readonly store: string | object;
+  private readonly readStore: () => Promise<string | object>;
   public readonly metadata: PlateMetadata;
   private readonly _wells: LRUCache<string, HCSWell>;
   private readonly imageCacheSize: number | undefined;
   private readonly _validate: boolean;
 
   constructor(options: HCSPlateOptions) {
-    this.store = options.store;
+    this.readStore = hfOpener(options.store, options.hf);
     this.metadata = {
       columns: [...options.metadata.columns],
       rows: [...options.metadata.rows],
@@ -354,7 +421,7 @@ export class HCSPlate {
     let well: HCSWell;
     try {
       well = await HCSWell.fromStore(
-        this.store,
+        await this.readStore(),
         wellPath,
         wellMeta,
         this.imageCacheSize,
@@ -367,6 +434,8 @@ export class HCSPlate {
       );
     } catch (error) {
       if (error instanceof ValidationError) throw error;
+      // A refusal by the Hub is not a well that is missing.
+      if (error instanceof HfHubError) throw error;
       console.error(`Failed to load well at ${wellPath}:`, error);
       return null;
     }

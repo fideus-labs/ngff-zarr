@@ -18,6 +18,8 @@ export {
   type FromOmeZarrOptions,
   type MemoryStore,
 } from "./io/from_ngff_zarr-browser.ts";
+// Hugging Face Hub stores: `hf://` URIs and URLs of the Hub, read-only.
+export * from "./io/hf_store.ts";
 // ITK-Wasm conversion utilities
 export {
   itkImageToNgffImage,

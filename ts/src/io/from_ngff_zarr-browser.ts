@@ -24,6 +24,12 @@ import {
 } from "../utils/from_zarr_attrs.ts";
 import { isV06Version, NgffVersion } from "../types/supported_versions.ts";
 import { ensureRangeReads } from "../utils/sharding.ts";
+import {
+  createHfStore,
+  HfHubError,
+  type HfStoreOptions,
+  isHfLocation,
+} from "./hf_store.ts";
 import { storeProblems, ValidationError } from "../utils/validate.ts";
 
 export type { ChunkCache } from "../utils/worker_pool.ts";
@@ -57,6 +63,12 @@ export interface FromOmeZarrOptions {
    * zipped `.ozx` store, is read below it.
    */
   path?: string;
+  /**
+   * How a store on the Hugging Face Hub is read, for an `hf://` URI or a URL
+   * of the Hub: a `token` for a private or gated repository, the `revision`,
+   * and so on. See {@link HfStoreOptions}.
+   */
+  hf?: HfStoreOptions;
 }
 
 /** @deprecated Use {@link FromOmeZarrOptions} instead. */
@@ -86,6 +98,11 @@ export async function fromOmeZarr(
   store: string | MemoryStore | zarr.FetchStore | zarr.Readable,
   options: FromOmeZarrOptions = {},
 ): Promise<NgffMultiscales | NgffScene | V06Transform> {
+  if (typeof store === "string" && isHfLocation(store, options.hf)) {
+    // Opened once, first: a path below it and the images of a scene are read
+    // through this store, with its token, pinned commit and signed URLs.
+    store = await createHfStore(store, options.hf);
+  }
   if (options.path !== undefined) {
     const { path, ...rest } = options;
     checkPathBelowRoot(path);
@@ -298,7 +315,7 @@ export async function fromOmeZarr(
       chunks: undefined,
     });
   } catch (error) {
-    if (error instanceof ValidationError) {
+    if (error instanceof ValidationError || error instanceof HfHubError) {
       throw error;
     }
     throw new Error(
