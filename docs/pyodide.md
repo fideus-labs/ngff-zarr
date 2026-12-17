@@ -24,6 +24,11 @@ to_ome_zarr("/tmp/image.ome.zarr", multiscales)
 micropip installs every dependency, including the Emscripten build of
 `itkwasm-downsample` that the default downsampling method uses.
 
+To see it at work, open a lesson of the [tutorial](./tutorial/index.md) with
+its **Run this lesson in your browser** button. The lesson becomes a notebook
+in JupyterLite's Pyodide kernel and reads, downsamples and writes OME-Zarr in
+your browser tab.
+
 ## Requirements
 
 Python waits for JavaScript promises with JSPI (JavaScript Promise
@@ -39,11 +44,13 @@ Integration, `pyodide.ffi.run_sync`). Two things have to hold:
 
 ## What works
 
-- Reading OME-Zarr 0.4 and 0.5 (zarr v2 and v3, sharded or not) from URLs, from
-  the Emscripten filesystem, and from `.ozx` archives.
-- Writing OME-Zarr 0.4 and 0.5, sharded or not, to the Emscripten filesystem
-  as a directory or an `.ozx` archive, including `metadata_only=True` stores
-  filled later through `open_array`.
+- Reading OME-Zarr 0.4, 0.5 and 0.6 (zarr v2 and v3, sharded or not) from
+  URLs, from the Emscripten filesystem, and from `.ozx` archives.
+- Writing OME-Zarr 0.4, 0.5 and 0.6 to the Emscripten filesystem as a
+  directory. From 0.5 on, which is stored in Zarr v3, the arrays can also be
+  sharded and the store can be an `.ozx` archive. A `metadata_only=True` store,
+  filled later through `open_array`, has to be a directory: an `.ozx` archive is
+  written in one piece.
 - `to_multiscales` with the `ITKWASM_GAUSSIAN`, `ITKWASM_BIN_SHRINK` and
   `ITKWASM_LABEL_IMAGE` methods. dask computes on its synchronous scheduler,
   or on a worker pool when the host registers one (see
@@ -64,6 +71,12 @@ Integration, `pyodide.ffi.run_sync`). Two things have to hold:
 - Remote `.ozx` archives. Download the archive and read the local file;
   the read raises `NotImplementedError` otherwise.
 - Writing sharded `bool` arrays; unsharded ones work.
+- Writing with the gzip codec, for Zarr v2 and v3 alike: the JavaScript codec
+  workers decode gzip and do not encode it, so the write raises an `OSError`,
+  `zarrSet worker-accelerated write failed`. The codec is named in the `cause`
+  of the JavaScript error beneath it: `Failed to encode chunk via codec "gzip"`.
+  Reading a gzip-compressed store works. Write with zstd, the default, or with
+  blosc.
 - Listing the children of a URL store. Readers that navigate by the paths in
   the OME metadata, multiscales and HCS included, are unaffected.
 - The `ITK_*` downsampling methods: native ITK has no Pyodide build.
@@ -187,10 +200,21 @@ the whole write to it.
 ## Downsampling in a browser
 
 The itkwasm pipelines run through the `itkwasm-downsample-emscripten` wheel,
-which executes each pipeline in a web worker. The Node harness in the
-repository swaps in the package's Node build, so the browser configuration has
-not been exercised end to end yet. If a browser raises a `Worker` error on
-the first `to_multiscales` call, `itkwasm.pyodide` offers two switches: set
+which executes each pipeline in a web worker. This works in Chromium in
+JupyterLite's Pyodide kernel: the [tutorial](./tutorial/index.md)'s lessons
+downsample there with `ITKWASM_GAUSSIAN`, `ITKWASM_BIN_SHRINK` and
+`ITKWASM_LABEL_IMAGE`, and `scripts/docs/check_tutorial.mjs` in the repository
+runs every lesson in headless Chromium. The Node harness swaps in the
+package's Node build instead.
+
+The first pipeline call emits one `RuntimeWarning`,
+`JsProxy.as_object_map() is deprecated`. It comes from the wheel and the
+result is unaffected. The lessons silence it with
+`warnings.filterwarnings("ignore", message="JsProxy.as_object_map")`.
+
+Should a page raise a `Worker` error on the first `to_multiscales` call, for
+instance under a content security policy that forbids the worker,
+`itkwasm.pyodide` offers two switches: set
 `itkwasm.pyodide.js_resources.web_worker = False` to run the pipelines on the
 main thread, or give the wrapper an explicit worker URL with
 `itkwasm_downsample_emscripten.js_package.js_package.config = JsPackageConfig(module_url, pipeline_worker_url=...)`.

@@ -277,6 +277,92 @@ cd py
 pixi run build-docs
 ```
 
+The build does more than render the pages:
+
+- It **runs the lessons** of the [tutorial](./tutorial/index.md) and puts
+  their output and figures in the pages. A lesson that raises fails the build.
+  Four of the five lessons read from public S3 buckets, so the build needs the
+  network. The results are cached in _docs/\_build/.jupyter_cache_: a lesson
+  runs again when its code changes, and every lesson runs again after a change
+  to _py/ngff\_zarr_.
+- It **builds a JupyterLite site** in _docs/\_build/html/lite_, with the wheel
+  of your checkout in it. The **Run this lesson in your browser** button of a
+  lesson opens the lesson there, so it runs the code you are working on and
+  not the release on PyPI.
+
+Read the Docs builds from a fresh clone, so it runs every lesson too, and an
+error from a bucket fails its build. That is on purpose: the site never shows
+a lesson that did not run. A failed build does not replace the pages Read the
+Docs serves; build the version again from its dashboard once the bucket
+answers.
+
+To build without running the lessons, when you are offline or working on
+other pages:
+
+```shell
+cd py
+pixi run build-docs O="-D nb_execution_mode=off"
+```
+
+The lessons then show their code and no output.
+
+### Check the lessons in a browser
+
+The build runs the lessons on CPython. _scripts/docs/check_tutorial.mjs_ runs
+them where a reader does: for every lesson in _docs/tutorial_, it opens the
+lesson's page of the site you just built in headless Chromium, follows its
+button **Run this lesson in your browser** and runs the notebook from top to
+bottom on Pyodide. It fails when a lesson has no notebook or its button opens
+another, when a cell raises or does not run, when a lesson draws no figure, or
+when the notebook installed an ngff-zarr other than the wheel of the checkout.
+
+```shell
+cd ts
+pixi run install                         # once: Playwright comes from ts/
+pixi run npx playwright install chromium # once
+pixi run node ../scripts/docs/check_tutorial.mjs                    # every lesson
+pixi run node ../scripts/docs/check_tutorial.mjs --lesson reading   # one lesson
+```
+
+Node comes from the pixi environment of _ts/_, hence `pixi run`.
+
+Run both after a change to a lesson, and after a change to the package that a
+lesson could notice: the lessons are also a test of ngff-zarr on Pyodide in a
+real browser.
+
+### Write a lesson
+
+A lesson is one MyST-NB file, _docs/tutorial/\<name\>.md_, listed in the
+`toctree` of _docs/tutorial/index.md_. Start from an existing lesson. What
+they have in common:
+
+- The same code runs on CPython, when the docs are built, and on Pyodide, in
+  the reader's browser. The first cell, tagged `remove-cell`, installs the
+  packages with `piplite` on Pyodide only. No `%pip` and no shell commands:
+  the build would run them.
+- The button and everything in MyST-only syntax (admonitions, links to other
+  pages) go in a Markdown cell tagged `jupyterlite_sphinx_strip`, which is
+  left out of the notebook. The rest is plain Markdown, with full URLs for
+  links, so that it reads well in Jupyter.
+- A lesson writes to a scratch directory, never to the working directory: in
+  JupyterLite that is the reader's notebook storage. Keep the
+  `tempfile.TemporaryDirectory()` in a variable, `scratch`, and write to
+  `Path(scratch.name)`. Python deletes the directory when the variable is
+  replaced or the kernel stops. A directory from `tempfile.mkdtemp()` would
+  stay in the system's temporary directory after every build.
+- Remote reads stay at the coarse resolution levels, a few megabytes per
+  lesson.
+- Figures are made with matplotlib, with axes in physical units.
+- A result the text relies on, such as pixels that come back unchanged, is
+  checked with `assert` as well as printed: the build and the browser check
+  fail only when a cell raises. Pair the levels of two images with
+  `zip(..., strict=True)`, so that a missing level fails too.
+- An exercise is a question followed by its solution in a code cell that is
+  collapsed on the page and in the notebook (`hide-cell`, and
+  `jupyter: {source_hidden: true}`).
+- Code cells follow ruff's format. The `ruff-format` hook does not look
+  inside `{code-cell}` blocks, so this is on you.
+
 ## 🗃️ Update the test data
 
 If needed, update the testing data.
