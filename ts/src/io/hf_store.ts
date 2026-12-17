@@ -781,12 +781,25 @@ export async function createHfStore(
     }
   };
 
+  const storeUrl = resolveUrl(base, location, commit ?? location.revision);
+  /** Where `FetchStore` resolves the store's keys: below `storeUrl`. */
+  const below = new URL(storeUrl).href.replace(/\/?$/, "/");
+
   /**
    * The store's `fetch`: 200 and 206 pass, and so does the 404 of a missing
    * file, which the store reads as a missing chunk. 429 and 5xx are waited
-   * out and sent again; whatever else the Hub answers throws.
+   * out and sent again; whatever else the Hub answers throws. So does a
+   * request outside the store, which is not sent.
    */
   const handler = async (request: Request): Promise<Response> => {
+    // The URL parser reads `%2e%2e` in a key as `..`, and a key can come
+    // from the store's own metadata: it may not take the token elsewhere.
+    if (!request.url.startsWith(below)) {
+      throw new Error(
+        `The key resolves to ${request.url}, outside the store at ` +
+          `${storeUrl}; a Hugging Face store reads only its own files.`,
+      );
+    }
     for (let attempt = 0; ; attempt++) {
       const { response, fromHub } = await exchange(request);
       const { status } = response;
@@ -813,10 +826,5 @@ export async function createHfStore(
     }
   };
 
-  return new HfStore(
-    resolveUrl(base, location, commit ?? location.revision),
-    handler,
-    location,
-    commit,
-  );
+  return new HfStore(storeUrl, handler, location, commit);
 }

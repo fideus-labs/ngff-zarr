@@ -704,6 +704,47 @@ test("the token is sent to the endpoint only, and no cookies anywhere", async ()
   assertEquals(asked, hub.sent("api").length + hub.sent("resolver").length);
 });
 
+test("a key that resolves outside the store is refused, not sent", async () => {
+  const hub = new FakeHub({
+    files: new Map([
+      ["/a.zarr/zarr.json", new TextEncoder().encode("{}")],
+      ["/b.zarr/zarr.json", new TextEncoder().encode("{}")],
+    ]),
+  });
+  const store = await createHfStore("hf://datasets/org/repo/a.zarr", {
+    fetch: hub.fetch,
+    token: "hf_secret",
+  });
+  hub.calls.length = 0;
+  const up = "%2e%2e/";
+  for (const key of [
+    // The URL parser reads `%2e%2e`, `.%2E` and `%2E.` as `..`.
+    `/${up.repeat(5)}victim/private/resolve/main/img/zarr.json`,
+    `/${up}b.zarr/zarr.json`,
+    "/.%2E/b.zarr/zarr.json",
+    "/c/%2E./%2E./b.zarr/zarr.json",
+    // Another path of the endpoint, and another origin.
+    "//api/whoami-v2",
+    "///elsewhere.example/zarr.json",
+    "/https://elsewhere.example/zarr.json",
+  ] as const) {
+    await assertRejects(() => store.get(key), Error, "outside the store", key);
+    await assertRejects(
+      () => store.getRange(key, { suffixLength: 4 }),
+      Error,
+      "outside the store",
+      key,
+    );
+  }
+  assertEquals(hub.calls, []);
+  // The store's own files still read, its root included.
+  assertEquals(await store.get("/zarr.json"), new TextEncoder().encode("{}"));
+  assertEquals(await store.get("/"), undefined);
+  for (const call of hub.calls) {
+    assertStringIncludes(call.url, `${RESOLVE}/a.zarr/`);
+  }
+});
+
 test("no token, no Authorization header", async () => {
   const hub = hubWithChunk();
   const store = await open(hub, { token: () => undefined });

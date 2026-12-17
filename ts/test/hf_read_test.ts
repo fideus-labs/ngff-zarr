@@ -16,6 +16,7 @@ import {
 import * as zarr from "zarrita";
 
 import {
+  type Affine,
   createHfStore,
   fromOmeZarr,
   HCSPlate,
@@ -232,6 +233,87 @@ test("a refused read throws a typed error, not zeros", async () => {
     () => zarrGet(multiscales.images[0].data),
     HfRateLimitError,
   );
+});
+
+test("a refused read of a stored matrix throws a typed error", async () => {
+  const transformation: Affine = {
+    type: "affine",
+    affine: [
+      [1, 2, 3],
+      [4, 5, 6],
+    ],
+    input: { name: "ji" },
+    output: { name: "yx" },
+    name: "ji to yx",
+  };
+  const store: MemoryStore = new Map();
+  await toOmeZarr(store, transformation);
+  const hub = hubWith(store, "/affine.ome.zarr");
+  const hf: HfStoreOptions = { fetch: hub.fetch, maxRetries: 0 };
+  const input = "hf://datasets/org/repo/affine.ome.zarr";
+  for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+    const loaded = await read(input, { kind: "transformation", hf });
+    assertEquals((loaded as Affine).affine, transformation.affine);
+  }
+
+  // The matrix array is refused: the Hub's answer comes out as it is, not
+  // as a store whose matrix is missing.
+  for (const [status, ErrorClass] of [
+    [401, HfHubError],
+    [429, HfRateLimitError],
+  ] as const) {
+    hub.intercept = (call) =>
+      call.kind === "resolver" &&
+      new URL(call.url).pathname.includes("/coordinateTransformations/")
+        ? hubResponse(status, {
+            url: call.url,
+            headers: { "X-Error-Code": "GatedRepo" },
+          })
+        : undefined;
+    for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+      const refused = await assertRejects(
+        () => read(input, { kind: "transformation", hf }),
+        ErrorClass,
+      );
+      assertEquals(refused.status, status);
+    }
+  }
+});
+
+test("a dataset path cannot lead the store, and its token, out of it", async () => {
+  const store = await imageStore(false);
+  const document = JSON.parse(
+    new TextDecoder().decode(store.get("/zarr.json")),
+  );
+  // zarrita decodes a path once per step: this reaches the store as
+  // `/%2e%2e/…`, which the URL parser reads as `/../…`.
+  document.attributes.ome.multiscales[0].datasets[0].path =
+    "%25252e%25252e/".repeat(5) + "victim/private/resolve/main/img";
+  store.set("/zarr.json", new TextEncoder().encode(JSON.stringify(document)));
+  const hub = hubWith(store, "/a.zarr");
+  for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+    hub.calls.length = 0;
+    await assertRejects(
+      () =>
+        read("hf://datasets/org/repo/a.zarr", {
+          hf: { fetch: hub.fetch, token: "hf_secret" },
+        }),
+      Error,
+      "outside the store",
+    );
+    for (const call of hub.calls) {
+      assert(
+        call.kind === "api" ||
+          call.url.startsWith(`${ENDPOINT}/datasets/org/repo/resolve/`) ||
+          call.url.startsWith(`${ENDPOINT}/api/resolve-cache/a.zarr/`),
+        call.url,
+      );
+    }
+    assert(
+      hub.calls.every((call) => !call.url.includes("victim")),
+      "a request left the store",
+    );
+  }
 });
 
 test("a refusal of the metadata read again for the image is not asked again", async () => {

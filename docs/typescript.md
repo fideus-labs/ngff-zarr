@@ -963,7 +963,9 @@ const multiscales = await fromOmeZarr(store);
 A public repository needs no token. For a private or gated one, pass a token
 that may read it as `hf.token`. The token is sent to the Hub alone: the Hub
 answers most reads with a redirect to a signed URL on its CDN, and no request
-to the CDN carries the token. Cookies are never sent.
+to the CDN carries the token. Cookies are never sent. A store reads only the
+files below its location: a path in its metadata that would lead elsewhere on
+the Hub (such as an encoded `%2e%2e`) throws, and is not sent.
 
 In a browser, whatever the page holds its user can read. Use a
 [fine-grained token] with read access to the repositories the page shows and
