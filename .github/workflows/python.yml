@@ -37,6 +37,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e "py/.[test,dask-image,itk,cli,validate]"
 
+      - name: Set up pixi for the test data
+        uses: prefix-dev/setup-pixi@5185adfbffb4bd703da3010310260805d89ebb11
+        with:
+          pixi-version: v0.70.2
+          manifest-path: ./py/pyproject.toml
+          environments: data
+          frozen: true
+
+      - name: Download test data
+        working-directory: py
+        run: pixi run download-test-data
+
       - name: Test with pytest
         # Bounded: the macos-26-intel / 3.14 cell twice starved its runner to death around the
         # hour mark, losing the logs with it. A step timeout turns the next hang into a killed

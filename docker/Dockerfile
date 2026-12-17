@@ -36,13 +36,13 @@ RUN git clone --branch "${TARGET_REPO_REF}" "${TARGET_REPO_URL}" "${FIDFAB_REPO}
 # `pixi run --as-is`, which installs nothing, has them. (At any other path a run installs
 # them anew, from the package caches this fills.) The copy is removed again: Docker would
 # hand the content of /workspace to the volume a sandbox mounts there.
-# - py: the test and lint environments; mcp: dev; ts: its Node and npm's cache
+# - py: the test, lint and data environments; mcp: dev; ts: its Node and npm's cache
 #   (node_modules goes with the copy, `npm ci` in a run reads the cache);
 # - the browsers of ts' browser tests with their system libraries, and Chrome, the channel
 #   their chromium project names;
 # - npm's cache for the Pyodide harness, and the environments of the prek hooks.
 RUN git clone --quiet "${FIDFAB_REPO}" /workspace \
-    && (cd py && pixi install --frozen -e test -e lint) \
+    && (cd py && pixi install --frozen -e test -e lint -e data) \
     && (cd mcp && pixi install --frozen -e dev) \
     && (cd ts && pixi install --frozen && npm ci \
         && npx playwright install --with-deps && npx playwright install chrome) \

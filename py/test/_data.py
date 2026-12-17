@@ -3,10 +3,8 @@
 import asyncio
 import json
 import sys
-import time
 from pathlib import Path
 
-import pooch
 import pytest
 
 # zarr-python is a test-only dependency: the reference reader used to verify
@@ -17,111 +15,21 @@ from itkwasm_image_io import imread
 from ngff_zarr import itk_image_to_ngff_image, to_ngff_zarr
 from packaging import version
 
-test_data_ipfs_cid = "bafybeifqibhcomn4u42aqrgvttyfteysbspvzez5sbezcqj5yylzzafpma"
-test_data_sha256 = "45d776c03a1b4154edd78db306b1d88e3ae356964d7319c6cd819c82c2620122"
-
-test_dir = Path(__file__).resolve().parent
-extract_dir = "data"
-test_data_dir = test_dir / extract_dir
+# The Hugging Face dataset fideus-labs/ngff-zarr-test-data, which the
+# download-test-data pixi task fetches here.
+test_data_dir = Path(__file__).resolve().parent / "data"
 
 zarr_version = version.parse(zarr.__version__)
 zarr_version_major = zarr_version.major
 
-# The test-data archive is downloaded from a GitHub release at the start of the
-# test session. CI runners occasionally hit transient network failures (DNS
-# blips, connection timeouts to github.com); without retries a single blip
-# fails the entire test matrix. See the retrying downloader below.
-#
-# (connect, read) timeout in seconds: fail fast on an unreachable host but
-# still allow a slow-but-alive download to finish.
-_DOWNLOAD_TIMEOUT = (30, 120)
-_DOWNLOAD_MAX_ATTEMPTS = 4
-_DOWNLOAD_BACKOFF_SECONDS = 3.0
-
-
-def _retrying_downloader(
-    max_attempts=_DOWNLOAD_MAX_ATTEMPTS,
-    backoff=_DOWNLOAD_BACKOFF_SECONDS,
-    timeout=_DOWNLOAD_TIMEOUT,
-):
-    """Build a pooch downloader that retries transient network failures.
-
-    Wraps :class:`pooch.HTTPDownloader`, retrying on connection/timeout errors
-    and 5xx/429 responses with exponential backoff. Non-transient errors (such
-    as a 404) are raised immediately. ``pooch`` hands the downloader a fresh
-    temporary path each call and ``HTTPDownloader`` reopens it with ``"w+b"``,
-    so every retry restarts the download from a clean file.
-    """
-    import requests.exceptions
-
-    transient_errors = (
-        requests.exceptions.ConnectionError,
-        requests.exceptions.Timeout,
-        requests.exceptions.ChunkedEncodingError,
-    )
-
-    def _is_transient(exc):
-        if isinstance(exc, transient_errors):
-            return True
-        if isinstance(exc, requests.exceptions.HTTPError):
-            response = exc.response
-            return response is not None and (
-                response.status_code >= 500 or response.status_code == 429
-            )
-        return False
-
-    def download(url, output_file, pooch_, check_only=False):
-        http_downloader = pooch.HTTPDownloader(timeout=timeout)
-        for attempt in range(1, max_attempts + 1):
-            try:
-                return http_downloader(url, output_file, pooch_, check_only=check_only)
-            except requests.exceptions.RequestException as exc:
-                if check_only or attempt == max_attempts or not _is_transient(exc):
-                    raise
-                wait = backoff * 2 ** (attempt - 1)
-                sys.stderr.write(
-                    f"Download of {url} failed "
-                    f"(attempt {attempt}/{max_attempts}): {exc}. "
-                    f"Retrying in {wait:.0f}s...\n"
-                )
-                time.sleep(wait)
-        return None
-
-    return download
-
-
-#: The oztest conformance cases (https://github.com/German-BioImaging/oztest),
-#: pinned to a commit. The TypeScript tests read the same extracted copy.
-OZTEST_COMMIT = "5be22402915d82e77f95fb4677362a1c77fb34fb"
-OZTEST_SHA256 = "a88822edf567f001020418b590a467b9c2b83d2b3344bb2a5180356cf67ff107"
-
-
-def oztest_cases_dir() -> Path:
-    """Download the oztest cases once and return their ``cases`` directory."""
-    pooch.retrieve(
-        fname=f"oztest-{OZTEST_COMMIT}.tar.gz",
-        path=test_data_dir,
-        url=f"https://github.com/German-BioImaging/oztest/archive/{OZTEST_COMMIT}.tar.gz",
-        known_hash=f"sha256:{OZTEST_SHA256}",
-        processor=pooch.Untar(extract_dir="oztest"),
-        downloader=_retrying_downloader(),
-    )
-    return test_data_dir / "oztest" / f"oztest-{OZTEST_COMMIT}" / "cases"
-
 
 @pytest.fixture(scope="package")
 def input_images():
-    untar = pooch.Untar(extract_dir=extract_dir)
-    pooch.retrieve(
-        fname="data.tar.gz",
-        path=test_dir,
-        url="https://github.com/fideus-labs/ngff-zarr/releases/download/testing-data/ngff-zarr-testing-data-v0.22.0.tar.gz",
-        # url=f"https://itk.mypinata.cloud/ipfs/{test_data_ipfs_cid}",
-        # url=f"https://{test_data_ipfs_cid}.ipfs.w3s.link/ipfs/{test_data_ipfs_cid}/data.tar.gz",
-        known_hash=f"sha256:{test_data_sha256}",
-        processor=untar,
-        downloader=_retrying_downloader(),
-    )
+    if not (test_data_dir / "input").is_dir():
+        pytest.fail(
+            f"No test data in {test_data_dir}: run `pixi run download-test-data` "
+            "in py/ (the pixi test task runs it first)."
+        )
     result = {}
 
     image = imread(test_data_dir / "input" / "cthead1.png")

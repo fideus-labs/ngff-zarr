@@ -175,7 +175,8 @@ pixi run lint                   # Run the prek hooks (ruff, codespell, ...)
 pixi run build-docs             # Build the documentation
 ```
 
-Run a single test with pytest directly:
+Run a single test with pytest directly, once `pixi run test` or
+`pixi run download-test-data` has fetched the test data:
 
 ```bash
 pixi run -e test pytest test/test_to_multiscales.py::test_downsamples_when_size_is_exactly_double_chunk
@@ -224,7 +225,9 @@ pixi run test-browser           # Playwright browser tests
 ```
 
 The pixi tasks alias the npm scripts in `ts/package.json`, which run
-[Vite+](https://viteplus.dev) (`vp`); `npm run <script>` works equally well.
+[Vite+](https://viteplus.dev) (`vp`); `npm run <script>` works equally well,
+except that the `test` and `test-all` tasks first download the test data
+into _py/test/data_.
 
 ## 🧪 Testing
 
@@ -365,22 +368,95 @@ they have in common:
 
 ## 🗃️ Update the test data
 
-If needed, update the testing data.
+The test data lives in the [ngff-zarr-test-data] dataset on Hugging Face,
+pinned to a commit by the `download-test-data` task in _py/pyproject.toml_.
+The dataset holds the data twice: as a tree of files, which its pull requests
+review, and as _ngff-zarr-test-data.tar_, an archive of the tree. The task
+downloads the archive with the [`hf` CLI] of the pixi `data` environment and
+extracts it into _py/test/data_, then fetches the [oztest] conformance cases
+from GitHub. One archive is one request, where the ~8,600 files of the tree
+exceed the anonymous Hugging Face rate limit. The `test` tasks of _py/_ and
+_ts/_ run it first. It downloads and extracts again only when the pinned
+archive changes, so local edits under _py/test/data_, such as regenerated
+baselines, stay until then. To download the data without running the tests:
 
-1. Add the new data to _py/test/data_, then generate a new tarball and compute
-   its sha256 hash:
+```shell
+cd py
+pixi run download-test-data
+```
+
+New data arrives as a pull request on the dataset, then a pull request here
+that pins it:
+
+1. Put the new files under _py/test/data_, at the path they will take in the
+   dataset (`input/` for inputs, `baseline/` for expected outputs, which
+   `store_new_multiscales` in _py/test/\_data.py_ writes), and write the tests
+   that read them.
+
+2. Create a [Hugging Face account] if you have none, and log in:
 
    ```shell
    cd py
-   pixi run hash-data
+   pixi run -e data hf auth login
    ```
 
-2. Upload the resulting `data.tar.gz` as an asset on the
-   [`testing-data` release], renamed with the next
-   `ngff-zarr-testing-data-v<version>.tar.gz` version.
+3. Open a pull request on the dataset with the new files, each at its path
+   under _py/test/data_:
 
-3. Update the `url` and `test_data_sha256` variables in _py/test/\_data.py_ to
-   point at the new asset and its hash.
+   ```shell
+   pixi run -e data hf upload fideus-labs/ngff-zarr-test-data \
+     test/data/input/my_image.nrrd input/my_image.nrrd \
+     --repo-type dataset --create-pr \
+     --commit-message "Add my_image.nrrd"
+   ```
+
+   Upload a folder, such as an OME-Zarr store, the same way. The command
+   prints the URL of the pull request, which ends in its number `<N>`. Add
+   more files to the same pull request with `--revision refs/pr/<N>` in place
+   of `--create-pr`.
+
+4. Repack the archive, which now holds the new files, and add it to the
+   same pull request:
+
+   ```shell
+   pixi run pack-test-data
+   pixi run -e data hf upload fideus-labs/ngff-zarr-test-data \
+     test/data/ngff-zarr-test-data.tar ngff-zarr-test-data.tar \
+     --repo-type dataset --revision refs/pr/<N> \
+     --commit-message "Repack ngff-zarr-test-data.tar"
+   ```
+
+   The tests read only the archive, so without it CI tests the old data. The
+   task packs everything under _py/test/data/input_ and
+   _py/test/data/baseline_: remove any other new files there first.
+
+5. Pin the dataset pull request: get its commit,
+
+   ```shell
+   pixi run -e data hf datasets info fideus-labs/ngff-zarr-test-data \
+     --revision refs/pr/<N> --expand sha
+   ```
+
+   and put it in `TEST_DATA_REVISION` of the `download-test-data` task in
+   _py/pyproject.toml_. Open the pull request here with a link to the dataset
+   pull request, so that CI tests against the new data.
+
+6. A maintainer reviews both pull requests and merges the dataset one. Then
+   set `TEST_DATA_REVISION` to the new commit on the dataset's `main`, given
+   by the same command without `--revision refs/pr/<N>`, before this pull
+   request merges.
+
+   Reviewers read the tree, and the tests read the archive. So before merging
+   the dataset pull request, the maintainer repacks the archive from the tree
+   in a git clone of the dataset. Packing is deterministic, so the clone must
+   stay unchanged:
+
+   ```shell
+   git -C <clone> fetch origin refs/pr/<N>:pr/<N>
+   git -C <clone> checkout pr/<N>
+   pixi run -e data python test/_archive.py pack <clone>
+   git -C <clone> status --short  # prints nothing when they match
+   ```
 
 ## 🏭 Agentic development with fidfab
 
@@ -508,6 +584,9 @@ Thank you for contributing! 💖
 [fidfab workflows]: https://github.com/fideus-labs/ngff-zarr/blob/main/fidfab/docs/workflows.md
 [GitHub flow]: https://docs.github.com/en/get-started/using-github/github-flow
 [GitHub issue]: https://github.com/fideus-labs/ngff-zarr/issues
+[`hf` CLI]: https://huggingface.co/docs/huggingface_hub/guides/cli
+[Hugging Face account]: https://huggingface.co/join
+[ngff-zarr-test-data]: https://huggingface.co/datasets/fideus-labs/ngff-zarr-test-data
+[oztest]: https://github.com/German-BioImaging/oztest
 [pixi]: https://pixi.sh
 [prek]: https://prek.j178.dev/
-[`testing-data` release]: https://github.com/fideus-labs/ngff-zarr/releases/tag/testing-data

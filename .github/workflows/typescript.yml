@@ -22,6 +22,7 @@ jobs:
         with:
           pixi-version: v0.69.0
           manifest-path: ./py/pyproject.toml
+          environments: data
           frozen: true
 
       - name: Setup Node.js
@@ -36,8 +37,8 @@ jobs:
         working-directory: ts
 
       - name: Download test data
-        run: pixi run -e test download-test-data
         working-directory: py
+        run: pixi run download-test-data
 
       - name: Build package
         run: npm run build:bundle

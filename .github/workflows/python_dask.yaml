@@ -34,6 +34,18 @@ jobs:
           python -m pip install "dask${{ matrix.dask-version }}" "distributed${{ matrix.dask-version }}"
           python -m pip install "zarr${{ matrix.zarr-version }}"
 
+      - name: Set up pixi for the test data
+        uses: prefix-dev/setup-pixi@5185adfbffb4bd703da3010310260805d89ebb11
+        with:
+          pixi-version: v0.70.2
+          manifest-path: ./py/pyproject.toml
+          environments: data
+          frozen: true
+
+      - name: Download test data
+        working-directory: py
+        run: pixi run download-test-data
+
       - name: Test with pytest
         run: |
           cd py && pytest

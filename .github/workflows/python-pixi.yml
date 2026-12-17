@@ -33,8 +33,12 @@ jobs:
         with:
           pixi-version: v0.70.2
           manifest-path: ./py/pyproject.toml
-          environments: ${{ matrix.environment }}
+          environments: ${{ matrix.environment }} data
           frozen: true
+
+      - name: Download test data
+        working-directory: py
+        run: pixi run download-test-data
 
       - name: Run tests
         run: cd py && pixi run -e ${{ matrix.environment }} test

@@ -13,7 +13,7 @@ nodejs = ">=24.11"
 # Run `pixi run install` once after cloning or changing package-lock.json.
 [tasks]
 install = "npm ci"
-test = "npm test"
+test = { cmd = "npm test", depends-on = ["download-test-data"] }
 lint = "npm run lint"
 fmt = "npm run fmt"
 check = "npm run check"
@@ -45,6 +45,12 @@ cmd = "npm run test:node"
 
 [tasks.test-all]
 cmd = "npm run test:all"
+depends-on = ["download-test-data"]
+
+[tasks.download-test-data]
+# The tests read py/test/data, which the py workspace's task of the same name
+# downloads.
+cmd = "pixi run --manifest-path ../py/pyproject.toml download-test-data"
 
 [tasks.build-npm]
 # The self-contained browser bundle for test/browser-npm/: builds dist/, then
