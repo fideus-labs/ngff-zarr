@@ -437,14 +437,14 @@ that pins it:
      --revision refs/pr/<N> --expand sha
    ```
 
-   and put it in the `--revision` of the `download-test-data` task in
+   and put it in `TEST_DATA_REVISION` of the `download-test-data` task in
    _py/pyproject.toml_. Open the pull request here with a link to the dataset
    pull request, so that CI tests against the new data.
 
 6. A maintainer reviews both pull requests and merges the dataset one. Then
-   set `--revision` to the new commit on the dataset's `main`, given by the
-   same command without `--revision refs/pr/<N>`, before this pull request
-   merges.
+   set `TEST_DATA_REVISION` to the new commit on the dataset's `main`, given
+   by the same command without `--revision refs/pr/<N>`, before this pull
+   request merges.
 
    Reviewers read the tree, and the tests read the archive. So before merging
    the dataset pull request, the maintainer repacks the archive from the tree

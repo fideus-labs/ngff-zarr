@@ -4,6 +4,8 @@ import os
 import shutil
 import zipfile
 
+import pytest
+
 from ._archive import ARCHIVE, pack, unpack
 
 
@@ -33,3 +35,17 @@ def test_pack_is_reproducible_and_unpack_keeps_local_edits(tmp_path):
     shutil.rmtree(dst / "input")
     unpack(dst)
     assert (dst / "input" / "image.zarr" / "0").read_bytes() == b"chunk"
+
+
+def test_unpack_refuses_an_archive_from_another_revision(tmp_path):
+    # hf download keeps the previous pin's archive when the Hub is unreachable.
+    (tmp_path / "input").mkdir()
+    (tmp_path / "baseline").mkdir()
+    pack(tmp_path)
+    record = tmp_path / ".cache" / "huggingface" / "download" / f"{ARCHIVE}.metadata"
+    record.parent.mkdir(parents=True)
+    record.write_text("old\netag\n0\n")
+
+    with pytest.raises(RuntimeError, match="from dataset commit old, not new"):
+        unpack(tmp_path, revision="new")
+    unpack(tmp_path, revision="old")

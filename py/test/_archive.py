@@ -44,7 +44,7 @@ def pack(root: Path = data_dir) -> Path:
     return archive
 
 
-def unpack(root: Path = data_dir) -> None:
+def unpack(root: Path = data_dir, revision: str | None = None) -> None:
     """Extract root/ARCHIVE into root, unless this archive is extracted already.
 
     The skip keeps local edits, such as regenerated baselines, until the
@@ -52,7 +52,20 @@ def unpack(root: Path = data_dir) -> None:
     Extraction deletes nothing: a file that the archive lacks may be a
     contributor's new data, not uploaded yet. CI starts from an empty
     directory, so files left over from an older archive never reach it.
+
+    With revision, the archive must come from that dataset commit. When
+    `hf download` cannot reach the Hub, it keeps the archive it has, from the
+    previous pin, and only warns.
     """
+    if revision is not None:
+        # hf's record of the download: commit, etag and time, one per line.
+        record = root / ".cache" / "huggingface" / "download" / f"{ARCHIVE}.metadata"
+        got = record.read_text().split("\n", 1)[0] if record.is_file() else None
+        if got != revision:
+            raise RuntimeError(
+                f"{root / ARCHIVE} is from dataset commit {got}, not {revision}. "
+                "Run `pixi run download-test-data` again once the Hub is reachable."
+            )
     stat = (root / ARCHIVE).stat()
     key = f"{stat.st_size} {stat.st_mtime_ns}"
     stamp = root / f".{ARCHIVE}.unpacked"
@@ -70,5 +83,10 @@ def unpack(root: Path = data_dir) -> None:
 
 
 if __name__ == "__main__":
-    command, *root = sys.argv[1:]
-    {"pack": pack, "unpack": unpack}[command](*map(Path, root))
+    match sys.argv[1:]:
+        case ["pack", *root]:
+            pack(*map(Path, root))
+        case ["unpack", revision]:
+            unpack(revision=revision)
+        case _:
+            sys.exit("usage: _archive.py pack [ROOT] | unpack REVISION")

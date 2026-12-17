@@ -308,7 +308,7 @@ python = ">=3.11.4,<4"
 huggingface_hub = ">=2.7,<3"
 
 [tool.pixi.feature.data.tasks]
-download-test-data = { cmd = "hf download fideus-labs/ngff-zarr-test-data ngff-zarr-test-data.tar --repo-type dataset --revision 19f407cc43491aba752c27f292be4b5f3d83216b --local-dir test/data && python test/_archive.py unpack && python test/_oztest.py", description = "Download the test data archive from Hugging Face and extract it, and the oztest cases from GitHub, into test/data" }
+download-test-data = { cmd = "hf download fideus-labs/ngff-zarr-test-data ngff-zarr-test-data.tar --repo-type dataset --revision $TEST_DATA_REVISION --local-dir test/data && python test/_archive.py unpack $TEST_DATA_REVISION && python test/_oztest.py", env = { TEST_DATA_REVISION = "19f407cc43491aba752c27f292be4b5f3d83216b" }, description ="Download the test data archive from Hugging Face and extract it, and the oztest cases from GitHub, into test/data" }
 pack-test-data = { cmd = "python test/_archive.py pack", description = "Pack test/data/input and test/data/baseline into test/data/ngff-zarr-test-data.tar, for a pull request on the test data" }
 
 [tool.pixi.dependencies]
