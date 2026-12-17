@@ -1,0 +1,82 @@
+diff --git a/.github/workflows/docs.yml b/.github/workflows/docs.yml
+new file mode 100644
+index 00000000..2d1d3f7b
+--- /dev/null
++++ b/.github/workflows/docs.yml
+@@ -0,0 +1,76 @@
++name: Docs
++
++# The documentation builds, with every lesson of the tutorial run on CPython,
++# and every lesson then runs again as a notebook in Chromium, on Pyodide, in
++# the JupyterLite site the build made, against the wheel of this commit. A
++# change to the package that breaks a lesson in a browser fails here, not in
++# front of a reader.
++#
++# The lessons reach the network: PyPI, jsDelivr and esm.sh for Pyodide and the
++# packages, and two public Amazon S3 buckets (aind-open-data, dandiarchive) for
++# the images. A failure that names one of those and no cell of a lesson is
++# theirs: run the job again.
++on:
++  push:
++    branches: [main]
++    paths: &paths
++      - "docs/**"
++      - "py/**"
++      - "scripts/docs/**"
++      # The browser check borrows Playwright from the TypeScript package.
++      - "ts/package-lock.json"
++      - ".github/workflows/docs.yml"
++  pull_request:
++    paths: *paths
++  workflow_dispatch:
++  # The notebooks install their packages from PyPI and read S3 when a reader
++  # runs them: a weekly run finds a release or a moved object that breaks a
++  # lesson while the repository stays the same.
++  schedule:
++    - cron: "0 6 * * 1" # 06:00 UTC on Mondays
++
++permissions:
++  contents: read
++
++concurrency:
++  group: docs-${{ github.ref }}
++  cancel-in-progress: true
++
++jobs:
++  docs:
++    name: Build the docs and run the tutorial
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
++    steps:
++      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
++        with:
++          persist-credentials: false
++
++      - uses: prefix-dev/setup-pixi@5185adfbffb4bd703da3010310260805d89ebb11
++        with:
++          pixi-version: v0.70.2
++          manifest-path: ./py/pyproject.toml
++          environments: docs
++          frozen: true
++
++      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
++        with:
++          node-version: 24
++          cache: npm
++          cache-dependency-path: ts/package-lock.json
++
++      - name: Install Playwright
++        run: npm ci
++        working-directory: ts
++
++      - name: Install Chromium
++        run: npx playwright install --with-deps chromium
++        working-directory: ts
++
++      # Runs every lesson on CPython; a lesson that raises fails the build.
++      - name: Build the docs
++        run: pixi run --frozen -e docs build-docs
++        working-directory: py
++
++      - name: Run the lessons in Chromium on Pyodide
++        run: node scripts/docs/check_tutorial.mjs
