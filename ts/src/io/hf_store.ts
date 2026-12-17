@@ -598,6 +598,11 @@ export async function createHfStore(
     parsed.repoType === "bucket"
       ? parsed
       : { ...parsed, revision: options.revision ?? parsed.revision ?? "main" };
+  // Its segment would be left out of every URL, and the store would hold
+  // every revision below the resolve route.
+  if (location.revision === "") {
+    throw invalid(input, "the revision is empty.");
+  }
   // `fetch` would read them as path steps, and so ask another route.
   if (location.revision === "." || location.revision === "..") {
     throw invalid(input, "'.' and '..' are not revisions.");
@@ -839,7 +844,10 @@ export async function createHfStore(
         status === 404 &&
         (!fromHub || response.headers.get("X-Error-Code") === "EntryNotFound")
       ) {
-        return response;
+        // The store reads no body of a 404: release it here, so a missing
+        // chunk does not hold a connection until it is garbage collected.
+        await discard(response);
+        return new Response(null, { status, headers: response.headers });
       }
       await discard(response);
       if (!isRetriable(status) || attempt >= maxRetries) {

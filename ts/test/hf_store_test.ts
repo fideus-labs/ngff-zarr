@@ -573,6 +573,20 @@ test("'.' and '..' are refused as revisions, not read as path steps", async () =
       "'.' and '..' are not revisions",
     );
   }
+  // An empty revision option is refused as an empty `@` is: its segment
+  // would be left out, and the store would hold every revision below it.
+  for (const pinRevision of [true, false]) {
+    await assertRejects(
+      () =>
+        createHfStore("hf://datasets/org/repo", {
+          fetch: hub.fetch,
+          revision: "",
+          pinRevision,
+        }),
+      Error,
+      "the revision is empty",
+    );
+  }
   assertEquals(hub.calls, []);
 });
 
@@ -1105,7 +1119,14 @@ test("the least recently used signed URLs are dropped past maxSignedUrls", async
 
 test("a missing file reads as a missing chunk", async () => {
   const hub = hubWithChunk();
-  const store = await open(hub);
+  const notFound: Response[] = [];
+  const store = await open(hub, {
+    fetch: async (input, init) => {
+      const response = await hub.fetch(input, init);
+      if (response.status === 404) notFound.push(response);
+      return response;
+    },
+  });
 
   // 404 with EntryNotFound from the resolver, for GET, range and HEAD.
   assertEquals(await store.get("/c/9"), undefined);
@@ -1120,6 +1141,14 @@ test("a missing file reads as a missing chunk", async () => {
   hub.files.delete("/c/0");
   assertEquals(await store.get("/c/0"), undefined);
   assertEquals(hub.calls.at(-1)?.kind, "cdn");
+
+  // The store does not read the body of a 404: it is released, not left to
+  // hold the connection, for each missing chunk of a sparse array.
+  assertEquals(notFound.length, 4);
+  for (const response of notFound) {
+    assert(response.body === null || response.bodyUsed, response.url);
+  }
+  assertEquals(notFound.filter((response) => response.bodyUsed).length, 3);
 });
 
 test("what the Hub refuses throws HfHubError instead of reading as missing", async () => {

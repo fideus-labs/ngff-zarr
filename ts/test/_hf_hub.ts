@@ -188,6 +188,7 @@ export class FakeHub {
           "X-Error-Code": "EntryNotFound",
           "X-Error-Message": "Entry not found",
         },
+        body: call.method === "HEAD" ? null : "Entry not found",
       });
     }
     if (key.endsWith(".json")) {
@@ -218,7 +219,10 @@ export class FakeHub {
     }
     const bytes = this.files.get(url.pathname.slice("/xet".length));
     return bytes === undefined
-      ? hubResponse(404, { url: url.href })
+      ? hubResponse(404, {
+          url: url.href,
+          body: call.method === "HEAD" ? null : "<Error>NoSuchKey</Error>",
+        })
       : serve(bytes, call, url.href, false);
   }
 }
