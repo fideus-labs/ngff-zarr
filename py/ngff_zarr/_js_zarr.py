@@ -380,6 +380,13 @@ class JsArrayAdapter(_ZarristaArrayAdapter):
         return _to_js([zarr.slice(start, stop) for start, stop in bounds])
 
     def _fetch(self, normalized) -> np.ndarray:
+        shape = tuple(len(range(*s.indices(n))) for s, n in zip(normalized, self.shape))
+        if 0 in shape:
+            # Nothing to read, and zarrita rejects an empty selection. dask asks
+            # for one of every array it wraps, and Pyodide reports a rejected
+            # promise through sys.excepthook even when Python handles the
+            # error, which a Jupyter kernel answers by failing the cell.
+            return np.empty(shape, dtype=self.dtype)
         result = _block_on(_js().zarrGet(self._arr, self._js_selection(normalized)))
         return _from_chunk(result, self.dtype)
 

@@ -137,6 +137,14 @@ def _normalize_selection(
     for axis, index in enumerate(selection):
         if isinstance(index, (int, np.integer)):
             index = int(index)
+            # Out of range, the length-1 slice would read nothing (or wrap a
+            # large negative index onto a valid one): fail as numpy does.
+            if not -shape[axis] <= index < shape[axis]:
+                msg = (
+                    f"index {index} is out of bounds for axis {axis} "
+                    f"with size {shape[axis]}"
+                )
+                raise IndexError(msg)
             if index < 0:
                 index += shape[axis]
             normalized.append(slice(index, index + 1))

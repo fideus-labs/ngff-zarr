@@ -417,6 +417,98 @@ class _DriverHandle(JsArrayAdapter):
         return self._data[normalized]
 
 
+@pytest.mark.parametrize(
+    "selection",
+    [
+        (slice(0, 0), slice(0, 0), slice(0, 0)),
+        slice(0, 0),
+        (slice(None), slice(4, 2)),
+        (slice(0, 0), 3),
+        (1, slice(None), slice(8, 8)),
+        (slice(None), slice(5, 1, 2)),
+        (Ellipsis, slice(0, 0)),
+    ],
+    ids=str,
+)
+def test_an_empty_selection_never_reaches_javascript(selection, monkeypatch):
+    # zarrita rejects an empty selection, and Pyodide reports the rejected
+    # promise through sys.excepthook although the OSError is handled.
+    javascript = Mock(side_effect=AssertionError("an empty read went to JavaScript"))
+    monkeypatch.setattr(_js_zarr, "_js", javascript)
+    monkeypatch.setattr(_js_zarr, "_block_on", javascript)
+    array = JsArrayAdapter(SimpleNamespace(shape=SHAPE, dtype="uint16"), CHUNKS, SHAPE)
+
+    empty = array[selection]
+
+    expected = np.zeros(SHAPE, dtype="uint16")[selection]
+    assert expected.size == 0
+    assert isinstance(empty, np.ndarray)
+    assert (empty.shape, empty.dtype) == (expected.shape, expected.dtype)
+
+
+@pytest.mark.parametrize("selection", [4, (0, 6), (slice(None), 99), -5, -100], ids=str)
+def test_an_integer_out_of_range_raises_index_error(selection, monkeypatch):
+    # Clamped, its length-1 slice would be an empty read or write, or a large
+    # negative index would wrap onto a valid plane; numpy raises IndexError.
+    javascript = Mock(side_effect=AssertionError("the index went to JavaScript"))
+    monkeypatch.setattr(_js_zarr, "_js", javascript)
+    monkeypatch.setattr(_js_zarr, "_block_on", javascript)
+    array = JsArrayAdapter(SimpleNamespace(shape=SHAPE, dtype="uint16"), CHUNKS, SHAPE)
+
+    with pytest.raises(IndexError, match="out of bounds"):
+        np.zeros(SHAPE)[selection]
+    with pytest.raises(IndexError, match="out of bounds"):
+        array[selection]
+    with pytest.raises(IndexError, match="out of bounds"):
+        array[selection] = 0
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        (slice(0, 1), slice(0, 1), slice(0, 1)),
+        (1, slice(None)),
+        (-SHAPE[0], slice(None)),
+        slice(None),
+    ],
+    ids=str,
+)
+def test_a_selection_with_elements_still_reads_from_javascript(selection, monkeypatch):
+    # The guard against empty reads must not swallow a read of one element.
+    volume = np.arange(np.prod(SHAPE), dtype="uint16").reshape(SHAPE)
+    # zarr.slice is the builtin, so the fake zarrGet hands back the slices it
+    # was asked for and the fake _from_chunk the part of volume they select.
+    zarr_get = Mock(side_effect=lambda _arr, slices: tuple(slices))
+    js = SimpleNamespace(zarr=SimpleNamespace(slice=slice), zarrGet=zarr_get)
+    monkeypatch.setattr(_js_zarr, "_js", lambda: js)
+    monkeypatch.setattr(_js_zarr, "_block_on", lambda value: value)
+    monkeypatch.setattr(_js_zarr, "_to_js", lambda value: value)
+    from_chunk = Mock(side_effect=lambda slices, _dtype: volume[slices])
+    monkeypatch.setattr(_js_zarr, "_from_chunk", from_chunk)
+    array = JsArrayAdapter(SimpleNamespace(shape=SHAPE, dtype="uint16"), CHUNKS, SHAPE)
+
+    result = array[selection]
+
+    assert zarr_get.call_count == 1
+    assert from_chunk.call_args.args[1] == np.dtype("uint16")
+    np.testing.assert_array_equal(result, volume[selection])
+
+
+def test_wrapping_a_js_array_for_dask_reads_nothing(monkeypatch):
+    # dask asks an array it wraps for a zero-size block and falls back when
+    # that raises, so the calls are counted: an exception would go unseen.
+    javascript = Mock(side_effect=AssertionError("to_dask read from JavaScript"))
+    monkeypatch.setattr(_js_zarr, "_js", javascript)
+    monkeypatch.setattr(_js_zarr, "_block_on", javascript)
+    array = JsArrayAdapter(SimpleNamespace(shape=SHAPE, dtype="uint16"), CHUNKS, SHAPE)
+
+    lazy = array.to_dask()
+
+    assert javascript.call_count == 0
+    assert (lazy.shape, lazy.dtype, lazy.chunksize) == (SHAPE, np.uint16, CHUNKS)
+    assert isinstance(lazy._meta, np.ndarray)
+
+
 def test_open_js_array_records_where_a_url_backed_array_lives(tmp_path, monkeypatch):
     zarr = SimpleNamespace(
         root=lambda _store: SimpleNamespace(resolve=lambda path: path),
