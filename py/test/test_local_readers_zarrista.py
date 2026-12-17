@@ -16,9 +16,11 @@ import numpy as np
 import pytest
 from ngff_zarr import (
     from_ngff_zarr,
+    open_array,
     to_multiscales,
     to_ngff_image,
     to_ngff_zarr,
+    to_ome_zarr,
 )
 from ngff_zarr.cli_input_to_ngff_image import cli_input_to_ngff_image
 from ngff_zarr.detect_cli_io_backend import ConversionBackend, detect_cli_io_backend
@@ -367,3 +369,25 @@ def test_writing_through_an_empty_stepped_slice_is_refused(tmp_path):
 
     _, _, residual = _normalize_selection((10,), (slice(5, 5, 2),))
     assert residual is not None, "an empty stepped slice must still report striding"
+
+
+@pytest.mark.parametrize("selection", [4, -5, (0, 6), (slice(None), 99)], ids=str)
+def test_an_integer_out_of_range_raises_index_error(tmp_path, selection):
+    """An integer outside the axis fails as numpy does, on a read and on a write.
+
+    It used to become an empty length-1 slice, and the read or the write then
+    failed with a ValueError from numpy's squeeze or reshape.
+    """
+    data = np.arange(4 * 6, dtype="uint8").reshape(4, 6)
+    multiscales = to_multiscales(to_ngff_image(data), scale_factors=[])
+    store = tmp_path / "img.ome.zarr"
+    to_ome_zarr(store, multiscales)
+    array = open_array(store, multiscales.metadata.datasets[0].path)
+
+    with pytest.raises(IndexError, match="out of bounds"):
+        data[selection]
+    with pytest.raises(IndexError, match="out of bounds"):
+        array[selection]
+    with pytest.raises(IndexError, match="out of bounds"):
+        array[selection] = 0
+    np.testing.assert_array_equal(array[:], data)

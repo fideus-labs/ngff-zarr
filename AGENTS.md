@@ -98,6 +98,40 @@ which run [Vite+](https://viteplus.dev) (`vp`): Vitest, Oxlint, Oxfmt and
 tsdown behind one dev dependency. `npm run <script>` from `ts/` works just as
 well once `npm ci` has run.
 
+### Documentation (docs/)
+
+```bash
+(cd py && pixi run --as-is -e docs build-docs)  # Sphinx HTML in docs/_build/html
+(cd py && pixi run --as-is -e docs build-docs O="-D nb_execution_mode=off")
+(cd ts && pixi run node ../scripts/docs/check_tutorial.mjs)
+(cd ts && pixi run node ../scripts/docs/check_tutorial.mjs --lesson reading)
+```
+
+`build-docs` runs the lessons of the tutorial (`docs/tutorial/*.md`, MyST-NB
+notebooks) on CPython and fails when one raises. Four of them read from public
+S3 buckets, so it needs the network; `-D nb_execution_mode=off` builds without
+running them. Results are cached in `docs/_build/.jupyter_cache`, under a
+digest of `py/ngff_zarr`: a lesson runs again when its code changes, and every
+lesson runs again after a change to the package. Read the Docs builds clean,
+so an S3 error fails its build as well, by design: rebuild the version. The
+build also makes a JupyterLite site (`docs/_build/html/lite`) that serves the
+wheel of the checkout.
+
+`check_tutorial.mjs` opens every lesson of the built site in headless Chromium
+and runs it on Pyodide, with Playwright from `ts/node_modules` and Node from
+the `ts/` pixi environment. Once, first: `cd ts && pixi run --as-is install`,
+then `pixi run npx playwright install chromium`. Run both after changing a
+lesson, and after a change to `py/ngff_zarr` that a lesson could notice.
+
+Lessons follow the conventions in `docs/development.md` ("Write a lesson"):
+one code base for CPython and Pyodide, a `piplite` install cell tagged
+`remove-cell`, MyST-only syntax in cells tagged `jupyterlite_sphinx_strip`,
+writes to `Path(scratch.name)` of a `scratch = tempfile.TemporaryDirectory()`
+(not `mkdtemp()`, whose directories outlive every build), matplotlib for
+figures, results asserted as well as printed, exercises with collapsed
+solutions. The `ruff-format` hook skips `{code-cell}` blocks: format their
+code by hand to the same style.
+
 ## Commit Message Format & Version Management
 
 This repository follows [Conventional Commits](https://www.conventionalcommits.org/)

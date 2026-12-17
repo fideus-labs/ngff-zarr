@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Checks run inside Pyodide by run.mjs; a failing assert fails the run."""
 
+import asyncio
 import hashlib
 import os
 import shutil
@@ -143,7 +144,9 @@ def check(read):
 for name, kwargs in (
     ("v04", {"version": "0.4"}),
     ("v05", {"version": "0.5"}),
+    ("v06", {"version": "0.6"}),
     ("sharded", {"version": "0.5", "chunks_per_shard": 2}),
+    ("sharded_v06", {"version": "0.6", "chunks_per_shard": 2}),
 ):
     path = out / f"{name}.ome.zarr"
     to_ome_zarr(path, multiscales, **kwargs)
@@ -154,6 +157,36 @@ for name, kwargs in (
 
 to_ome_zarr(out / "img.ozx", multiscales, version="0.5")
 check(from_ome_zarr(out / "img.ozx"))
+
+# Opening a store reports no error. dask probes every array it wraps with a
+# zero-size read, and Pyodide reports a promise JavaScript rejects through
+# sys.excepthook from the event loop, even when Python handles the exception:
+# a Jupyter kernel then answers the cell with an error and "Run All" stops.
+reported = []
+excepthook, sys.excepthook = sys.excepthook, lambda *error: reported.append(error)
+try:
+    for source in (
+        out / "v05.ome.zarr",
+        f"{http_base}/v05.ome.zarr",
+        f"{http_base}/v06.ome.zarr",
+    ):
+        coarsest = from_ome_zarr(source).images[-1].data.compute()
+        np.testing.assert_array_equal(coarsest, levels[-1])
+        handle = open_array(source, multiscales.metadata.datasets[0].path)
+        for selection, shape in (
+            ((slice(0, 0), slice(0, 0), slice(0, 0)), (0, 0, 0)),
+            ((slice(0, 0), slice(None), slice(None)), (0, 64, 64)),
+            ((slice(0, 0), 5), (0, 64)),
+            ((slice(None), slice(8, 4)), (64, 0, 64)),
+        ):
+            empty = handle[selection]
+            assert isinstance(empty, np.ndarray), type(empty)
+            assert empty.shape == shape, (selection, empty.shape)
+            assert empty.dtype == volume.dtype, empty.dtype
+    run_sync(asyncio.sleep(0.1))  # the reports arrive from the event loop
+finally:
+    sys.excepthook = excepthook
+assert not reported, [repr(error[1]) for error in reported]
 
 # Phase 5: every dtype through the public API, a metadata-only store filled
 # through open_array, and an HCS plate read by path and by URL.
@@ -179,6 +212,38 @@ for dtype in (
             np.testing.assert_array_equal(back.compute(), values)
         level0 = zarr.open_group(str(path), mode="r")[typed.metadata.datasets[0].path]
         np.testing.assert_array_equal(level0[:], values)
+
+# gzip, as docs/pyodide.md ("What does not") states it: the JavaScript codec
+# workers decode gzip and do not encode it. When the write stops raising,
+# update that page and make this a round trip.
+values = small.astype("uint8")
+gzipped = to_multiscales(to_ngff_image(values), scale_factors=[], chunks=4)
+level0_name = gzipped.metadata.datasets[0].path
+for version, kwargs in (
+    ("0.4", {"compressor": {"id": "gzip", "level": 5}}),
+    ("0.5", {"compressors": [{"name": "gzip", "configuration": {"level": 5}}]}),
+):
+    path = out / f"gzip_{version}.ome.zarr"
+    try:
+        to_ome_zarr(path, gzipped, version=version, **kwargs)
+    except OSError as error:
+        while error.__cause__ is not None:
+            error = error.__cause__
+        message = error.js_error.cause.message  # names numcodecs.gzip for v2
+        assert "encode" in message, message
+        assert "gzip" in message, message
+    else:
+        raise AssertionError(f"{version}: gzip was written; update docs/pyodide.md")
+    shutil.rmtree(path)
+    # Reading works: zarr-python encodes the chunks of a store whose metadata
+    # names gzip, and ngff-zarr reads them back.
+    to_ome_zarr(path, gzipped, version=version, metadata_only=True, **kwargs)
+    level0 = zarr.open_array(str(path / level0_name), mode="r+")
+    assert "gzip" in repr(level0.compressors).lower(), level0.compressors
+    level0[:] = values
+    for source in (path, f"{http_base}/{path.name}"):
+        back = from_ome_zarr(source).images[0].data.compute()
+        np.testing.assert_array_equal(back, values)
 
 level0_path = multiscales.metadata.datasets[0].path
 to_ome_zarr(out / "empty.ome.zarr", multiscales, version="0.5", metadata_only=True)
