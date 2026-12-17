@@ -18,6 +18,7 @@ A lean and kind
 
 ## ✨ Features
 
+- A [tutorial](./tutorial/index.md) whose lessons run in your browser
 - Minimal dependencies
 - Work with arbitrary Zarr store types
 - Lazy, parallel, and web ready -- no local filesystem required
@@ -69,6 +70,7 @@ The same reference is in [`CITATION.cff`](https://github.com/fideus-labs/ngff-za
 :maxdepth: 2
 
 quick_start.md
+tutorial/index.md
 installation.md
 python.md
 pyodide.md

@@ -1,2 +1,7 @@
 _build/
 apidocs/
+# JupyterLite's build state
+.cache/
+.jupyterlite.doit.db
+# Notebooks made from the lessons, as tutorial/index.md shows
+tutorial/*.ipynb
