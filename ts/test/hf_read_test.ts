@@ -199,11 +199,13 @@ test("a refused read throws a typed error, not zeros", async () => {
   assertEquals([gated.status, gated.code], [401, "GatedRepo"]);
 
   // The same answers at open time come out of fromOmeZarr as they are, not
-  // wrapped in "Failed to read OME-Zarr".
+  // wrapped in "Failed to read OME-Zarr", and are not asked again.
   for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+    hub.calls.length = 0;
     const refused = await assertRejects(() => read(HF_URI, { hf }), HfHubError);
     assertEquals(refused.status, 401);
     assertStringIncludes(refused.message, "Hugging Face answered 401");
+    assertEquals(hub.sent("resolver").length, 1);
   }
 
   // A revision that does not exist, found by the pin or, unpinned, by a read.
@@ -223,11 +225,39 @@ test("a refused read throws a typed error, not zeros", async () => {
   // Rate limits that outlast the retries.
   hub.intercept = (call) =>
     call.kind === "resolver" ? hubResponse(429, { url: call.url }) : undefined;
+  hub.calls.length = 0;
   await assertRejects(() => fromOmeZarr(HF_URI, { hf }), HfRateLimitError);
+  assertEquals(hub.sent("resolver").length, 1);
   await assertRejects(
     () => zarrGet(multiscales.images[0].data),
     HfRateLimitError,
   );
+});
+
+test("a refusal of the metadata read again for the image is not asked again", async () => {
+  const hub = hubWith(await imageStore(false));
+  const hf: HfStoreOptions = { fetch: hub.fetch, maxRetries: 0 };
+  const rootReads = () =>
+    hub
+      .sent("resolver")
+      .filter((call) => call.url.endsWith("/image.ome.zarr/zarr.json"));
+  for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+    // The root `zarr.json` is read for the group, then for its image.
+    hub.calls.length = 0;
+    hub.intercept = undefined;
+    await read(HF_URI, { hf });
+    assertEquals(rootReads().length, 2);
+
+    // The second read is refused: the refusal comes out as it is.
+    hub.calls.length = 0;
+    hub.intercept = (call) =>
+      call.url.endsWith("/zarr.json") && rootReads().length > 1
+        ? hubResponse(401, { url: call.url })
+        : undefined;
+    const refused = await assertRejects(() => read(HF_URI, { hf }), HfHubError);
+    assertEquals(refused.status, 401);
+    assertEquals(rootReads().length, 2);
+  }
 });
 
 test("the deprecated readArrayData reads a Hub location with the global fetch", async () => {
@@ -242,6 +272,23 @@ test("the deprecated readArrayData reads a Hub location with the global fetch", 
     hub.intercept = (call) =>
       call.kind === "api" ? hubResponse(401, { url: call.url }) : undefined;
     await assertRejects(() => readArrayData(HF_URI, "0"), HfHubError);
+
+    // At a commit there is no revision API to ask: the refusal of the
+    // array's metadata comes out as it is, and is not asked again as the
+    // other Zarr format.
+    hub.calls.length = 0;
+    hub.intercept = (call) =>
+      call.kind === "resolver"
+        ? hubResponse(403, { url: call.url })
+        : undefined;
+    const refused = await assertRejects(
+      () =>
+        readArrayData(`hf://datasets/org/repo@${COMMIT}/image.ome.zarr`, "0"),
+      HfHubError,
+    );
+    assertEquals(refused.status, 403);
+    assertEquals(hub.sent("api").length, 0);
+    assertEquals(hub.sent("resolver").length, 1);
   } finally {
     vi.unstubAllGlobals();
   }

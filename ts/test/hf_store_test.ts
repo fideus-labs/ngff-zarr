@@ -223,6 +223,28 @@ test("parseHfLocation reads pasted URLs of the Hub", () => {
       `${hub}/my-org/my-model/blob/main/my%20image.zarr`,
       { ...model, revision: "main", path: "my image.zarr" },
     ],
+    // Each segment is decoded once: the revision too, whole.
+    [
+      `${hub}/my-org/my-model/tree/v1%25beta/a.zarr`,
+      { ...model, revision: "v1%beta", path: "a.zarr" },
+    ],
+    [
+      `${hub}/my-org/my-model/tree/a%2520b/a.zarr`,
+      { ...model, revision: "a%20b", path: "a.zarr" },
+    ],
+    [
+      `${hub}/my-org/my-model/tree/refs%2Fpr%2F1%2Fx/a.zarr`,
+      { ...model, revision: "refs/pr/1/x", path: "a.zarr" },
+    ],
+    // A `/` encoded in the path is a step, as the Hub reads it.
+    [
+      `${hub}/my-org/my-model/resolve/main/a.zarr%2Fzarr.json`,
+      { ...model, revision: "main", path: "a.zarr/zarr.json" },
+    ],
+    [
+      `${hub}/my-org/my-model/resolve/main/50%25.zarr`,
+      { ...model, revision: "main", path: "50%.zarr" },
+    ],
     // The query and the fragment are dropped.
     [
       `${hub}/datasets/my-org/my-dataset/blob/main/a.zarr?download=true#L10`,
@@ -237,6 +259,10 @@ test("parseHfLocation reads pasted URLs of the Hub", () => {
     [
       `${hub}/buckets/my-org/my-bucket/tree/sub/dir`,
       { ...bucket, path: "sub/dir" },
+    ],
+    [
+      `${hub}/buckets/my-org/my-bucket/resolve/sub%2Fa%20b.zarr`,
+      { ...bucket, path: "sub/a b.zarr" },
     ],
   ];
   for (const [input, expected] of cases) {
@@ -308,6 +334,10 @@ test("parseHfLocation refuses what is not a location", () => {
     ["hf://buckets/single-segment", "a bucket is named"],
     ["hf://buckets/org/b@v1", "a bucket takes no revision"],
     ["hf://buckets/org/b@v1/path", "a bucket takes no revision"],
+    // Path steps, which would leave the bucket's route.
+    ["hf://buckets/../..", "'../..' is not a <namespace>/<name> bucket id"],
+    ["hf://buckets/org/..", "'org/..' is not a <namespace>/<name> bucket id"],
+    ["hf://buckets/./b/x", "'./b' is not a <namespace>/<name> bucket id"],
     // An empty revision.
     ["hf://org/m@", "revision after '@' is empty"],
     ["hf://datasets/foo/bar@/x", "revision after '@' is empty"],
@@ -505,6 +535,30 @@ test("the revision and the path are percent-encoded segment by segment", async (
   assertEquals(pinned.url, `${ENDPOINT}/org/repo/resolve/${COMMIT}`);
 });
 
+test("the store reads as an hf:// URI that names the same location", async () => {
+  const hub = new FakeHub({ repo: "models/org/repo" });
+  for (const [input, uri] of [
+    ["hf://org/repo@refs/pr/3/a.zarr", "hf://models/org/repo@refs/pr/3/a.zarr"],
+    // Only the start of it is a special ref: it is encoded whole.
+    [
+      "hf://org/repo@refs%2Fpr%2F3%2Fextra/a.zarr",
+      "hf://models/org/repo@refs%2Fpr%2F3%2Fextra/a.zarr",
+    ],
+    [
+      "hf://org/repo@refs%2Fconvert%2Fparquet%2Fx",
+      "hf://models/org/repo@refs%2Fconvert%2Fparquet%2Fx",
+    ],
+    ["hf://org/repo@v1%25beta", "hf://models/org/repo@v1%25beta"],
+  ]) {
+    const store = await createHfStore(input, {
+      fetch: hub.fetch,
+      pinRevision: false,
+    });
+    assertEquals(String(store), uri, input);
+    assertEquals(parseHfLocation(uri), store.hfLocation, input);
+  }
+});
+
 test("'.' and '..' are refused as revisions, not read as path steps", async () => {
   const hub = hubWithChunk();
   for (const [input, options] of [
@@ -583,12 +637,16 @@ test("the revision API's refusal throws, its failure reads unpinned", async () =
 
     // 429, 5xx and a network failure: warn, and read the branch as it moves.
     for (const failure of [429, 503, "offline"] as const) {
+      let ignored: Response | undefined;
       hub.intercept = (call) => {
         if (call.kind !== "api") return undefined;
         if (failure === "offline") throw new TypeError("fetch failed");
-        return hubResponse(failure, { url: call.url });
+        ignored = hubResponse(failure, { url: call.url, body: "busy" });
+        return ignored;
       };
       const store = await open(hub);
+      // Its body is released, not left to hold the connection.
+      assertEquals(ignored?.bodyUsed ?? true, true, String(failure));
       assertEquals(store.hfCommit, undefined);
       assertEquals(store.url, `${ENDPOINT}/datasets/org/repo/resolve/main`);
       assertEquals(await store.get("/c/0"), CHUNK);
@@ -881,6 +939,57 @@ test("concurrent reads of a file kept in git each call the resolver once", async
   assertEquals(await Promise.all(reads), [expected, expected, expected]);
   assertEquals(hub.sent("resolver").length, 3);
   assertEquals(hub.sent("cdn"), []);
+});
+
+test("reads waiting for a resolver call that is refused 429 or 5xx wait it out too", async () => {
+  vi.useFakeTimers();
+  try {
+    for (const [status, headers, waitMs] of [
+      [429, { RateLimit: '"resolvers";r=0;t=30' }, 30_000],
+      [503, {}, 500],
+    ] as const) {
+      const hub = hubWithChunk();
+      let rateLimited = 0;
+      const store = await open(hub, { onRateLimit: () => rateLimited++ });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let refusals = 1;
+      hub.intercept = async (call) => {
+        if (call.kind !== "resolver" || refusals === 0) return undefined;
+        refusals--;
+        await gate;
+        return hubResponse(status, { url: call.url, headers });
+      };
+
+      // A shard's inner chunks, asked for at once: one goes to the resolver.
+      const reads = [0, 20, 40, 60].map((offset) =>
+        settled(store.getRange("/c/0", { offset, length: 20 })),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      assertEquals(hub.sent("resolver").length, 1, String(status));
+
+      // Its refusal is the others' too: none of them asks the resolver.
+      release();
+      await vi.advanceTimersByTimeAsync(waitMs - 1);
+      assertEquals(hub.sent("resolver").length, 1, String(status));
+      assertEquals(rateLimited, status === 429 ? 4 : 0, String(status));
+
+      // After the wait, one asks again and the others use its signed URL.
+      await vi.advanceTimersByTimeAsync(1);
+      assertEquals(await Promise.all(reads), [
+        CHUNK.slice(0, 20),
+        CHUNK.slice(20, 40),
+        CHUNK.slice(40, 60),
+        CHUNK.slice(60, 80),
+      ]);
+      assertEquals(hub.sent("resolver").length, 2, String(status));
+      assertEquals(hub.sent("cdn").length, 3, String(status));
+    }
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("maxSignedUrls: 0 remembers no signed URL", async () => {

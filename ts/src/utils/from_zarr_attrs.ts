@@ -25,6 +25,7 @@ import { NgffImage } from "../types/ngff_image.ts";
 import type { AxesType, AxisUnit, SupportedDims } from "../types/units.ts";
 import { parseOmero } from "./parse_metadata.ts";
 import type { MemoryStore } from "../io/from_ngff_zarr.ts";
+import { HfHubError } from "../io/hf_store.ts";
 import type { AnatomicalOrientation } from "../types/rfc4.ts";
 import { AnatomicalOrientationValues } from "../types/rfc4.ts";
 
@@ -306,7 +307,9 @@ export async function fromZarrAttrsV04(
     optimizedStore = await zarr.withMaybeConsolidatedMetadata(
       store as zarr.AsyncReadable,
     );
-  } catch {
+  } catch (error) {
+    // A refusal by the Hub is not a store without consolidated metadata.
+    if (error instanceof HfHubError) throw error;
     optimizedStore = store;
   }
 
@@ -630,7 +633,9 @@ export async function fromZarrAttrsV06(
     optimizedStore = await zarr.withMaybeConsolidatedMetadata(
       store as zarr.AsyncReadable,
     );
-  } catch {
+  } catch (error) {
+    // A refusal by the Hub is not a store without consolidated metadata.
+    if (error instanceof HfHubError) throw error;
     optimizedStore = store;
   }
   const root = await zarr.open(optimizedStore as zarr.Readable, {

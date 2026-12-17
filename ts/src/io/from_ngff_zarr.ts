@@ -181,7 +181,9 @@ export async function fromOmeZarr(
       optimizedStore = await zarr.withMaybeConsolidatedMetadata(
         resolvedStore as zarr.AsyncReadable,
       );
-    } catch {
+    } catch (error) {
+      // A refusal by the Hub is not a store without consolidated metadata.
+      if (error instanceof HfHubError) throw error;
       optimizedStore = resolvedStore as zarr.Readable;
     }
 
@@ -349,11 +351,14 @@ export async function readArrayData(
         kind: "array",
       });
     } catch (v2Error) {
+      // A refusal by the Hub is not an array of the other format.
+      if (v2Error instanceof HfHubError) throw v2Error;
       try {
         zarrArray = await zarr.open.v3(root.resolve(arrayPath), {
           kind: "array",
         });
       } catch (v3Error) {
+        if (v3Error instanceof HfHubError) throw v3Error;
         throw new Error(
           `Failed to open zarr array ${arrayPath} as either v2 or v3 format. v2 error: ${v2Error}. v3 error: ${v3Error}`,
         );

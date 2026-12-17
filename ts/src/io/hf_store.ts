@@ -136,6 +136,11 @@ const EXPIRY_MARGIN_MS = 60_000;
 const DEFAULT_TTL_MS = 300_000;
 const BACKOFF_MS = 500;
 
+/** Whether a response is waited out and sent again: a 429 or a 5xx. */
+function isRetriable(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 function invalid(input: string, reason: string): Error {
   return new Error(`Invalid Hugging Face location '${input}': ${reason}`);
 }
@@ -192,10 +197,10 @@ function checkOwner(input: string, owner: string): void {
   }
 }
 
-/** One URL path segment, decoded; a decoded `/` stays `%2F`, so it stays one. */
+/** One URL path segment, decoded; left as it is when it does not decode. */
 function decodeSegment(segment: string): string {
   try {
-    return decodeURIComponent(segment).replaceAll("/", "%2F");
+    return decodeURIComponent(segment);
   } catch {
     return segment;
   }
@@ -245,8 +250,17 @@ function uriBodyOfUrl(
   if (rest.length === 0) {
     return id;
   }
-  const decoded = rest.map(decodeSegment).join("/");
-  return type === "buckets/" ? `${id}/${decoded}` : `${id}@${decoded}`;
+  // Each segment is decoded once; a decoded `/` in the path is a step, as
+  // the Hub reads it.
+  if (type === "buckets/") {
+    return `${id}/${rest.map(decodeSegment).join("/")}`;
+  }
+  // The revision is one segment (`feature%2Ffoo`) or a special ref. It is
+  // encoded again for the URI, which decodes it.
+  const count = SPECIAL_REF.exec(rest.join("/"))?.[0].split("/").length ?? 1;
+  const revision = rest.slice(0, count).map(decodeSegment).join("/");
+  const path = rest.slice(count).map(decodeSegment).join("/");
+  return `${id}@${encodeURIComponent(revision)}${path === "" ? "" : `/${path}`}`;
 }
 
 /** `path`, refused when a segment is empty, `.` or `..`. */
@@ -316,6 +330,13 @@ export function parseHfLocation(
     }
     if (namespace.includes("@") || name.includes("@")) {
       throw invalid(input, "a bucket takes no revision.");
+    }
+    // `fetch` would read them as path steps, out of the bucket's route.
+    if ([namespace, name].some((part) => part === "." || part === "..")) {
+      throw invalid(
+        input,
+        `'${namespace}/${name}' is not a <namespace>/<name> bucket id.`,
+      );
     }
     return {
       repoType,
@@ -422,7 +443,7 @@ export class HfStore extends zarr.FetchStore {
     const at =
       revision === undefined
         ? ""
-        : `@${SPECIAL_REF.test(revision) ? revision : encodeURIComponent(revision)}`;
+        : `@${SPECIAL_REF.exec(revision)?.[0] === revision ? revision : encodeURIComponent(revision)}`;
     return `${HF_PROTOCOL}${repoType}s/${repoId}${at}${path === "" ? "" : `/${path}`}`;
   }
 }
@@ -609,9 +630,12 @@ export async function createHfStore(
         await discard(response);
         throw hubError(response, url, true);
       }
-      const sha = response.ok
-        ? ((await response.json()) as { sha?: unknown }).sha
-        : undefined;
+      let sha: unknown;
+      if (response.ok) {
+        ({ sha } = (await response.json()) as { sha?: unknown });
+      } else {
+        await discard(response);
+      }
       if (typeof sha === "string" && COMMIT.test(sha)) {
         commit = sha;
       }
@@ -632,12 +656,17 @@ export async function createHfStore(
 
   /** Signed CDN URLs by resolve URL, the least recently used first. */
   const signedUrls = new Map<string, { url: string; expiresAt: number }>();
+  /** A response, and whether the Hub (not its CDN) sent it. */
+  type Exchange = { response: Response; fromHub: boolean };
   /**
-   * The resolve URLs a request is at the resolver for. Each settles to
-   * whether those waiting should look again: `true` once a signed URL is
-   * remembered or the request failed, `false` when the file has none.
+   * The resolve URLs a request is at the resolver for. Each settles to what
+   * those waiting do next: look again (`true`) once a signed URL is
+   * remembered or the request threw; ask the resolver themselves (`false`)
+   * when the file has none; or, when it answered 429 or 5xx, take a
+   * body-less copy of that answer to wait out as their own, rather than ask
+   * a resolver that is failing.
    */
-  const resolving = new Map<string, Promise<boolean>>();
+  const resolving = new Map<string, Promise<boolean | Exchange>>();
 
   const signedUrlOf = (key: string): string | undefined => {
     const entry = signedUrls.get(key);
@@ -682,9 +711,7 @@ export async function createHfStore(
    * remembered, else with the resolver, which at most one request per file
    * calls at a time while its signed URL is unknown.
    */
-  const exchange = async (
-    request: Request,
-  ): Promise<{ response: Response; fromHub: boolean }> => {
+  const exchange = async (request: Request): Promise<Exchange> => {
     const key = request.url;
     const init = {
       method: request.method,
@@ -716,27 +743,40 @@ export async function createHfStore(
       }
       const pending = resolving.get(key);
       if (pending !== undefined) {
-        if (await untilAborted(pending, request.signal)) {
+        const next = await untilAborted(pending, request.signal);
+        if (next === true) {
           continue;
+        }
+        if (next !== false) {
+          return next;
         }
         const { response } = await viaResolver();
         return { response, fromHub: fromHub(response, key) };
       }
-      let settle!: (lookAgain: boolean) => void;
+      let settle!: (next: boolean | Exchange) => void;
       resolving.set(
         key,
-        new Promise<boolean>((resolve) => {
+        new Promise<boolean | Exchange>((resolve) => {
           settle = resolve;
         }),
       );
-      let lookAgain = true;
+      let next: boolean | Exchange = true;
       try {
         const { response, signed } = await viaResolver();
-        lookAgain = signed;
-        return { response, fromHub: fromHub(response, key) };
+        const exchanged = { response, fromHub: fromHub(response, key) };
+        next = isRetriable(response.status)
+          ? {
+              response: new Response(null, {
+                status: response.status,
+                headers: response.headers,
+              }),
+              fromHub: exchanged.fromHub,
+            }
+          : signed;
+        return exchanged;
       } finally {
         resolving.delete(key);
-        settle(lookAgain);
+        settle(next);
       }
     }
   };
@@ -760,8 +800,7 @@ export async function createHfStore(
         return response;
       }
       await discard(response);
-      const retriable = status === 429 || status >= 500;
-      if (!retriable || attempt >= maxRetries) {
+      if (!isRetriable(status) || attempt >= maxRetries) {
         throw hubError(response, request.url, fromHub, attempt);
       }
       let waitMs = BACKOFF_MS * 2 ** attempt;

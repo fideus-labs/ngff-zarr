@@ -151,7 +151,9 @@ export async function fromOmeZarr(
       optimizedStore = await zarr.withMaybeConsolidatedMetadata(
         resolvedStore as zarr.AsyncReadable,
       );
-    } catch {
+    } catch (error) {
+      // A refusal by the Hub is not a store without consolidated metadata.
+      if (error instanceof HfHubError) throw error;
       optimizedStore = resolvedStore as zarr.Readable;
     }
 
