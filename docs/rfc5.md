@@ -278,7 +278,6 @@ discoverable under its `path`.
 import dask.array as da
 import numpy as np
 import ngff_zarr as nz
-from ngff_zarr import CoordinateSystem
 from ngff_zarr.v06.zarr_metadata import Axis
 
 store = "warped.ome.zarr"
@@ -301,7 +300,7 @@ field = nz.NgffImage(
 field_multiscales = nz.to_multiscales(field, scale_factors=[])
 
 # A displacements transform whose `path` resolves to the field subgroup.
-output_cs = CoordinateSystem(
+output_cs = nz.CoordinateSystem(
     name="output",
     axes=[Axis(name="y", type="space"), Axis(name="x", type="space")],
 )
@@ -397,7 +396,6 @@ scene.ome.zarr
 ```python
 import numpy as np
 import ngff_zarr as nz
-from ngff_zarr import CoordinateSystem, CoordinateSystemIdentifier, NgffScene
 from ngff_zarr.v06.zarr_metadata import Axis, Translation
 
 
@@ -412,7 +410,7 @@ def tile(seed):
     return nz.to_multiscales(image, scale_factors=[2])
 
 
-world = CoordinateSystem(
+world = nz.CoordinateSystem(
     name="world",
     axes=[
         Axis(name="y", type="space", unit="micrometer"),
@@ -422,15 +420,15 @@ world = CoordinateSystem(
 
 
 def to_world(path, offset):
-    # "intrinsic" is the coordinate system to_multiscales gives an image.
+    # "intrinsic" is the coordinate system nz.to_multiscales gives an image.
     return Translation(
         translation=offset,
-        input=CoordinateSystemIdentifier(path=path, name="intrinsic"),
-        output=CoordinateSystemIdentifier(name="world"),
+        input=nz.CoordinateSystemIdentifier(path=path, name="intrinsic"),
+        output=nz.CoordinateSystemIdentifier(name="world"),
     )
 
 
-scene = NgffScene(
+scene = nz.NgffScene(
     images={"tile_0": tile(0), "tile_1": tile(1)},
     coordinateSystems=[world],
     coordinateTransformations=[
@@ -485,8 +483,8 @@ scene.coordinateTransformations.append(
     Displacements(
         path=field_path,
         interpolation="linear",
-        input=CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
-        output=CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
+        input=nz.CoordinateSystemIdentifier(path="tile_0", name="intrinsic"),
+        output=nz.CoordinateSystemIdentifier(path="tile_1", name="intrinsic"),
     )
 )
 nz.to_ome_zarr("scene.ome.zarr", scene, overwrite=False)
@@ -504,13 +502,12 @@ with `kind="transformation"` reads it back as written:
 
 ```python
 import ngff_zarr as nz
-from ngff_zarr import CoordinateSystemIdentifier
 from ngff_zarr.v06.zarr_metadata import Affine
 
 registration = Affine(
     affine=[[1.0, 0.0, 12.5], [0.0, 1.0, -3.0]],
-    input=CoordinateSystemIdentifier(name="moving"),
-    output=CoordinateSystemIdentifier(name="fixed"),
+    input=nz.CoordinateSystemIdentifier(name="moving"),
+    output=nz.CoordinateSystemIdentifier(name="fixed"),
 )
 nz.to_ome_zarr("registration.ome.zarr", registration)
 

@@ -53,10 +53,10 @@ import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import ngff_zarr as nz
 import numpy as np
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
-from ngff_zarr import Methods, from_ome_zarr, to_multiscales, to_ngff_image, to_ome_zarr
 ```
 
 ## From an array to an image
@@ -74,10 +74,10 @@ pattern.shape, pattern.dtype
 ```
 
 An array is numbers in a grid. It does not say which axis is which, how large
-a pixel is, or where the grid lies. `to_ngff_image` adds that:
+a pixel is, or where the grid lies. `nz.to_ngff_image` adds that:
 
 ```{code-cell} python
-image = to_ngff_image(
+image = nz.to_ngff_image(
     pattern,
     dims=["y", "x"],
     scale={"y": 0.5, "x": 0.5},
@@ -100,11 +100,11 @@ The acquisition knows these numbers. Write them down while you have them.
 
 ## A pyramid
 
-`to_multiscales` makes the coarser levels. `scale_factors` lists how much
+`nz.to_multiscales` makes the coarser levels. `scale_factors` lists how much
 smaller each one is than the original:
 
 ```{code-cell} python
-multiscales = to_multiscales(image, scale_factors=[2, 4, 8], chunks=128)
+multiscales = nz.to_multiscales(image, scale_factors=[2, 4, 8], chunks=128)
 
 for number, level in enumerate(multiscales.images):
     shape, scale, translation = (
@@ -170,11 +170,11 @@ to make this image four times smaller:
 
 ```{code-cell} python
 factor = 4
-shrunk = to_multiscales(
-    image, scale_factors=[factor], method=Methods.ITKWASM_BIN_SHRINK
+shrunk = nz.to_multiscales(
+    image, scale_factors=[factor], method=nz.Methods.ITKWASM_BIN_SHRINK
 )
-smoothed = to_multiscales(
-    image, scale_factors=[factor], method=Methods.ITKWASM_GAUSSIAN
+smoothed = nz.to_multiscales(
+    image, scale_factors=[factor], method=nz.Methods.ITKWASM_GAUSSIAN
 )
 
 panels = {
@@ -224,7 +224,7 @@ distance = (rows[..., None] - seeds[:, 0]) ** 2 + (
 ) ** 2
 labels = (20 * (distance.argmin(axis=-1) + 1)).astype(np.uint8)
 
-cells = to_ngff_image(labels, dims=["y", "x"], name="cells")
+cells = nz.to_ngff_image(labels, dims=["y", "x"], name="cells")
 ids = np.unique(labels)
 print(ids)
 ```
@@ -235,13 +235,13 @@ mark the pixels whose value is not one of the twelve ids:
 
 ```{code-cell} python
 methods = (
-    Methods.ITKWASM_GAUSSIAN,
-    Methods.ITKWASM_BIN_SHRINK,
-    Methods.ITKWASM_LABEL_IMAGE,
+    nz.Methods.ITKWASM_GAUSSIAN,
+    nz.Methods.ITKWASM_BIN_SHRINK,
+    nz.Methods.ITKWASM_LABEL_IMAGE,
 )
 downsampled = {"the labels, 256 × 256": labels}
 for method in methods:
-    pyramid = to_multiscales(cells, scale_factors=[4], method=method)
+    pyramid = nz.to_multiscales(cells, scale_factors=[4], method=method)
     downsampled[method.name] = np.asarray(pyramid.images[1].data)
 assert not np.isin(downsampled["ITKWASM_GAUSSIAN"], ids).all()
 assert not np.isin(downsampled["ITKWASM_BIN_SHRINK"], ids).all()
@@ -283,7 +283,7 @@ This one has 40 planes 2 µm apart, of pixels of 0.5 µm:
 ```{code-cell} python
 z, y, x = np.mgrid[:40, :256, :256]
 waves = np.cos(x / 9) * np.cos(y / 13) * np.cos(z / 5)
-stack = to_ngff_image(
+stack = nz.to_ngff_image(
     np.round(127.5 + 127.5 * waves).astype(np.uint8),
     dims=["z", "y", "x"],
     scale={"z": 2.0, "y": 0.5, "x": 0.5},
@@ -299,7 +299,7 @@ def describe(pyramid):
         print(f"level {number}: {level.data.shape}  voxels of {voxel} µm")
 
 
-describe(to_multiscales(stack, scale_factors=[2, 4, 8], chunks=32))
+describe(nz.to_multiscales(stack, scale_factors=[2, 4, 8], chunks=32))
 ```
 
 A whole number applies to every axis alike. The voxels stay four times as tall
@@ -307,22 +307,22 @@ as they are wide at every level, and the last level has five planes left. A
 scale factor can instead be a dictionary with a factor for each axis:
 
 ```{code-cell} python
-describe(to_multiscales(stack, scale_factors=[{"z": 1, "y": 2, "x": 2}], chunks=32))
+describe(nz.to_multiscales(stack, scale_factors=[{"z": 1, "y": 2, "x": 2}], chunks=32))
 ```
 
 ## Write the store
 
-`to_ome_zarr` writes a pyramid. The decisions left are the version of the
+`nz.to_ome_zarr` writes a pyramid. The decisions left are the version of the
 format and the layout of the files:
 
 ```{code-cell} python
 scratch = tempfile.TemporaryDirectory()
 work = Path(scratch.name)
 
-to_ome_zarr(work / "rings.ome.zarr", multiscales)
-to_ome_zarr(work / "rings_sharded.ome.zarr", multiscales, chunks_per_shard=2)
-to_ome_zarr(work / "rings_v04.ome.zarr", multiscales, version="0.4")
-to_ome_zarr(work / "rings.ozx", multiscales)
+nz.to_ome_zarr(work / "rings.ome.zarr", multiscales)
+nz.to_ome_zarr(work / "rings_sharded.ome.zarr", multiscales, chunks_per_shard=2)
+nz.to_ome_zarr(work / "rings_v04.ome.zarr", multiscales, version="0.4")
+nz.to_ome_zarr(work / "rings.ozx", multiscales)
 stores = sorted(work.iterdir())
 
 print(f"{'store':24}{'files':>6}{'kB':>6}")
@@ -337,10 +337,10 @@ assert root["attributes"]["ome"]["version"] == "0.5"
 
 - **Version.** The default is OME-Zarr 0.5, on Zarr v3. Write `version="0.4"`,
   on Zarr v2, for a reader that has not moved on yet. Shards are a feature of
-  Zarr v3 and an `.ozx` file holds Zarr v3 only, so `to_ome_zarr` refuses both
-  with 0.4.
+  Zarr v3 and an `.ozx` file holds Zarr v3 only, so `nz.to_ome_zarr` refuses
+  both with 0.4.
 - **Chunks** come from the pyramid: they are the `chunks` given to
-  `to_multiscales`.
+  `nz.to_multiscales`.
 - **Shards** pack several chunks into one file. `chunks_per_shard=2` puts
   2 × 2 chunks in each.
 - A path that ends in `.ozx` gives a single zipped file.
@@ -356,7 +356,7 @@ should come back as they went in:
 
 ```{code-cell} python
 for store in stores:
-    back = from_ome_zarr(store, validate=True)
+    back = nz.from_ome_zarr(store, validate=True)
     for written, read in zip(multiscales.images, back.images, strict=True):
         assert np.array_equal(np.asarray(written.data), np.asarray(read.data))
         assert (written.scale, written.translation) == (read.scale, read.translation)
@@ -381,7 +381,8 @@ scale factors, method, chunks and version:
 
 Make a pyramid of `stack` with three coarser levels in which the voxels become
 cubes first, and all three axes are halved only after that. Then call
-`to_multiscales(stack, chunks=32)`, with no scale factors. What does it choose?
+`nz.to_multiscales(stack, chunks=32)`, with no scale factors. What does it
+choose?
 
 ```{code-cell} python
 ---
@@ -397,16 +398,16 @@ factors = [
     {"z": 1, "y": 4, "x": 4},
     {"z": 2, "y": 8, "x": 8},
 ]
-describe(to_multiscales(stack, scale_factors=factors, chunks=32))
+describe(nz.to_multiscales(stack, scale_factors=factors, chunks=32))
 
 print("\nwithout scale factors:")
-describe(to_multiscales(stack, chunks=32))
+describe(nz.to_multiscales(stack, chunks=32))
 
 # Each factor is relative to the original, not to the level before. Two
 # levels shrink y and x only, until the pixels are as wide as the planes are
 # apart. From there on, every axis halves.
 #
-# Left to itself, to_multiscales reads the scale and starts the same way: it
+# Left to itself, nz.to_multiscales reads the scale and starts the same way: it
 # leaves the coarse axis alone until the others have caught up. Its last level
 # differs. It does not shrink an axis below one chunk, and 20 planes would be
 # less than a chunk of 32, so z stays as it is.
@@ -431,9 +432,9 @@ jupyter:
 chunk_sizes = (32, 64, 128)
 files, decoded = [], []
 for chunks in chunk_sizes:
-    pyramid = to_multiscales(stack, scale_factors=[2], chunks=chunks)
+    pyramid = nz.to_multiscales(stack, scale_factors=[2], chunks=chunks)
     store = work / f"stack_{chunks}.ome.zarr"
-    to_ome_zarr(store, pyramid)
+    nz.to_ome_zarr(store, pyramid)
     files.append(sum(1 for path in store.rglob("*") if path.is_file()))
     level = pyramid.images[0]
     patch = level.data[20, 100:140, 100:140]
@@ -466,11 +467,12 @@ plt.show()
 
 ## What you learned
 
-- `to_ngff_image` says what an array means: axes, voxel size, position, units.
-- `to_multiscales` makes the pyramid and keeps its geometry right: the scale
+- `nz.to_ngff_image` says what an array means: axes, voxel size, position,
+  units.
+- `nz.to_multiscales` makes the pyramid and keeps its geometry right: the scale
   and the translation of every level follow from the scale factors.
 - The method matters. Skipping pixels aliases, Gaussian smoothing is the
   default for intensities, and labels need a label method.
 - Voxels that are not cubes take scale factors per axis.
-- `to_ome_zarr` writes the version and layout you choose. Read the store back,
-  with validation, before you share it.
+- `nz.to_ome_zarr` writes the version and layout you choose. Read the store
+  back, with validation, before you share it.

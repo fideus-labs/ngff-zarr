@@ -45,10 +45,10 @@ if sys.platform == "emscripten":
 
 ```{code-cell} python
 import matplotlib.pyplot as plt
+import ngff_zarr as nz
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
-from ngff_zarr import from_ome_zarr
 ```
 
 ## The image
@@ -59,7 +59,7 @@ resolution, served from the archive's S3 bucket.
 
 ```{code-cell} python
 url = "https://dandiarchive.s3.amazonaws.com/zarr/7723d02f-1f71-4553-a7b0-47bda1ae8b42"
-mri = from_ome_zarr(url)
+mri = nz.from_ome_zarr(url)
 
 for number, level in enumerate(mri.images):
     voxel = level.scale["x"]
@@ -306,7 +306,7 @@ mouse brain of [the lesson on reading](https://ngff-zarr.readthedocs.io/en/lates
 has one channel:
 
 ```{code-cell} python
-brain = from_ome_zarr(
+brain = nz.from_ome_zarr(
     "https://s3.us-west-2.amazonaws.com/aind-open-data/"
     "SmartSPIM_631680_2022-09-09_13-52-33_stitched_2022-11-10_17-18-18/"
     "processed/OMEZarr/Ex_647_Em_690.zarr"

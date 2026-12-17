@@ -127,8 +127,9 @@ Lessons follow the conventions in `docs/development.md` ("Write a lesson"):
 one code base for CPython and Pyodide, a `piplite` install cell tagged
 `remove-cell`, MyST-only syntax in cells tagged `jupyterlite_sphinx_strip`,
 writes to `Path(scratch.name)` of a `scratch = tempfile.TemporaryDirectory()`
-(not `mkdtemp()`, whose directories outlive every build), matplotlib for
-figures, results asserted as well as printed, exercises with collapsed
+(not `mkdtemp()`, whose directories outlive every build),
+`import ngff_zarr as nz` with `nz.` calls in the code and the text, matplotlib
+for figures, results asserted as well as printed, exercises with collapsed
 solutions. The `ruff-format` hook skips `{code-cell}` blocks: format their
 code by hand to the same style.
 
@@ -385,6 +386,12 @@ from .__about__ import __version__
 
 # Import core functions, not classes
 from ngff_zarr import from_ome_zarr, to_ome_zarr, to_multiscales
+
+# Documentation, lessons and docstring examples: alias the package as nz,
+# so readers can tell its functions from NumPy's. Submodule imports
+# (from ngff_zarr.v06.zarr_metadata import Axis) stay as they are.
+import ngff_zarr as nz
+multiscales = nz.from_ome_zarr("image.ome.zarr")
 
 # TypeScript: Function-based exports (not classes)
 import { fromOmeZarr } from "./io/from_ngff_zarr.ts";

@@ -21,7 +21,7 @@ If you want to avoid this behavior entirely, you can pass `cache=False` to
 `to_multiscales`:
 
 ```python
-multiscales = to_multiscales(image, cache=False)
+multiscales = nz.to_multiscales(image, cache=False)
 ```
 
 **Warning:** Disabling caching may cause you to run out of memory when working
@@ -51,10 +51,10 @@ Pass the URL directly to ngff-zarr functions; authentication and other
 filesystem options go in `storage_options`:
 
 ```python
-from ngff_zarr import from_ngff_zarr
+import ngff_zarr as nz
 
 # S3 example with authentication
-multiscales = from_ngff_zarr(
+multiscales = nz.from_ome_zarr(
     "s3://my-bucket/my-dataset.zarr",
     storage_options={
         "key": "your-access-key",
@@ -68,7 +68,7 @@ For public datasets, use anonymous access:
 
 ```python
 # Example using OME-Zarr Open Science Vis Datasets
-multiscales = from_ngff_zarr(
+multiscales = nz.from_ome_zarr(
     "s3://ome-zarr-scivis/v0.5/96x2/carp.ome.zarr",
     storage_options={"anon": True},  # Anonymous access for public data
 )
@@ -152,10 +152,10 @@ store wraps instead:
 # Before
 from zarr.storage import LocalStore
 
-multiscales = from_ngff_zarr(LocalStore("image.ome.zarr"))
+multiscales = nz.from_ome_zarr(LocalStore("image.ome.zarr"))
 
 # After
-multiscales = from_ngff_zarr("image.ome.zarr")
+multiscales = nz.from_ome_zarr("image.ome.zarr")
 ```
 
 Writing targets local directory paths (or `.ozx` archive paths); reading

@@ -54,8 +54,8 @@ import zipfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import ngff_zarr as nz
 import numpy as np
-from ngff_zarr import from_ome_zarr, to_multiscales, to_ngff_image, to_ome_zarr
 ```
 
 ## An image in a directory
@@ -74,19 +74,19 @@ for cz, cy, cx in rng.uniform(0, shape, size=(60, 3)):
     beads += np.exp(-((4 * (z - cz)) ** 2 + (y - cy) ** 2 + (x - cx) ** 2) / 30)
 volume = rng.poisson(100 + 2000 * np.minimum(beads, 1)).astype(np.uint16)
 
-image = to_ngff_image(
+image = nz.to_ngff_image(
     volume,
     dims=("z", "y", "x"),
     scale={"z": 2.0, "y": 0.5, "x": 0.5},
     axes_units={"z": "micrometer", "y": "micrometer", "x": "micrometer"},
     name="beads",
 )
-multiscales = to_multiscales(image, scale_factors=[2, 4], chunks=16)
+multiscales = nz.to_multiscales(image, scale_factors=[2, 4], chunks=16)
 
 scratch = tempfile.TemporaryDirectory()
 work = Path(scratch.name)
 directory = work / "beads.ome.zarr"
-to_ome_zarr(directory, multiscales)
+nz.to_ome_zarr(directory, multiscales)
 ```
 
 ## A store maps keys to bytes
@@ -116,12 +116,12 @@ print(mapping["scale0/beads/zarr.json"][:60])
 print(mapping["scale0/beads/c/0/0/0"][:4].hex(" "))
 ```
 
-The `dict` is a store. `from_ome_zarr` reads the image from it as it does from
-the directory:
+The `dict` is a store. `nz.from_ome_zarr` reads the image from it as it does
+from the directory:
 
 ```{code-cell} python
-from_dict = from_ome_zarr(mapping)
-from_directory = from_ome_zarr(directory)
+from_dict = nz.from_ome_zarr(mapping)
+from_directory = nz.from_ome_zarr(directory)
 
 for a, b in zip(from_dict.images, from_directory.images, strict=True):
     same = np.array_equal(a.data.compute(), b.data.compute())
@@ -176,7 +176,7 @@ turns it on:
 
 ```{code-cell} python
 sharded = work / "beads_sharded.ome.zarr"
-to_ome_zarr(sharded, multiscales, chunks_per_shard=4)
+nz.to_ome_zarr(sharded, multiscales, chunks_per_shard=4)
 
 for path in sorted(sharded.rglob("*")):
     if path.is_file():
@@ -211,7 +211,7 @@ compressed one by one. A reader still fetches single chunks. It reads the
 index of a shard and then only the byte ranges it needs:
 
 ```{code-cell} python
-from_shards = from_ome_zarr(sharded)
+from_shards = nz.from_ome_zarr(sharded)
 print("chunks as read:", from_shards.images[0].data.chunksize)
 same = np.array_equal(from_shards.images[0].data.compute(), volume)
 print(same)
@@ -223,13 +223,13 @@ writers must never work on the same shard.
 
 ## One file for everything: `.ozx`
 
-To send somebody an image, one file is better still. A path that ends in
-`.ozx` makes `to_ome_zarr` write an *OME-Zarr zip file*: the whole store in a
-ZIP archive, laid out so that it can be read in place.
+To send somebody an image, one file is better still. A path that ends in `.ozx`
+makes `nz.to_ome_zarr` write an *OME-Zarr zip file*: the whole store in a ZIP
+archive, laid out so that it can be read in place.
 
 ```{code-cell} python
 archive = work / "beads.ozx"
-to_ome_zarr(archive, multiscales)
+nz.to_ome_zarr(archive, multiscales)
 
 with zipfile.ZipFile(archive) as zip_file:
     print("comment:", zip_file.comment.decode())
@@ -258,7 +258,7 @@ assert members[0].filename == "zarr.json"
 assert documents == sorted(documents, reverse=True)
 assert scale0["chunk_grid"]["configuration"]["chunk_shape"] == [32, 32, 32]
 
-from_archive = from_ome_zarr(archive)
+from_archive = nz.from_ome_zarr(archive)
 same = np.array_equal(from_archive.images[0].data.compute(), volume)
 print(same)
 assert same
@@ -310,7 +310,7 @@ url = (
     "SmartSPIM_631680_2022-09-09_13-52-33_stitched_2022-11-10_17-18-18/"
     "processed/OMEZarr/Ex_647_Em_690.zarr"
 )
-brain = from_ome_zarr(url)
+brain = nz.from_ome_zarr(url)
 coarsest = brain.images[-1]
 print(coarsest.data.shape, coarsest.data.chunksize)
 ```
@@ -334,18 +334,18 @@ CORS or not.
 
 ## What ngff-zarr writes to
 
-Reading works from any of these stores. Writing is narrower: `to_ome_zarr`
+Reading works from any of these stores. Writing is narrower: `nz.to_ome_zarr`
 writes to a directory or to an `.ozx` file, and says so when given something
 else:
 
 ```{code-cell} python
 for target in ({}, "https://example.org/beads.ome.zarr"):
     try:
-        to_ome_zarr(target, multiscales)
+        nz.to_ome_zarr(target, multiscales)
     except TypeError as error:
         print(str(error).split(". ")[0])
     else:
-        raise AssertionError(f"to_ome_zarr wrote to {target!r}")
+        raise AssertionError(f"nz.to_ome_zarr wrote to {target!r}")
 ```
 
 To publish an image, write it locally and copy the directory to the bucket or
@@ -432,7 +432,7 @@ jupyter:
 ---
 # 1. One download: an .ozx file.
 download = work / "for_a_collaborator.ozx"
-to_ome_zarr(download, multiscales)
+nz.to_ome_zarr(download, multiscales)
 print("one download:", len(files(download)), "file")
 
 # 2. Parallel writers must never share a file. With one file per chunk they
@@ -443,14 +443,14 @@ print("plain directory:", len(files(directory)), "files")
 # two workers. Along y, where the work is divided, a shard may hold one chunk;
 # along z and x it may be as long as the array.
 aligned = work / "beads_aligned.ome.zarr"
-to_ome_zarr(aligned, multiscales, chunks_per_shard={"z": 2, "y": 1, "x": 8})
+nz.to_ome_zarr(aligned, multiscales, chunks_per_shard={"z": 2, "y": 1, "x": 8})
 print("shards along z and x only:", len(files(aligned)), "files")
 ```
 
 ## What you learned
 
 - A Zarr store maps keys to bytes. A `dict`, a directory, a ZIP archive and a
-  bucket behind a web address are all stores, and `from_ome_zarr` reads an
+  bucket behind a web address are all stores, and `nz.from_ome_zarr` reads an
   image from each with the same call.
 - A directory keeps one file per chunk. Sharding packs many chunks into one
   file that is still read chunk by chunk.

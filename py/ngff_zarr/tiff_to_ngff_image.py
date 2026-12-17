@@ -1231,15 +1231,15 @@ def tiff_file_to_ngff_images(
 
     Examples
     --------
-    >>> from ngff_zarr import tiff_file_to_ngff_images
+    >>> import ngff_zarr as nz
     >>> # Convert all series
-    >>> images = tiff_file_to_ngff_images("sample.ome.tiff")
+    >>> images = nz.tiff_file_to_ngff_images("sample.ome.tiff")
     >>> # Convert specific series by index
-    >>> images = tiff_file_to_ngff_images("sample.ome.tiff", series=0)
+    >>> images = nz.tiff_file_to_ngff_images("sample.ome.tiff", series=0)
     >>> # Convert series matching pattern
-    >>> images = tiff_file_to_ngff_images("sample.ome.tiff", series="*area_1*")
+    >>> images = nz.tiff_file_to_ngff_images("sample.ome.tiff", series="*area_1*")
     >>> # Reuse existing pyramid levels
-    >>> images = tiff_file_to_ngff_images(
+    >>> images = nz.tiff_file_to_ngff_images(
     ...     "pyramidal.ome.tiff", reuse_existing_pyramids=True
     ... )
     """

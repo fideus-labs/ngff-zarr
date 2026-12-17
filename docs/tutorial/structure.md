@@ -62,8 +62,8 @@ import tempfile
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import ngff_zarr as nz
 import numpy as np
-from ngff_zarr import from_ome_zarr, to_multiscales, to_ngff_image, to_ome_zarr
 ```
 
 ## An image to take apart
@@ -86,15 +86,15 @@ volume = rng.poisson(100 + 2000 * np.minimum(spheres, 1)).astype(np.uint16)
 volume.shape, volume.dtype
 ```
 
-Three calls turn the array into an OME-Zarr image. `to_ngff_image` attaches
+Three calls turn the array into an OME-Zarr image. `nz.to_ngff_image` attaches
 what the pixels mean: the names of the dimensions, the size of a pixel and the
-unit. `to_multiscales` adds two smaller copies, one at half and one at a
-quarter of the resolution. `to_ome_zarr` writes all of it to a directory. The
-last lesson of this tutorial is about these three calls; here they only
+unit. `nz.to_multiscales` adds two smaller copies, one at half and one at a
+quarter of the resolution. `nz.to_ome_zarr` writes all of it to a directory.
+The last lesson of this tutorial is about these three calls; here they only
 provide something to look at.
 
 ```{code-cell} python
-image = to_ngff_image(
+image = nz.to_ngff_image(
     volume,
     dims=("z", "y", "x"),
     scale={"z": 2.0, "y": 0.5, "x": 0.5},
@@ -102,12 +102,12 @@ image = to_ngff_image(
     axes_units={"z": "micrometer", "y": "micrometer", "x": "micrometer"},
     name="nuclei",
 )
-multiscales = to_multiscales(image, scale_factors=[2, 4], chunks=32)
+multiscales = nz.to_multiscales(image, scale_factors=[2, 4], chunks=32)
 
 scratch = tempfile.TemporaryDirectory()
 work = Path(scratch.name)
 store = work / "nuclei.ome.zarr"
-to_ome_zarr(store, multiscales)
+nz.to_ome_zarr(store, multiscales)
 ```
 
 `work` is a scratch directory. Python deletes it when `scratch` is replaced,
@@ -235,11 +235,11 @@ different processes without any of them waiting for another.
 
 ## Reading it back
 
-`from_ome_zarr` gives back what `to_multiscales` made: a list of images, one
-per level, each with its array, its `scale` and its `translation`.
+`nz.from_ome_zarr` gives back what `nz.to_multiscales` made: a list of images,
+one per level, each with its array, its `scale` and its `translation`.
 
 ```{code-cell} python
-nuclei = from_ome_zarr(store)
+nuclei = nz.from_ome_zarr(store)
 for level in nuclei.images:
     print(level.data.shape, level.scale, level.translation)
 ```
@@ -310,12 +310,12 @@ plt.show()
 
 ## The same image as OME-Zarr 0.4
 
-`to_ome_zarr` writes OME-Zarr 0.5 unless told otherwise. Most of the data
+`nz.to_ome_zarr` writes OME-Zarr 0.5 unless told otherwise. Most of the data
 published before 2025 is OME-Zarr 0.4, which is stored in Zarr v2.
 
 ```{code-cell} python
 store_v04 = work / "nuclei_v04.ome.zarr"
-to_ome_zarr(store_v04, multiscales, version="0.4")
+nz.to_ome_zarr(store_v04, multiscales, version="0.4")
 
 for path in sorted(store_v04.rglob("*")):
     relative = path.relative_to(store_v04)
@@ -343,11 +343,11 @@ print("version:", attributes["multiscales"][0]["version"])
 print((store_v04 / "scale0" / "nuclei" / ".zarray").read_text())
 ```
 
-For a reader of the image, none of this shows. `from_ome_zarr` finds out which
-version it has in front of it and returns the same model:
+For a reader of the image, none of this shows. `nz.from_ome_zarr` finds out
+which version it has in front of it and returns the same model:
 
 ```{code-cell} python
-nuclei_v04 = from_ome_zarr(store_v04)
+nuclei_v04 = nz.from_ome_zarr(store_v04)
 for new, old in zip(nuclei.images, nuclei_v04.images, strict=True):
     same_pixels = np.array_equal(new.data.compute(), old.data.compute())
     checks = (same_pixels, new.scale == old.scale, new.translation == old.translation)
@@ -367,7 +367,7 @@ url = (
     "SmartSPIM_631680_2022-09-09_13-52-33_stitched_2022-11-10_17-18-18/"
     "processed/OMEZarr/Ex_647_Em_690.zarr"
 )
-brain = from_ome_zarr(url)
+brain = nz.from_ome_zarr(url)
 
 for axis in brain.metadata.axes:
     print(axis.name, axis.type, axis.unit)
@@ -397,7 +397,7 @@ looks at the pixels.
 ### 1. Validate a store
 
 The OME-Zarr specification comes with JSON schemas, and
-`from_ome_zarr(store, validate=True)` checks the metadata against them.
+`nz.from_ome_zarr(store, validate=True)` checks the metadata against them.
 
 1. Read `store` with `validate=True`. Does it pass?
 2. Make a broken copy: load the root `zarr.json`, delete the `name` of the first
@@ -416,9 +416,7 @@ jupyter:
 ---
 import shutil
 
-from ngff_zarr import ValidationError
-
-from_ome_zarr(store, validate=True)
+nz.from_ome_zarr(store, validate=True)
 print("the store is valid")
 
 broken = work / "broken.ome.zarr"
@@ -428,15 +426,15 @@ del document["attributes"]["ome"]["multiscales"][0]["axes"][0]["name"]
 (broken / "zarr.json").write_text(json.dumps(document))
 
 try:
-    from_ome_zarr(broken, validate=True)
-except ValidationError as error:
+    nz.from_ome_zarr(broken, validate=True)
+except nz.ValidationError as error:
     print(f"validate=True: {type(error).__name__}: {error}")
     assert [problem.code for problem in error.problems] == ["schema"]
 else:
     raise AssertionError("validate=True read an axis without a name")
 
 try:
-    from_ome_zarr(broken, validate=False)
+    nz.from_ome_zarr(broken, validate=False)
 except ValueError as error:
     print(f"validate=False: {type(error).__name__}: {error}")
     assert "missing required field 'name'" in str(error)
@@ -462,12 +460,12 @@ the browser. Give it the address of a store with `?source=`:
 
 ### 2. What compression buys
 
-`to_ome_zarr` passes `compressors=` on to the arrays of a Zarr v3 store. It
+`nz.to_ome_zarr` passes `compressors=` on to the arrays of a Zarr v3 store. It
 takes a codec as it appears in `zarr.json`, for example
 `{"name": "zstd", "configuration": {"level": 3}}`, and an empty list for no
 compression. Write the image four times: with no compression, with `zstd`, and
 with `blosc` around the `lz4` and the `zstd` compressor. Chart the size of the
-chunks on disk. Which codec does `to_ome_zarr` use when you do not say?
+chunks on disk. Which codec does `nz.to_ome_zarr` use when you do not say?
 
 (`gzip`, common in older stores, is left out: ngff-zarr reads it everywhere
 but does not write it in a browser.)
@@ -495,7 +493,7 @@ codecs = {
 megabytes = {}
 for number, (name, codec) in enumerate(codecs.items()):
     target = work / f"nuclei_codec{number}.ome.zarr"
-    to_ome_zarr(target, multiscales, compressors=codec)
+    nz.to_ome_zarr(target, multiscales, compressors=codec)
     chunks = [path for path in target.rglob("c/*/*/*") if path.is_file()]
     megabytes[name] = sum(path.stat().st_size for path in chunks) / 1e6
 

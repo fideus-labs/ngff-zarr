@@ -114,10 +114,10 @@ ngff-zarr -i microscopy.ome.tiff
 ### Convert all series
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images, to_multiscales, to_ngff_zarr
+import ngff_zarr as nz
 
 # Convert all series from a TIFF file
-images = tiff_file_to_ngff_images("multi_series.ome.tiff")
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff")
 
 for name, ngff_image in images:
     print(f"Series: {name}")
@@ -128,17 +128,17 @@ for name, ngff_image in images:
 
     # Generate multiscales and write to OME-Zarr
     # Note: series names are automatically sanitized for filesystem safety
-    multiscales = to_multiscales(ngff_image, scale_factors=[2, 4])
-    to_ngff_zarr(f"{name}.ome.zarr", multiscales)
+    multiscales = nz.to_multiscales(ngff_image, scale_factors=[2, 4])
+    nz.to_ome_zarr(f"{name}.ome.zarr", multiscales)
 ```
 
 ### Convert specific series by index
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
 # Convert only series 0
-images = tiff_file_to_ngff_images("multi_series.ome.tiff", series=0)
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff", series=0)
 name, ngff_image = images[0]
 print(f"Converted: {name}, shape: {ngff_image.data.shape}")
 ```
@@ -146,10 +146,10 @@ print(f"Converted: {name}, shape: {ngff_image.data.shape}")
 ### Convert series matching a pattern
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
 # Convert series matching a glob pattern
-images = tiff_file_to_ngff_images("multi_series.ome.tiff", series="*GFP*")
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff", series="*GFP*")
 
 for name, ngff_image in images:
     print(f"Matched series: {name}")
@@ -160,9 +160,9 @@ for name, ngff_image in images:
 When reading OME-TIFF files, physical size metadata is automatically extracted:
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
-images = tiff_file_to_ngff_images("sample.ome.tiff")
+images = nz.tiff_file_to_ngff_images("sample.ome.tiff")
 name, ngff_image = images[0]
 
 # Physical sizes from OME-XML
@@ -301,19 +301,19 @@ Convert a TIFF file to a list of NgffImage objects.
 **Example:**
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
 # All series
-images = tiff_file_to_ngff_images("file.ome.tiff")
+images = nz.tiff_file_to_ngff_images("file.ome.tiff")
 
 # Single series by index
-images = tiff_file_to_ngff_images("file.ome.tiff", series=0)
+images = nz.tiff_file_to_ngff_images("file.ome.tiff", series=0)
 
 # Series matching pattern
-images = tiff_file_to_ngff_images("file.ome.tiff", series="*region_1*")
+images = nz.tiff_file_to_ngff_images("file.ome.tiff", series="*region_1*")
 
 # Multiple specific series
-images = tiff_file_to_ngff_images("file.ome.tiff", series=[0, 2, "*GFP*"])
+images = nz.tiff_file_to_ngff_images("file.ome.tiff", series=[0, 2, "*GFP*"])
 ```
 
 ## See Also
