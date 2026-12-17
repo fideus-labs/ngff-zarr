@@ -16,6 +16,7 @@ import {
 import * as zarr from "zarrita";
 
 import {
+  createHfStore,
   fromOmeZarr,
   HCSPlate,
   HCSWell,
@@ -521,6 +522,23 @@ test("upgradeOmeZarr converts a Hub location into another store", async () => {
     assertEquals(hub.sent("other"), []);
   } finally {
     vi.unstubAllGlobals();
+  }
+
+  // upgradeOmeZarr has no `hf` option: a store opened with a token stands in.
+  const before = hub.calls.length;
+  for (const upgrade of [upgradeOmeZarr, upgradeOmeZarrBrowser]) {
+    const input = await createHfStore(HF_URI, {
+      token: "hf_secret",
+      fetch: hub.fetch,
+    });
+    const output: MemoryStore = new Map();
+    await upgrade(input, { output, version: "0.6" });
+    assertEquals(await pixelsOf(await fromOmeZarr(output)), Array.from(PIXELS));
+  }
+  const toHub = hub.calls.slice(before).filter((call) => call.kind !== "cdn");
+  assert(toHub.length > 0);
+  for (const call of toHub) {
+    assertEquals(call.authorization, "Bearer hf_secret");
   }
 });
 

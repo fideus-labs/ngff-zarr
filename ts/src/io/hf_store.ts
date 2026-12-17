@@ -560,6 +560,10 @@ export async function createHfStore(
     parsed.repoType === "bucket"
       ? parsed
       : { ...parsed, revision: options.revision ?? parsed.revision ?? "main" };
+  // `fetch` would read them as path steps, and so ask another route.
+  if (location.revision === "." || location.revision === "..") {
+    throw invalid(input, "'.' and '..' are not revisions.");
+  }
   const endpoint = endpointOf(options.endpoint);
   const base = endpoint.origin + endpoint.prefix;
   const fetchImpl: typeof fetch =
@@ -702,8 +706,11 @@ export async function createHfStore(
           return { response, fromHub: fromHub(response, signedUrl) };
         }
         // Expired early or revoked: ask the resolver for a new one, once.
+        // Another read may have done so already; keep the URL it got.
         await discard(response);
-        signedUrls.delete(key);
+        if (signedUrls.get(key)?.url === signedUrl) {
+          signedUrls.delete(key);
+        }
         refused = true;
         continue;
       }

@@ -290,12 +290,15 @@ test.describe("Hugging Face Hub network tests", () => {
 
     const resolved = requests.filter(toResolver);
     expect(resolved.length).toBeGreaterThan(0);
+    // Compared without printing the token, should an assertion fail.
     for (const request of resolved) {
-      expect(request.authorization).toBe(`Bearer ${HF_TOKEN}`);
+      expect(request.authorization === `Bearer ${HF_TOKEN}`).toBe(true);
     }
     // Not to the CDN, even where the browser followed a redirect there.
     const elsewhere = requests.filter((r) => !toHub(r));
     expect(elsewhere.some((r) => r.host.endsWith(".hf.co"))).toBeTruthy();
-    expect(elsewhere.filter((r) => r.authorization)).toEqual([]);
+    expect(elsewhere.filter((r) => r.authorization).map((r) => r.host)).toEqual(
+      [],
+    );
   });
 });

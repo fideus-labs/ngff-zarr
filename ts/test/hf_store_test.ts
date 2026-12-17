@@ -505,6 +505,23 @@ test("the revision and the path are percent-encoded segment by segment", async (
   assertEquals(pinned.url, `${ENDPOINT}/org/repo/resolve/${COMMIT}`);
 });
 
+test("'.' and '..' are refused as revisions, not read as path steps", async () => {
+  const hub = hubWithChunk();
+  for (const [input, options] of [
+    ["hf://datasets/org/repo@../c", {}],
+    ["hf://datasets/org/repo@%2E%2E/c", {}],
+    ["hf://datasets/org/repo@./c", {}],
+    ["hf://datasets/org/repo/c", { revision: ".." }],
+  ] as const) {
+    await assertRejects(
+      () => createHfStore(input, { fetch: hub.fetch, ...options }),
+      Error,
+      "'.' and '..' are not revisions",
+    );
+  }
+  assertEquals(hub.calls, []);
+});
+
 test("a pasted URL and its resolve form open the same store", async () => {
   const hub = hubWithChunk();
   for (const route of ["tree", "blob", "raw", "resolve"]) {
@@ -769,6 +786,36 @@ test("a signed URL the CDN refuses is resolved again, once", async () => {
   assertEquals(error.url, `${RESOLVE}/c/0`);
   assertFalse(error.message.includes("Signature"));
   assertEquals(hub.sent("resolver").length, 3);
+});
+
+test("late refusals of an old signed URL keep the new one", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  await store.get("/c/0");
+  await store.get("/c/0");
+  const [stale] = hub.sent("cdn").map((call) => call.url);
+  hub.revokeSignedUrls();
+
+  // Eight reads in flight with the stale URL; the CDN refuses them one after
+  // another, the first before the others, which come after its new URL.
+  let refusals = 0;
+  hub.intercept = async (call) => {
+    if (call.url === stale) {
+      await new Promise((resolve) => setTimeout(resolve, 5 * refusals++));
+    }
+    return undefined;
+  };
+  const offsets = [0, 10, 20, 30, 40, 50, 60, 70];
+  const reads = offsets.map((offset) =>
+    store.getRange("/c/0", { offset, length: 10 }),
+  );
+  assertEquals(
+    await Promise.all(reads),
+    offsets.map((offset) => CHUNK.slice(offset, offset + 10)),
+  );
+  assertEquals(refusals, 8);
+  // One resolver call for the first refusal; the others use its URL.
+  assertEquals(hub.sent("resolver").length, 2);
 });
 
 test("concurrent first reads of a file wait for one resolver call", async () => {

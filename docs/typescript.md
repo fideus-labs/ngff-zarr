@@ -899,7 +899,9 @@ const pixels = await zarrGet(image.data);
 
 Hugging Face locations are read-only: `toOmeZarr` and an in-place
 `upgradeOmeZarr` refuse them. To convert a store from the Hub, read it and
-write it elsewhere, or pass `output` to `upgradeOmeZarr`.
+write it elsewhere, or pass `output` to `upgradeOmeZarr`. `upgradeOmeZarr` has
+no `hf` option: for a private or gated repository, open the store with
+`createHfStore(location, { token })` and pass that store as its input.
 
 #### Locations
 
