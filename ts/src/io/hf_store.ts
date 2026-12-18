@@ -32,7 +32,11 @@ export interface HfLocation {
 
 /** What tells a URL of the Hub from any other. */
 export interface HfLocationOptions {
-  /** The Hub to read from, an http(s) URL (default `https://huggingface.co`). */
+  /**
+   * The Hub to read from, an http(s) URL (default `https://huggingface.co`).
+   * With an `http:` endpoint, a `token` travels in clear text: use one only
+   * on loopback or a trusted network.
+   */
   endpoint?: string;
 }
 
@@ -41,6 +45,9 @@ export interface HfStoreOptions extends HfLocationOptions {
    * An access token, or a function that returns one, called for every
    * request to the Hub. Only a private or gated repository needs it. It is
    * sent to the endpoint alone, never to the CDN the Hub redirects to.
+   * The store keeps the signed CDN URLs of files it has read until they
+   * expire (about an hour), and reads those files again without the token:
+   * after a logout or a change of token, open a new store.
    */
   token?: string | (() => string | undefined | Promise<string | undefined>);
   /** The revision to read; overrides the location's own (default `main`). */

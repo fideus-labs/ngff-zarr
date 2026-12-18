@@ -976,6 +976,12 @@ In a browser, whatever the page holds its user can read. Use a
 nothing else, never a token that can write, and prefer one the user enters over
 one shipped with the page.
 
+A store remembers the signed URLs of the files it has read until they expire,
+about an hour, and reads those files again without asking the Hub: after the
+user logs out or the token changes, open a new store. With an `http:`
+`endpoint` the token travels in clear text; use one only on loopback or a
+trusted network.
+
 Leave the token out for public repositories. A request with a token is one the
 browser asks permission for first, with a preflight request, for every file
 that is read through the Hub.
