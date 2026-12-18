@@ -99,7 +99,10 @@ export class HfHubError extends Error {
   }
 }
 
-/** The Hub still answered 429 after the last retry. */
+/**
+ * The Hub still answered 429 after the last retry, or reported a reset more
+ * than 15 minutes away, which is not waited for.
+ */
 export class HfRateLimitError extends HfHubError {
   /** Seconds until the limit resets, when the Hub reported them. */
   readonly resetSeconds: number | undefined;
@@ -141,9 +144,17 @@ const COMMIT = /^[0-9a-f]{40}$/i;
 
 /** Signed URLs are dropped this long before they expire. */
 const EXPIRY_MARGIN_MS = 60_000;
-/** How long a signed URL without an `Expires` parameter is kept. */
+/**
+ * How long a signed URL is kept at least, and one without an `Expires`
+ * parameter: the CDN has just served it, whatever the local clock says.
+ */
 const DEFAULT_TTL_MS = 300_000;
 const BACKOFF_MS = 500;
+/**
+ * The longest wait before a retry: three of the Hub's five-minute rate-limit
+ * windows. A rate limit that resets later throws at once.
+ */
+const MAX_WAIT_MS = 900_000;
 
 /** Whether a response is waited out and sent again: a 429 or a 5xx. */
 function isRetriable(status: number): boolean {
@@ -592,6 +603,8 @@ function hubError(
   const { status } = response;
   const code = response.headers.get("X-Error-Code") ?? undefined;
   const said = response.headers.get("X-Error-Message");
+  const resetSeconds =
+    status === 429 ? resetSecondsOf(response.headers) : undefined;
   let reason: string;
   if (!fromHub && (status === 401 || status === 403)) {
     reason = "the signed download URL was refused";
@@ -629,14 +642,12 @@ function hubError(
   const message =
     `Hugging Face answered ${status}${code === undefined ? "" : ` ${code}`} ` +
     `for ${url}${retries > 0 ? ` after ${retries} retries` : ""}: ${reason}.` +
+    (resetSeconds === undefined
+      ? ""
+      : ` The limit resets in ${resetSeconds} s.`) +
     (said === null ? "" : ` The Hub says: ${said}`);
   return status === 429
-    ? new HfRateLimitError({
-        code,
-        message,
-        url,
-        resetSeconds: resetSecondsOf(response.headers),
-      })
+    ? new HfRateLimitError({ code, message, url, resetSeconds })
     : new HfHubError({ status, code, message, url });
 }
 
@@ -803,12 +814,12 @@ export async function createHfStore(
       const target = new URL(response.url);
       if (target.origin !== endpoint.origin) {
         url = response.url;
+        // Kept a while even when the local clock, running ahead of the
+        // CDN's, has it expired already. One running behind keeps it too
+        // long, until the CDN refuses it with 403.
         const expires = Number(target.searchParams.get("Expires"));
         if (expires > 0) {
-          expiresAt = expires * 1000 - EXPIRY_MARGIN_MS;
-        }
-        if (expiresAt <= Date.now()) {
-          return false;
+          expiresAt = Math.max(expiresAt, expires * 1000 - EXPIRY_MARGIN_MS);
         }
       }
     }
@@ -859,13 +870,24 @@ export async function createHfStore(
         return await alone();
       }
       if (signedUrl !== undefined) {
-        const response = await send(signedUrl, init);
-        if (response.status !== 403 || refused) {
+        let response: Response | undefined;
+        try {
+          response = await send(signedUrl, init);
+        } catch (error) {
+          // A browser reports a CDN error without CORS headers, such as a
+          // 403, as a network error: read it as a 403, unless aborted.
+          if (refused || request.signal.aborted) {
+            throw error;
+          }
+        }
+        if (response !== undefined && (response.status !== 403 || refused)) {
           return { response, fromHub: fromHub(response, signedUrl) };
         }
         // Expired early or revoked: ask the resolver for a new one, once.
         // Another read may have done so already; keep the URL it got.
-        await discard(response);
+        if (response !== undefined) {
+          await discard(response);
+        }
         if (signedUrls.get(key)?.url === signedUrl) {
           signedUrls.delete(key);
         }
@@ -949,9 +971,15 @@ export async function createHfStore(
       if (!isRetriable(status) || attempt >= maxRetries) {
         throw hubError(response, request.url, fromHub, attempt);
       }
-      let waitMs = BACKOFF_MS * 2 ** attempt;
+      let waitMs = Math.min(BACKOFF_MS * 2 ** attempt, MAX_WAIT_MS);
       if (status === 429) {
-        const resetSeconds = resetSecondsOf(response.headers) ?? 2 ** attempt;
+        const reported = resetSecondsOf(response.headers);
+        if (reported !== undefined && reported * 1000 > MAX_WAIT_MS) {
+          // Too long for a read to hang: the error tells when to come back.
+          throw hubError(response, request.url, fromHub, attempt);
+        }
+        const resetSeconds =
+          reported ?? Math.min(2 ** attempt, MAX_WAIT_MS / 1000);
         options.onRateLimit?.({ resetSeconds, attempt: attempt + 1 });
         waitMs = Math.max(1, resetSeconds) * 1000;
       }

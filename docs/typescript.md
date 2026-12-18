@@ -1003,7 +1003,9 @@ such as `zarr.json`, has no signed URL: each read of it is a request to the Hub.
 When the limit is reached, the store waits for as long as the Hub says, calls
 `onRateLimit`, and sends the request again, `maxRetries` times at most. A
 `signal` passed to the read, as in `zarrGet(image.data, null, { signal })`,
-ends the wait.
+ends the wait. A limit that resets more than 15 minutes later is not waited
+for: the read throws `HfRateLimitError` at once, with the `resetSeconds` to
+wait before reading again.
 
 #### Errors
 
@@ -1016,7 +1018,7 @@ store. A read that is refused never does: it throws an `HfHubError` with the
 | `HfHubError`, status 401 | The repository is private or gated and the token is missing or may not read it, or the repository does not exist |
 | `HfHubError`, status 403 | The token may not read the repository |
 | `HfHubError`, status 404, code `RevisionNotFound` | No such branch, tag or commit |
-| `HfRateLimitError` (an `HfHubError`, status 429) | The rate limit was still exceeded after `maxRetries` waits |
+| `HfRateLimitError` (an `HfHubError`, status 429) | The rate limit was still exceeded after `maxRetries` waits, or resets more than 15 minutes later |
 
 ```typescript
 import { fromOmeZarr, HfHubError } from "@fideus-labs/ngff-zarr";

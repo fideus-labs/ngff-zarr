@@ -1012,6 +1012,47 @@ test("a signed URL without Expires is kept for five minutes", async () => {
   }
 });
 
+test("a signed URL is kept for five minutes when the local clock is past its Expires", async () => {
+  vi.useFakeTimers();
+  try {
+    // An hour ahead, the local clock sees each signed URL expired on arrival.
+    const hub = hubWithChunk();
+    hub.clockSkewSeconds = 3600;
+    const store = await open(hub);
+    const offsets = [0, 10, 20, 30, 40, 50, 60, 70];
+    for (const offset of offsets) {
+      assertEquals(
+        await store.getRange("/c/0", { offset, length: 10 }),
+        CHUNK.slice(offset, offset + 10),
+      );
+    }
+    // One resolver call: the CDN, whose clock it is, serves the rest.
+    assertEquals(hub.sent("resolver").length, 1);
+    assertEquals(hub.sent("cdn").length, 7);
+    vi.advanceTimersByTime(299_000);
+    await store.get("/c/0");
+    assertEquals(hub.sent("resolver").length, 1);
+    vi.advanceTimersByTime(1_000);
+    assertEquals(await store.get("/c/0"), CHUNK);
+    assertEquals(hub.sent("resolver").length, 2);
+
+    // An hour behind, it keeps the URL past its expiry: the CDN's 403 makes
+    // the read resolve it again.
+    const late = hubWithChunk();
+    late.clockSkewSeconds = -3600;
+    const lateStore = await open(late);
+    await lateStore.get("/c/0");
+    vi.advanceTimersByTime(3600_000);
+    assertEquals(await lateStore.get("/c/0"), CHUNK);
+    assertEquals(
+      late.calls.slice(1).map((call) => call.kind),
+      ["resolver", "cdn", "resolver"],
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a signed URL the CDN refuses is resolved again, once", async () => {
   const hub = hubWithChunk();
   const store = await open(hub);
@@ -1082,6 +1123,59 @@ test("late refusals of an old signed URL keep the new one", async () => {
   assertEquals(refusals, 8);
   // One resolver call for the first refusal; the others use its URL.
   assertEquals(hub.sent("resolver").length, 2);
+});
+
+test("a signed URL whose request fails is resolved again, once", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  await store.get("/c/0");
+  await store.get("/c/0");
+  const [stale] = hub.sent("cdn").map((call) => call.url);
+  hub.revokeSignedUrls();
+
+  // A browser reports a 403 without CORS headers as a network error.
+  hub.intercept = (call) => {
+    if (call.url === stale) {
+      throw new TypeError("Failed to fetch");
+    }
+    return undefined;
+  };
+  assertEquals(
+    await store.getRange("/c/0", { offset: 0, length: 2 }),
+    CHUNK.slice(0, 2),
+  );
+  assertEquals(
+    hub.calls.slice(3).map((call) => [call.kind, call.url === stale]),
+    [
+      ["cdn", true],
+      ["resolver", false],
+    ],
+  );
+  // The new URL replaced the failing one.
+  await store.get("/c/0");
+  assertEquals(hub.sent("resolver").length, 2);
+
+  // Once only: with the resolver failing too, the read rejects.
+  hub.intercept = () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assertRejects(() => store.get("/c/0"), TypeError, "Failed to fetch");
+  assertEquals(
+    hub.calls.slice(6).map((call) => call.kind),
+    ["cdn", "resolver"],
+  );
+
+  // An aborted read is no failure of the URL: it is kept.
+  hub.intercept = undefined;
+  await store.get("/c/0");
+  const controller = new AbortController();
+  controller.abort();
+  await assertRejects(() => store.get("/c/0", { signal: controller.signal }));
+  assertEquals(await store.get("/c/0"), CHUNK);
+  assertEquals(
+    hub.calls.slice(8).map((call) => call.kind),
+    ["resolver", "cdn", "cdn"],
+  );
 });
 
 test("concurrent first reads of a file wait for one resolver call", async () => {
@@ -1600,6 +1694,47 @@ test("a 429 after the last retry throws HfRateLimitError", async () => {
   }
 });
 
+test("a rate limit that resets more than 15 minutes later throws at once", async () => {
+  vi.useFakeTimers();
+  try {
+    // 4 000 000 s would overflow the timer, which then fires at once.
+    for (const [headers, resetSeconds] of [
+      [{ RateLimit: '"resolvers";r=0;t=4000000' }, 4_000_000],
+      [{ "Retry-After": "86400" }, 86_400],
+    ] as const) {
+      const hub = failingHub(Infinity, 429, headers);
+      const limits: number[] = [];
+      const store = await open(hub, {
+        onRateLimit: (info) => limits.push(info.resetSeconds),
+      });
+      const read = settled(store.get("/c/0"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      assertEquals(hub.sent("resolver").length, 1);
+      const error = await read;
+      assertInstanceOf(error, HfRateLimitError);
+      assertEquals(error.resetSeconds, resetSeconds);
+      assertStringIncludes(
+        error.message,
+        `rate limit reached; a token raises it, and a sharded store needs ` +
+          `fewer requests. The limit resets in ${resetSeconds} s.`,
+      );
+      // Nothing was waited for.
+      assertEquals(limits, []);
+      assertEquals(vi.getTimerCount(), 0);
+    }
+
+    // 15 minutes are waited out.
+    const hub = failingHub(1, 429, { RateLimit: '"resolvers";r=0;t=900' });
+    const read = settled((await open(hub)).get("/c/0"));
+    await vi.advanceTimersByTimeAsync(899_999);
+    assertEquals(hub.sent("resolver").length, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    assertEquals(await read, CHUNK);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the wait for a rate limit ends when the request is aborted", async () => {
   vi.useFakeTimers();
   try {
@@ -1653,6 +1788,32 @@ test("a 5xx is sent again with exponential backoff", async () => {
     assertEquals(error.status, 502);
     assertStringIncludes(error.message, "after 1 retries: the Hub failed");
     assertEquals(down.sent("resolver").length, 2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a backoff grows to 15 minutes at most", async () => {
+  vi.useFakeTimers();
+  try {
+    // 0.5 s doubled ten times is 512 s; the next is 900 s, not 1 024 s, and
+    // so is each one after it, which would overflow the timer from the 23rd.
+    for (const [status, first] of [
+      [503, 500],
+      [429, 1_000],
+    ] as const) {
+      const hub = failingHub(14, status);
+      const store = await open(hub, { maxRetries: 14 });
+      const read = settled(store.get("/c/0"));
+      for (let retry = 1; retry <= 14; retry++) {
+        const wait = Math.min(first * 2 ** (retry - 1), 900_000);
+        await vi.advanceTimersByTimeAsync(wait - 1);
+        assertEquals(hub.sent("resolver").length, retry, `${status}`);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      assertEquals(await read, CHUNK);
+      assertEquals(hub.sent("resolver").length, 15);
+    }
   } finally {
     vi.useRealTimers();
   }

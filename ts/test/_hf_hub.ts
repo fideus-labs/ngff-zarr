@@ -73,6 +73,8 @@ export class FakeHub {
     | undefined;
   /** Seconds a signed URL is valid for; `undefined` leaves `Expires` out. */
   signedUrlSeconds: number | undefined = 3600;
+  /** Seconds the client's clock runs ahead of the Hub's (behind if < 0). */
+  clockSkewSeconds = 0;
   private readonly repo: string;
   private readonly revisions: string[];
   private readonly signatures = new Set<string>();
@@ -125,6 +127,11 @@ export class FakeHub {
   /** Make the CDN refuse every signed URL handed out so far. */
   revokeSignedUrls(): void {
     this.signatures.clear();
+  }
+
+  /** The time by the Hub's clock, in milliseconds. */
+  private get now(): number {
+    return Date.now() - this.clockSkewSeconds * 1000;
   }
 
   private get isBucket(): boolean {
@@ -200,7 +207,7 @@ export class FakeHub {
     const expires =
       this.signedUrlSeconds === undefined
         ? ""
-        : `Expires=${Math.floor(Date.now() / 1000) + this.signedUrlSeconds}&`;
+        : `Expires=${Math.floor(this.now / 1000) + this.signedUrlSeconds}&`;
     return serve(
       bytes,
       call,
@@ -213,7 +220,7 @@ export class FakeHub {
     const expires = url.searchParams.get("Expires");
     if (
       !this.signatures.has(url.searchParams.get("Signature") ?? "") ||
-      (expires !== null && Number(expires) * 1000 <= Date.now())
+      (expires !== null && Number(expires) * 1000 <= this.now)
     ) {
       return hubResponse(403, { url: url.href });
     }
