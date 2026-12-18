@@ -174,14 +174,11 @@ that place the array in physical space. Along each axis,
 
     position = scale × index + translation
 
-so pixel `(z, y, x) = (3, 10, 20)` of `scale0` is centred at
+so pixel `(z, y, x) = (3, 10, 20)` of `scale0` is centered at
 `(6.0, 5.0, 10.0)` micrometers.
 
-The translation grows with the level although the image has not moved. A pixel
-of `scale1` covers two pixels of `scale0` along each axis, and its centre is
-halfway between their centres: 0.25 µm in from the centre of the first pixel
-along `x`. A reader that ignores the translation draws the levels shifted by
-half a pixel against each other.
+`scale1` and `scale2` have a translation that is not 0, even though the image
+was written with a translation of 0. The next section explains why.
 
 The last key of the root document, `consolidated_metadata`, repeats the
 `zarr.json` of every node below it:
@@ -192,6 +189,97 @@ list(root["consolidated_metadata"]["metadata"])
 
 It is a copy for speed. A reader that finds it has the whole tree after one
 read, which matters when every read is a request to a server.
+
+## Why is the translation not 0?
+
+The image was written with a translation of 0, and `scale0` still has it.
+`scale1` and `scale2` have a translation of 0.25 µm and 0.75 µm along `y` and
+`x`, even though the image has not moved. This comes from what the translation
+measures.
+
+The translation is the position of the center of the first pixel, not of its
+corner. A pixel of `scale0` is 0.5 µm wide, so its center is at 0 and its left
+edge is at −0.25 µm. This is also why the axes of the figures in this lesson
+start just below 0.
+
+A pixel of `scale1` covers two pixels of `scale0`. It is 1 µm wide, and its
+center is halfway between the centers of the two pixels it covers, at 0.25 µm.
+A pixel of `scale2` covers two pixels of `scale1`, is 2 µm wide, and has its
+center at 0.75 µm. Along `z`, where the planes of `scale0` are 2 µm apart, the
+same rule gives 1 µm and 3 µm. In general, when a level is downsampled by a
+factor `f`, the center of its first pixel moves by (f − 1)/2 pixels of the
+level before it:
+
+    translation = previous translation + (f − 1) / 2 × previous scale
+
+The left edge stays at −0.25 µm on every level, so all levels cover the same
+area:
+
+```{code-cell} python
+def edges(level, dim):
+    """The outer edges of a level's pixels along dim, in µm."""
+    first = level.translation[dim] - level.scale[dim] / 2
+    size = level.data.shape[level.dims.index(dim)]
+    return first, first + size * level.scale[dim]
+
+
+for number, level in enumerate(multiscales.images):
+    left, right = edges(level, "x")
+    print(
+        f"scale{number}: pixel size {level.scale['x']:g} µm, "
+        f"translation {level.translation['x']:g} µm, "
+        f"edges {left:g} to {right:g} µm"
+    )
+
+assert [level.translation["x"] for level in multiscales.images] == [0, 0.25, 0.75]
+for level in multiscales.images:
+    for dim in level.dims:
+        assert edges(level, dim) == edges(multiscales.images[0], dim)
+```
+
+The figure shows the first 4 µm of each level along `x`. The dots are the pixel
+centers, and the orange line is the left edge of the image.
+
+```{code-cell} python
+fig, ax = plt.subplots(figsize=(7, 2.1), layout="constrained")
+for row, level in enumerate(multiscales.images):
+    width, first = level.scale["x"], level.translation["x"]
+    centers = first + width * np.arange(round(4 / width))
+    ax.barh(
+        [row] * len(centers),
+        width,
+        left=centers - width / 2,
+        height=0.6,
+        color="#257de0",
+        alpha=0.25,
+        edgecolor="white",
+        linewidth=2,
+    )
+    ax.plot(centers, [row] * len(centers), "o", color="#257de0", markersize=6)
+    ax.annotate(
+        f"first center at {first:g}",
+        (centers[-1] + width / 2, row),
+        xytext=(8, 0),
+        textcoords="offset points",
+        va="center",
+    )
+ax.axvline(edges(multiscales.images[0], "x")[0], color="#f47230", linewidth=1)
+ax.set_yticks(range(3), ["scale0", "scale1", "scale2"])
+ax.invert_yaxis()
+ax.set_xlim(-0.5, 6.2)
+ax.set_xticks(np.arange(0, 4.5, 0.5))
+ax.spines[["top", "right", "left"]].set_visible(False)
+ax.tick_params(left=False)
+ax.set_xlabel("x (µm)")
+ax.set_title("The first pixels of three levels and their centers", fontsize=10)
+plt.show()
+```
+
+A viewer can switch between these levels and the image stays in place. If
+every level had a translation of 0 instead, each coarser level would be shifted
+a little, and the image would jump when the viewer switches level. This is a
+common mistake in hand-written metadata, so it is worth checking the
+translations when you write a pyramid yourself.
 
 ## The array document
 
@@ -254,12 +342,7 @@ a plane, which is what matplotlib's `imshow` wants to know.
 ```{code-cell} python
 def extent(level):
     """The left, right, bottom and top edge of a level's y-x plane."""
-    edges = {}
-    for dim in ("y", "x"):
-        first = level.translation[dim] - level.scale[dim] / 2
-        size = level.data.shape[level.dims.index(dim)]
-        edges[dim] = (first, first + size * level.scale[dim])
-    return (*edges["x"], *reversed(edges["y"]))
+    return (*edges(level, "x"), *reversed(edges(level, "y")))
 
 
 fig, axes = plt.subplots(
@@ -509,7 +592,7 @@ plt.show()
 
 # Without `compressors`, the array document above says: zstd.
 # The pixels are 16-bit counts with noise, so no codec gets far below half the
-# size. blosc shuffles the bytes first: it puts the high bytes of neighbouring
+# size. blosc shuffles the bytes first: it puts the high bytes of neighboring
 # pixels, which hardly change, next to each other, and that helps either
 # compressor. lz4 is the faster of the two and zstd the smaller.
 ```
@@ -520,6 +603,8 @@ plt.show()
   per resolution level. Each array is a set of compressed chunks.
 - The metadata is JSON you can read: `axes` name and type the dimensions, and
   each dataset's `scale` and `translation` place its pixels in physical space.
+- The translation is the position of the center of the first pixel. It grows
+  from level to level, but every level covers the same area.
 - OME-Zarr 0.5 keeps its metadata in the `zarr.json` files of Zarr v3, and 0.4
   in the `.zattrs`, `.zgroup` and `.zarray` files of Zarr v2. ngff-zarr reads
   both into the same model and writes either.

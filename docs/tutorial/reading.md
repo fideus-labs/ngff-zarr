@@ -148,7 +148,7 @@ The first two indices pick the only time point and the only channel, and the
 third a plane. One request for one chunk of about 140 kB went to S3.
 
 To draw the plane with physical axes, matplotlib needs to know where the outer
-edges of the pixels are. `translation` is the position of the centre of the
+edges of the pixels are. `translation` is the position of the center of the
 first pixel, so the first edge is half a pixel before it.
 
 ```{code-cell} python

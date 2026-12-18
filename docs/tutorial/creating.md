@@ -62,7 +62,7 @@ from matplotlib.patches import Patch
 ## From an array to an image
 
 The array of this lesson is a test pattern: rings that get finer away from the
-centre, down to one ring every four pixels at the edge. It will show what
+center, down to one ring every four pixels at the edge. It will show what
 downsampling does to fine detail.
 
 ```{code-cell} python
@@ -91,7 +91,7 @@ print(image.dims, image.scale, image.translation, image.axes_units)
 
 - `dims` names the axes, from `t`, `c`, `z`, `y` and `x`.
 - `scale` is the size of a pixel along each axis, and `axes_units` its unit.
-- `translation` is the position of the centre of the first pixel.
+- `translation` is the position of the center of the first pixel.
 
 The pixels became a Dask array, so the same call takes an array that does not
 fit in memory. Leave these arguments out and the image gets a scale of one, a
@@ -118,47 +118,10 @@ for number, level in enumerate(multiscales.images):
 ```
 
 The scale doubles from level to level, as expected. The translation changes
-too, though the image did not move. A pixel of level 1 stands for two pixels of
-level 0, so its centre lies between their centres:
-
-```{code-cell} python
-fig, ax = plt.subplots(figsize=(7, 2.1), layout="constrained")
-for row, level in enumerate(multiscales.images[:3]):
-    width, first = level.scale["x"], level.translation["x"]
-    centres = first + width * np.arange(round(4 / width))
-    ax.barh(
-        [row] * len(centres),
-        width,
-        left=centres - width / 2,
-        height=0.6,
-        color="#257de0",
-        alpha=0.25,
-        edgecolor="white",
-        linewidth=2,
-    )
-    ax.plot(centres, [row] * len(centres), "o", color="#257de0", markersize=6)
-    ax.annotate(
-        f"first centre at {first:g}",
-        (centres[-1] + width / 2, row),
-        xytext=(8, 0),
-        textcoords="offset points",
-        va="center",
-    )
-ax.set_yticks(range(3), ["level 0", "level 1", "level 2"])
-ax.invert_yaxis()
-ax.set_xlim(-0.5, 6.2)
-ax.set_xticks(np.arange(0, 4.5, 0.5))
-ax.spines[["top", "right", "left"]].set_visible(False)
-ax.tick_params(left=False)
-ax.set_xlabel("x (µm)")
-ax.set_title("The first pixels of three levels and their centres", fontsize=10)
-plt.show()
-```
-
-All three rows cover the same stretch, from −0.25 to 3.75 µm. That is what a
-correct pyramid looks like: a viewer that switches levels shows the same place.
-A pyramid that keeps a translation of zero at every level shifts a little at
-each switch, a common fault in hand-made metadata.
+too, even though the image has not moved. The translation is the position of
+the center of the first pixel, and the pixels get bigger at each level.
+[The first lesson](https://ngff-zarr.readthedocs.io/en/latest/tutorial/structure.html#why-is-the-translation-not-0)
+explains this with a figure.
 
 Each level is chunked for viewing: `chunks=128` here, and by default 256 for a
 2D image and 128 for a 3D one.
@@ -204,7 +167,7 @@ The two methods remove the fine detail before they resample:
   ghosts of the false rings remain.
 - `ITKWASM_GAUSSIAN`, the default, smooths with a Gaussian matched to the
   factor and leaves the least. Past the rings the new grid can hold, the
-  image is close to an even grey, which is the honest answer.
+  image is close to an even gray, which is the honest answer.
 
 [The page on methods](https://ngff-zarr.readthedocs.io/en/latest/methods.html)
 lists them all.
@@ -269,7 +232,7 @@ the invented values would be the ids of other cells, and nothing would look
 wrong until a cell turned up in two places.
 
 `ITKWASM_LABEL_IMAGE` gives each new pixel one of the labels around it, by a
-vote in which the pixels nearest its centre count most, so every value is one
+vote in which the pixels nearest its center count most, so every value is one
 of the original twelve. The winner is not always the most frequent label of
 the 4 × 4 pixels it replaces; `DASK_IMAGE_MODE` picks that one. Use either, or
 another of the label methods, for anything whose numbers are names: label
