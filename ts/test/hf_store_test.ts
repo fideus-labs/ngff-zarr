@@ -350,6 +350,14 @@ test("parseHfLocation refuses what is not a location", () => {
       input,
       "an empty segment comes before <namespace>/<name>",
     ]),
+    // An empty segment in a pasted URL, refused as in the URI.
+    ...[
+      "https://huggingface.co/datasets/org/repo/tree/main/images//a.zarr",
+      "https://huggingface.co/datasets//org/repo",
+      "https://huggingface.co//org/repo",
+      "https://huggingface.co/org//repo/resolve/main/a.zarr",
+      "https://huggingface.co/buckets/org/b/resolve//a.zarr",
+    ].map((input): [string, string] => [input, "has an empty segment"]),
     // Singular types.
     ["hf://dataset/org/m", "plural: 'datasets/'"],
     ["hf://model/org/m", "plural: 'models/'"],
@@ -1095,6 +1103,134 @@ test("a signed URL the CDN refuses is resolved again, once", async () => {
   assertEquals(hub.sent("resolver").length, 3);
 });
 
+test("a range measured on a file that changed under a refused signed URL throws", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  await store.get("/c/0");
+  const grown = Uint8Array.from({ length: 120 }, (_, i) => 200 - i);
+  /** After the HEAD of the old URL: revoke it, and replace the file. */
+  const replaceAfterHead = (bytes: Uint8Array) => {
+    hub.intercept = (call) => {
+      if (call.kind === "cdn" && call.method === "HEAD") {
+        hub.intercept = undefined;
+        hub.revokeSignedUrls();
+        hub.files.set("/c/0", bytes);
+        return hubResponse(200, {
+          url: call.url,
+          headers: { "Content-Length": "100" },
+        });
+      }
+      return undefined;
+    };
+  };
+
+  // HEAD says 100 bytes, so the suffix is 96-99; the new file has 120.
+  replaceAfterHead(grown);
+  await assertRejects(
+    () => store.getRange("/c/0", { suffixLength: 4 }),
+    Error,
+    "changed while it was read: it was 100 bytes, it is 120 now",
+  );
+  assertEquals(
+    hub.calls.slice(-3).map((call) => [call.kind, call.method, call.range]),
+    [
+      ["cdn", "HEAD", null],
+      ["cdn", "GET", "bytes=96-99"],
+      ["resolver", "GET", "bytes=96-99"],
+    ],
+  );
+  // The next suffix read measures the new file.
+  assertEquals(
+    await store.getRange("/c/0", { suffixLength: 4 }),
+    grown.slice(116),
+  );
+
+  // A file of the same length behind a renewed URL reads as before.
+  const same = grown.map((byte) => byte + 1);
+  hub.intercept = (call) => {
+    if (call.kind === "cdn" && call.method === "HEAD") {
+      hub.intercept = undefined;
+      hub.revokeSignedUrls();
+      hub.files.set("/c/0", same);
+    }
+    return undefined;
+  };
+  assertEquals(
+    await store.getRange("/c/0", { suffixLength: 4 }),
+    same.slice(116),
+  );
+
+  // Without `Content-Range` in sight, as in a browser, the renewed URL's
+  // length is asked for with a HEAD to the CDN.
+  const hidden = `${CDN}/xet/c/0?Signature=hidden`;
+  hub.intercept = (call) => {
+    if (call.kind === "cdn" && call.url === hidden) {
+      return hubResponse(200, {
+        url: hidden,
+        headers: { "Content-Length": "120" },
+      });
+    }
+    if (call.kind === "cdn" && call.method === "HEAD") {
+      hub.revokeSignedUrls();
+      return hubResponse(200, {
+        url: call.url,
+        headers: { "Content-Length": "100" },
+      });
+    }
+    if (call.kind === "resolver") {
+      return hubResponse(206, {
+        url: hidden,
+        redirected: true,
+        body: new Uint8Array(4),
+      });
+    }
+    return undefined;
+  };
+  const before = hub.calls.length;
+  await assertRejects(
+    () => store.getRange("/c/0", { suffixLength: 4 }),
+    Error,
+    "it was 100 bytes, it is 120 now",
+  );
+  assertEquals(
+    hub.calls.slice(before).map((call) => [call.kind, call.method]),
+    [
+      ["cdn", "HEAD"],
+      ["cdn", "GET"],
+      ["resolver", "GET"],
+      ["cdn", "HEAD"],
+    ],
+  );
+});
+
+test("a 200 to a range request is cut to the range asked for", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  // A server may ignore `Range` and send the whole file.
+  hub.intercept = (call) =>
+    call.range === null
+      ? undefined
+      : hubResponse(200, {
+          url: call.url,
+          headers: { "Content-Length": String(CHUNK.length) },
+          body: CHUNK.slice(),
+        });
+  assertEquals(
+    await store.getRange("/c/0", { offset: 5, length: 3 }),
+    CHUNK.slice(5, 8),
+  );
+  assertEquals(
+    await store.getRange("/c/0", { suffixLength: 4 }),
+    CHUNK.slice(96),
+  );
+  assertEquals(await store.get("/c/0"), CHUNK);
+  await assertRejects(
+    () => store.getRange("/c/0", { offset: 100, length: 3 }),
+    Error,
+    "past the end of the file",
+  );
+});
+
 test("late refusals of an old signed URL keep the new one", async () => {
   const hub = hubWithChunk();
   const store = await open(hub);
@@ -1400,6 +1536,31 @@ test("a read waiting for a refusal made with an older token asks with its own", 
   assertEquals(
     hub.sent("resolver").map((call) => call.authorization),
     ["Bearer hf_old", "Bearer hf_new"],
+  );
+});
+
+test("a read aborted while its token function is pending lets the next read through", async () => {
+  const hub = hubWithChunk();
+  let pending = false;
+  const store = await open(hub, {
+    // While `pending`, a call never settles: a token refresh that hangs.
+    token: () => (pending ? new Promise<string>(() => {}) : "hf_token"),
+  });
+  hub.calls.length = 0;
+  pending = true;
+  const controller = new AbortController();
+  const aborted = settled(store.get("/c/0", { signal: controller.signal }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  controller.abort();
+  assertEquals(((await aborted) as Error).name, "AbortError");
+  assertEquals(hub.calls.length, 0);
+
+  // The aborted read released its resolver entry: this one asks itself.
+  pending = false;
+  assertEquals(await store.get("/c/0"), CHUNK);
+  assertEquals(
+    hub.sent("resolver").map((call) => call.authorization),
+    ["Bearer hf_token"],
   );
 });
 

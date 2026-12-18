@@ -283,7 +283,13 @@ function uriBodyOfUrl(
   if (isBelowEndpoint(url, hub)) {
     pathname = pathname.slice(hub.prefix.length);
   }
-  let segments = pathname.split("/").filter((segment) => segment !== "");
+  // The `/` that starts the path and those that end a folder are read past;
+  // an empty segment between is refused, as `checkedPath` refuses it in a URI.
+  const trimmed = pathname.replace(/^\//, "").replace(/\/+$/, "");
+  let segments = trimmed === "" ? [] : trimmed.split("/");
+  if (segments.includes("")) {
+    throw invalid(input, `the URL path '${pathname}' has an empty segment.`);
+  }
   let type = "";
   if (TYPE_OF_PREFIX.has(segments[0]) || segments[0] === "kernels") {
     type = `${segments[0]}/`;
@@ -575,6 +581,56 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+/**
+ * The length of the file `response` is for: the total of `Content-Range`,
+ * else the `Content-Length` of a whole, unencoded file; `undefined` when
+ * neither is to be seen.
+ */
+function lengthOf(response: Response): number | undefined {
+  const { headers, status } = response;
+  const total = /\/(\d+)\s*$/.exec(headers.get("Content-Range") ?? "")?.[1];
+  if (total !== undefined) {
+    return Number(total);
+  }
+  const length = headers.get("Content-Length")?.trim() ?? "";
+  return status === 200 &&
+    !headers.has("Content-Encoding") &&
+    /^\d+$/.test(length)
+    ? Number(length)
+    : undefined;
+}
+
+/**
+ * The bytes `range` asks for, of a 200 that sent the whole file instead: as
+ * HTTP lets a server do, and `FetchStore` would return all of it.
+ */
+async function rangeOf(response: Response, range: string): Promise<Response> {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+  if (match === null || match[1] + match[2] === "") {
+    throw new Error(`Cannot read the range '${range}' of a whole file.`);
+  }
+  const [start, end] =
+    match[1] === ""
+      ? [Math.max(0, bytes.length - Number(match[2])), bytes.length]
+      : [
+          Number(match[1]),
+          match[2] === "" ? bytes.length : Number(match[2]) + 1,
+        ];
+  if (start >= bytes.length || end <= start) {
+    throw new Error(
+      `The range '${range}' is past the end of the file, ${bytes.length} bytes.`,
+    );
+  }
+  const part = bytes.slice(start, Math.min(end, bytes.length));
+  return new Response(part, {
+    status: 206,
+    headers: {
+      "Content-Range": `bytes ${start}-${start + part.length - 1}/${bytes.length}`,
+    },
+  });
+}
+
 /** Release the connection of a response whose body is not read. */
 async function discard(response: Response): Promise<void> {
   try {
@@ -721,9 +777,13 @@ export async function createHfStore(
     const headers = new Headers(init.headers);
     headers.delete("Authorization");
     if (new URL(url).origin === endpoint.origin) {
+      // An abort ends the wait for a token function: the read rejects, and
+      // releases its resolver entry to the reads waiting for it.
       const token =
         typeof options.token === "function"
-          ? await options.token()
+          ? await (init.signal
+              ? untilAborted(Promise.resolve(options.token()), init.signal)
+              : options.token())
           : options.token;
       if (token) {
         headers.set("Authorization", `Bearer ${token}`);
@@ -777,7 +837,7 @@ export async function createHfStore(
    */
   const signedUrls = new Map<
     string,
-    { url: string | null; expiresAt: number }
+    { url: string | null; expiresAt: number; length?: number | undefined }
   >();
   /** A response, and whether the Hub (not its CDN) sent it. */
   type Exchange = { response: Response; fromHub: boolean };
@@ -831,7 +891,7 @@ export async function createHfStore(
       }
     }
     signedUrls.delete(key);
-    signedUrls.set(key, { url, expiresAt });
+    signedUrls.set(key, { url, expiresAt, length: lengthOf(response) });
     if (signedUrls.size > maxSignedUrls) {
       signedUrls.delete(signedUrls.keys().next().value!);
     }
@@ -845,6 +905,8 @@ export async function createHfStore(
    */
   const exchange = async (request: Request): Promise<Exchange> => {
     const key = request.url;
+    /** The length of the file behind the signed URL refused, when known. */
+    let measured: number | undefined;
     // The caller's integrity is checked against the bytes that come back,
     // after any redirect: from the CDN, or the Hub for a file kept in git.
     const init = {
@@ -870,74 +932,116 @@ export async function createHfStore(
       typeof options.token === "function" &&
       (next.response.status === 401 || next.response.status === 403);
     let refused = false;
-    for (;;) {
-      const signedUrl = signedUrlOf(key);
-      if (signedUrl === null) {
-        // The Hub serves the file itself: there is no signed URL to wait for.
-        return await alone();
-      }
-      if (signedUrl !== undefined) {
-        let response: Response | undefined;
-        try {
-          response = await send(signedUrl, init);
-        } catch (error) {
-          // A browser reports a CDN error without CORS headers, such as a
-          // 403, as a network error: read it as a 403, unless aborted.
-          if (refused || request.signal.aborted) {
-            throw error;
-          }
-        }
-        if (response !== undefined && (response.status !== 403 || refused)) {
-          return { response, fromHub: fromHub(response, signedUrl) };
-        }
-        // Expired early or revoked: ask the resolver for a new one, once.
-        // Another read may have done so already; keep the URL it got.
-        if (response !== undefined) {
-          await discard(response);
-        }
-        if (signedUrls.get(key)?.url === signedUrl) {
-          signedUrls.delete(key);
-        }
-        refused = true;
-        continue;
-      }
-      const pending = resolving.get(key);
-      if (pending !== undefined) {
-        const next = await untilAborted(pending, request.signal);
-        if (next === true) {
-          continue;
-        }
-        if (next === false || refusedToken(next)) {
+    const exchanged = await (async (): Promise<Exchange> => {
+      for (;;) {
+        const signedUrl = signedUrlOf(key);
+        if (signedUrl === null) {
+          // The Hub serves the file itself: there is no signed URL to wait for.
           return await alone();
         }
-        return next;
-      }
-      let settle!: (next: boolean | Exchange) => void;
-      resolving.set(
-        key,
-        new Promise<boolean | Exchange>((resolve) => {
-          settle = resolve;
-        }),
-      );
-      let next: boolean | Exchange = true;
-      try {
-        const { response, signed } = await viaResolver();
-        const exchanged = { response, fromHub: fromHub(response, key) };
-        next = answersEveryRead(response.status)
-          ? {
-              response: new Response(null, {
-                status: response.status,
-                headers: response.headers,
-              }),
-              fromHub: exchanged.fromHub,
+        if (signedUrl !== undefined) {
+          let response: Response | undefined;
+          try {
+            response = await send(signedUrl, init);
+          } catch (error) {
+            // A browser reports a CDN error without CORS headers, such as a
+            // 403, as a network error: read it as a 403, unless aborted.
+            if (refused || request.signal.aborted) {
+              throw error;
             }
-          : signed;
-        return exchanged;
-      } finally {
-        resolving.delete(key);
-        settle(next);
+          }
+          if (response !== undefined && (response.status !== 403 || refused)) {
+            const entry = signedUrls.get(key);
+            const length = lengthOf(response);
+            if (entry?.url === signedUrl && length !== undefined) {
+              entry.length = length;
+            }
+            return { response, fromHub: fromHub(response, signedUrl) };
+          }
+          // Expired early or revoked: ask the resolver for a new one, once.
+          // Another read may have done so already; keep the URL it got.
+          if (response !== undefined) {
+            await discard(response);
+          }
+          const entry = signedUrls.get(key);
+          measured = entry?.url === signedUrl ? entry.length : undefined;
+          if (entry?.url === signedUrl) {
+            signedUrls.delete(key);
+          }
+          refused = true;
+          continue;
+        }
+        const pending = resolving.get(key);
+        if (pending !== undefined) {
+          const next = await untilAborted(pending, request.signal);
+          if (next === true) {
+            continue;
+          }
+          if (next === false || refusedToken(next)) {
+            return await alone();
+          }
+          return next;
+        }
+        let settle!: (next: boolean | Exchange) => void;
+        resolving.set(
+          key,
+          new Promise<boolean | Exchange>((resolve) => {
+            settle = resolve;
+          }),
+        );
+        let next: boolean | Exchange = true;
+        try {
+          const { response, signed } = await viaResolver();
+          const exchanged = { response, fromHub: fromHub(response, key) };
+          next = answersEveryRead(response.status)
+            ? {
+                response: new Response(null, {
+                  status: response.status,
+                  headers: response.headers,
+                }),
+                fromHub: exchanged.fromHub,
+              }
+            : signed;
+          return exchanged;
+        } finally {
+          resolving.delete(key);
+          settle(next);
+        }
       }
+    })();
+    // A range was measured on the file behind the refused URL: its bytes
+    // are those of another file when the one the resolver now names has
+    // another length, as a file of a bucket or of a branch can.
+    const { response } = exchanged;
+    if (
+      measured === undefined ||
+      !response.ok ||
+      !request.headers.has("Range")
+    ) {
+      return exchanged;
     }
+    let length = lengthOf(response);
+    const entry = signedUrls.get(key);
+    if (length === undefined && entry?.url) {
+      // A browser hides `Content-Range` from the CDN: ask for the length.
+      if (entry.length === undefined) {
+        const head = await send(entry.url, {
+          method: "HEAD",
+          signal: request.signal,
+        });
+        await discard(head);
+        entry.length = head.ok ? lengthOf(head) : undefined;
+      }
+      length = entry.length;
+    }
+    if (length === undefined || length === measured) {
+      return exchanged;
+    }
+    await discard(response);
+    throw new Error(
+      `${key} changed while it was read: it was ${measured} bytes, it is ` +
+        `${length} now. Read it again.`,
+    );
   };
 
   const storeUrl = resolveUrl(base, location, commit ?? location.revision);
@@ -962,6 +1066,9 @@ export async function createHfStore(
     for (let attempt = 0; ; attempt++) {
       const { response, fromHub } = await exchange(request);
       const { status } = response;
+      if (status === 200 && request.headers.has("Range")) {
+        return await rangeOf(response, request.headers.get("Range")!);
+      }
       if (status === 200 || status === 206) {
         return response;
       }
