@@ -62,7 +62,7 @@ from matplotlib.patches import Patch
 ## From an array to an image
 
 The array of this lesson is a test pattern: rings that get finer away from the
-centre, down to one ring every four pixels at the edge. It will show what
+center, down to one ring every four pixels at the edge. It will show what
 downsampling does to fine detail.
 
 ```{code-cell} python
@@ -91,7 +91,7 @@ print(image.dims, image.scale, image.translation, image.axes_units)
 
 - `dims` names the axes, from `t`, `c`, `z`, `y` and `x`.
 - `scale` is the size of a pixel along each axis, and `axes_units` its unit.
-- `translation` is the position of the centre of the first pixel.
+- `translation` is the position of the center of the first pixel.
 
 The pixels became a Dask array, so the same call takes an array that does not
 fit in memory. Leave these arguments out and the image gets a scale of one, a
@@ -119,7 +119,7 @@ for number, level in enumerate(multiscales.images):
 
 The scale doubles from level to level, as expected. The translation changes
 too, even though the image has not moved. The translation is the position of
-the centre of the first pixel, and the pixels get bigger at each level.
+the center of the first pixel, and the pixels get bigger at each level.
 [The first lesson](https://ngff-zarr.readthedocs.io/en/latest/tutorial/structure.html#why-is-the-translation-not-0)
 explains this with a figure.
 
@@ -167,7 +167,7 @@ The two methods remove the fine detail before they resample:
   ghosts of the false rings remain.
 - `ITKWASM_GAUSSIAN`, the default, smooths with a Gaussian matched to the
   factor and leaves the least. Past the rings the new grid can hold, the
-  image is close to an even grey, which is the honest answer.
+  image is close to an even gray, which is the honest answer.
 
 [The page on methods](https://ngff-zarr.readthedocs.io/en/latest/methods.html)
 lists them all.
@@ -232,7 +232,7 @@ the invented values would be the ids of other cells, and nothing would look
 wrong until a cell turned up in two places.
 
 `ITKWASM_LABEL_IMAGE` gives each new pixel one of the labels around it, by a
-vote in which the pixels nearest its centre count most, so every value is one
+vote in which the pixels nearest its center count most, so every value is one
 of the original twelve. The winner is not always the most frequent label of
 the 4 × 4 pixels it replaces; `DASK_IMAGE_MODE` picks that one. Use either, or
 another of the label methods, for anything whose numbers are names: label
