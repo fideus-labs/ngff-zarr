@@ -3,6 +3,7 @@
 import * as zarr from "zarrita";
 
 import { fromOmeZarr, type MemoryStore } from "./from_ngff_zarr.ts";
+import { isHfLocation } from "./hf_store.ts";
 import { toOmeZarr } from "./to_ngff_zarr.ts";
 import {
   type UpgradeInput,
@@ -17,7 +18,8 @@ export type { UpgradeInput, UpgradeOmeZarrOptions };
  *
  * `Map` (MemoryStore) and local file paths (via `@zarrita/storage`'s
  * `FileSystemStore`) are writable. Read-only inputs — `FetchStore`, HTTP(S)
- * URLs, or a bare `Readable` — are rejected with guidance to pass `output`,
+ * URLs, Hugging Face locations, or a bare `Readable` — are rejected with
+ * guidance to pass `output`,
  * since an in-place upgrade must be able to rewrite the store's root metadata.
  */
 async function resolveWritableStore(input: UpgradeInput): Promise<MemoryStore> {
@@ -31,6 +33,13 @@ async function resolveWritableStore(input: UpgradeInput): Promise<MemoryStore> {
     );
   }
   if (typeof input === "string") {
+    if (isHfLocation(input)) {
+      throw new Error(
+        "Hugging Face locations are read-only, and an in-place upgrade " +
+          "requires a writable store. Pass `output` to write the upgraded " +
+          "store to a new location.",
+      );
+    }
     if (input.startsWith("http://") || input.startsWith("https://")) {
       throw new Error(
         "In-place upgrade requires a writable store, but a read-only HTTP(S) " +

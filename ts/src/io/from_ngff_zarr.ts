@@ -24,6 +24,12 @@ import {
 import { zarrGet } from "../utils/worker_pool.ts";
 import { ensureRangeReads } from "../utils/sharding.ts";
 import { isOzxPath } from "./rfc9_zip.ts";
+import {
+  createHfStore,
+  HfHubError,
+  type HfStoreOptions,
+  isHfLocation,
+} from "./hf_store.ts";
 import { storeProblems, ValidationError } from "../utils/validate.ts";
 
 export type { ChunkCache } from "../utils/worker_pool.ts";
@@ -57,6 +63,12 @@ export interface FromOmeZarrOptions {
    * zipped `.ozx` store, is read below it.
    */
   path?: string;
+  /**
+   * How a store on the Hugging Face Hub is read, for an `hf://` URI or a URL
+   * of the Hub: a `token` for a private or gated repository, the `revision`,
+   * and so on. See {@link HfStoreOptions}.
+   */
+  hf?: HfStoreOptions;
 }
 
 /** @deprecated Use {@link FromOmeZarrOptions} instead. */
@@ -81,6 +93,15 @@ export async function fromOmeZarr(
   store: string | MemoryStore | zarr.FetchStore | zarr.Readable,
   options: FromOmeZarrOptions = {},
 ): Promise<NgffMultiscales | NgffScene | V06Transform> {
+  if (options.path !== undefined) {
+    // Refused before the Hub is asked for anything.
+    checkPathBelowRoot(options.path);
+  }
+  if (typeof store === "string" && isHfLocation(store, options.hf)) {
+    // Opened once, first: a path below it and the images of a scene are read
+    // through this store, with its token, pinned commit and signed URLs.
+    store = await createHfStore(store, options.hf);
+  }
   if (
     typeof store === "string" &&
     isOzxPath(store) &&
@@ -94,7 +115,6 @@ export async function fromOmeZarr(
   }
   if (options.path !== undefined) {
     const { path, ...rest } = options;
-    checkPathBelowRoot(path);
     const read = fromOmeZarr as (
       store: string | zarr.Readable,
       options: FromOmeZarrOptions,
@@ -164,7 +184,9 @@ export async function fromOmeZarr(
       optimizedStore = await zarr.withMaybeConsolidatedMetadata(
         resolvedStore as zarr.AsyncReadable,
       );
-    } catch {
+    } catch (error) {
+      // A refusal by the Hub is not a store without consolidated metadata.
+      if (error instanceof HfHubError) throw error;
       optimizedStore = resolvedStore as zarr.Readable;
     }
 
@@ -294,7 +316,7 @@ export async function fromOmeZarr(
       chunks: undefined,
     });
   } catch (error) {
-    if (error instanceof ValidationError) {
+    if (error instanceof ValidationError || error instanceof HfHubError) {
       throw error;
     }
     throw new Error(
@@ -320,7 +342,9 @@ export async function readArrayData(
   selection?: (number | null)[],
 ): Promise<unknown> {
   try {
-    const store = new zarr.FetchStore(storePath);
+    const store = isHfLocation(storePath)
+      ? await createHfStore(storePath)
+      : new zarr.FetchStore(storePath);
     const root = zarr.root(store);
 
     // Try to open as zarr v2 first, then v3 if that fails
@@ -330,11 +354,14 @@ export async function readArrayData(
         kind: "array",
       });
     } catch (v2Error) {
+      // A refusal by the Hub is not an array of the other format.
+      if (v2Error instanceof HfHubError) throw v2Error;
       try {
         zarrArray = await zarr.open.v3(root.resolve(arrayPath), {
           kind: "array",
         });
       } catch (v3Error) {
+        if (v3Error instanceof HfHubError) throw v3Error;
         throw new Error(
           `Failed to open zarr array ${arrayPath} as either v2 or v3 format. v2 error: ${v2Error}. v3 error: ${v3Error}`,
         );
@@ -347,6 +374,9 @@ export async function readArrayData(
       return await zarrGet(zarrArray);
     }
   } catch (error) {
+    if (error instanceof HfHubError) {
+      throw error;
+    }
     throw new Error(
       `Failed to read array data: ${
         error instanceof Error ? error.message : String(error)

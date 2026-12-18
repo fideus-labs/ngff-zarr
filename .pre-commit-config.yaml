@@ -47,6 +47,8 @@ repos:
     rev: "v2.4.3"
     hooks:
       - id: codespell
+        # `afterAll`: the test hook of Playwright and Vitest.
+        args: ["--ignore-words-list=afterall"]
         # Executed example notebooks embed base64 figures.
         exclude: ^(.*package-lock\.json|py/examples/.*\.ipynb)$
 

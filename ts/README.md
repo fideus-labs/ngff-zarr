@@ -49,6 +49,21 @@ console.log(`Loaded ${multiscales.images.length} scale levels`);
 console.log(`Image shape: ${multiscales.images[0].data.shape}`);
 ```
 
+### Reading from Hugging Face
+
+```typescript
+import { fromOmeZarr } from "@fideus-labs/ngff-zarr";
+
+const multiscales = await fromOmeZarr(
+  "hf://datasets/my-org/my-dataset/image.ome.zarr",
+);
+```
+
+`hf://` URIs and Hub URLs of model, dataset and Space repositories and of
+Storage Buckets are read in browsers and in Node.js. See
+[Reading from Hugging Face](https://ngff-zarr.readthedocs.io/en/latest/typescript.html#reading-from-hugging-face)
+for tokens, rate limits and errors.
+
 ### Writing OME-Zarr files
 
 ```typescript
@@ -224,6 +239,9 @@ npm run test:browser:ui
 # Debug browser tests
 npm run test:browser:debug
 ```
+
+The tests that read from the Hugging Face Hub are opt-in:
+`NGFF_ZARR_NETWORK_TESTS=1 npm run test:browser`.
 
 **Test Files:**
 
