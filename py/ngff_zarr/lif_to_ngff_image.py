@@ -285,10 +285,10 @@ def lif_to_ngff_image(
 
     Examples
     --------
+    >>> import ngff_zarr as nz
     >>> from liffile import LifFile
-    >>> from ngff_zarr import lif_to_ngff_image
     >>> with LifFile("sample.lif") as lif:
-    ...     ngff_image = lif_to_ngff_image(lif.images[0])
+    ...     ngff_image = nz.lif_to_ngff_image(lif.images[0])
     """
     # Get basic info from LIF image
     lif_dims = lif_image.dims
@@ -354,13 +354,13 @@ def lif_file_to_ngff_images(
 
     Examples
     --------
-    >>> from ngff_zarr import lif_file_to_ngff_images
+    >>> import ngff_zarr as nz
     >>> # Convert all series
-    >>> images = lif_file_to_ngff_images("sample.lif")
+    >>> images = nz.lif_file_to_ngff_images("sample.lif")
     >>> # Convert specific series by index
-    >>> images = lif_file_to_ngff_images("sample.lif", series=0)
+    >>> images = nz.lif_file_to_ngff_images("sample.lif", series=0)
     >>> # Convert series matching pattern
-    >>> images = lif_file_to_ngff_images("sample.lif", series="*area_1*")
+    >>> images = nz.lif_file_to_ngff_images("sample.lif", series="*area_1*")
     """
     try:
         from liffile import LifFile
@@ -480,10 +480,10 @@ def lif_to_hcs_plate(
 
     Examples
     --------
+    >>> import ngff_zarr as nz
     >>> from liffile import LifFile
-    >>> from ngff_zarr import lif_to_hcs_plate
     >>> with LifFile("mosaic.lif") as lif:
-    ...     plate, well_images = lif_to_hcs_plate(lif.images[0])
+    ...     plate, well_images = nz.lif_to_hcs_plate(lif.images[0])
     ...     # plate contains HCS metadata
     ...     # well_images contains individual field images
     """

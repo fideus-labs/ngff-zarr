@@ -103,69 +103,66 @@ compatible with plate viewers and analysis tools.
 ### Convert a single LIF image
 
 ```python
+import ngff_zarr as nz
 from liffile import LifFile
-from ngff_zarr import lif_to_ngff_image, to_multiscales, to_ngff_zarr
 
 # Open LIF file and convert first series
 with LifFile("microscopy_data.lif") as lif:
     # Convert the first image to NgffImage
-    ngff_image = lif_to_ngff_image(lif.images[0])
+    ngff_image = nz.lif_to_ngff_image(lif.images[0])
 
     print(f"Dimensions: {ngff_image.dims}")
     print(f"Shape: {ngff_image.data.shape}")
     print(f"Scale: {ngff_image.scale}")
 
     # Generate multiscales and write to OME-Zarr
-    multiscales = to_multiscales(ngff_image, scale_factors=[2, 4])
-    to_ngff_zarr("output.ome.zarr", multiscales)
+    multiscales = nz.to_multiscales(ngff_image, scale_factors=[2, 4])
+    nz.to_ome_zarr("output.ome.zarr", multiscales)
 ```
 
 ### Convert multiple series with filtering
 
 ```python
-from ngff_zarr import lif_file_to_ngff_images, to_multiscales, to_ngff_zarr
+import ngff_zarr as nz
 
 # Convert all series
-images = lif_file_to_ngff_images("microscopy_data.lif")
+images = nz.lif_file_to_ngff_images("microscopy_data.lif")
 for name, ngff_image in images:
     print(f"Series: {name}, Shape: {ngff_image.data.shape}")
 
 # Convert specific series by index
-images = lif_file_to_ngff_images("microscopy_data.lif", series=0)
+images = nz.lif_file_to_ngff_images("microscopy_data.lif", series=0)
 
 # Convert series matching a pattern
-images = lif_file_to_ngff_images("microscopy_data.lif", series="*GFP*")
+images = nz.lif_file_to_ngff_images("microscopy_data.lif", series="*GFP*")
 
 # Process and write each series
 for name, ngff_image in images:
-    multiscales = to_multiscales(ngff_image, scale_factors=[2, 4])
-    to_ngff_zarr(f"{name}.ome.zarr", multiscales)
+    multiscales = nz.to_multiscales(ngff_image, scale_factors=[2, 4])
+    nz.to_ome_zarr(f"{name}.ome.zarr", multiscales)
 ```
 
 ### Convert mosaic data to HCS plate
 
 ```python
+import ngff_zarr as nz
 from liffile import LifFile
-from ngff_zarr import (
-    lif_to_ngff_image,
-    lif_to_hcs_plate,
-    has_mosaic_dimension,
-    to_multiscales,
-)
 from ngff_zarr.hcs import HCSPlateWriter
 
 with LifFile("tile_scan.lif") as lif:
     lif_image = lif.images[0]
 
     # Check if image has mosaic dimension
-    if has_mosaic_dimension(lif_image):
+    if nz.has_mosaic_dimension(lif_image):
         # Convert to HCS plate structure
-        plate_metadata, well_images = lif_to_hcs_plate(lif_image, plate_name="TileScan")
+        plate_metadata, well_images = nz.lif_to_hcs_plate(
+            lif_image, plate_name="TileScan"
+        )
 
         # Write as HCS plate
         with HCSPlateWriter("tile_scan.ome.zarr", plate_metadata) as writer:
             for row_name, column_name, field_index, field_image in well_images:
-                multiscales = to_multiscales(field_image, scale_factors=[2, 4])
+                multiscales = nz.to_multiscales(field_image, scale_factors=[2, 4])
                 writer.write_well_image(
                     multiscales=multiscales,
                     row_name=row_name,
@@ -174,20 +171,20 @@ with LifFile("tile_scan.lif") as lif:
                 )
     else:
         # Standard image conversion
-        ngff_image = lif_to_ngff_image(lif_image)
-        multiscales = to_multiscales(ngff_image, scale_factors=[2, 4])
-        to_ngff_zarr("output.ome.zarr", multiscales)
+        ngff_image = nz.lif_to_ngff_image(lif_image)
+        multiscales = nz.to_multiscales(ngff_image, scale_factors=[2, 4])
+        nz.to_ome_zarr("output.ome.zarr", multiscales)
 ```
 
 ### Access metadata
 
 ```python
+import ngff_zarr as nz
 from liffile import LifFile
-from ngff_zarr import lif_to_ngff_image
 
 with LifFile("microscopy_data.lif") as lif:
     for i, lif_image in enumerate(lif.images):
-        ngff_image = lif_to_ngff_image(lif_image)
+        ngff_image = nz.lif_to_ngff_image(lif_image)
 
         print(f"\nSeries {i}: {lif_image.path}")
         print(f"  Dimensions: {ngff_image.dims}")

@@ -46,8 +46,8 @@ if sys.platform == "emscripten":
 
 ```{code-cell} python
 import matplotlib.pyplot as plt
+import ngff_zarr as nz
 import numpy as np
-from ngff_zarr import from_ome_zarr
 ```
 
 ## Open the image
@@ -58,11 +58,11 @@ url = (
     "SmartSPIM_631680_2022-09-09_13-52-33_stitched_2022-11-10_17-18-18/"
     "processed/OMEZarr/Ex_647_Em_690.zarr"
 )
-brain = from_ome_zarr(url)
+brain = nz.from_ome_zarr(url)
 print(len(brain.images), "resolution levels")
 ```
 
-`from_ome_zarr` has read the metadata of the store and of its five arrays, a
+`nz.from_ome_zarr` has read the metadata of the store and of its five arrays, a
 few kilobytes of JSON, and no pixel. `brain.images` has one image per
 resolution level, finest first. Each knows its dimensions, the size of a voxel
 and where its first voxel is:
@@ -349,7 +349,7 @@ plt.show()
 
 ## What you learned
 
-- `from_ome_zarr` opens an image of any size by reading its metadata. The
+- `nz.from_ome_zarr` opens an image of any size by reading its metadata. The
   pixels are lazy Dask arrays, one per resolution level.
 - `scale` and `translation` convert between indices and physical positions,
   which is how a position is found at another level.

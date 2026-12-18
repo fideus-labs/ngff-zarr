@@ -146,13 +146,13 @@ For programmatic access to the full plate, use from_hcs_zarr() instead of from_n
 
 ### Programmatic Access
 
-For programmatic access to a specific well/field image within a plate, use the `from_ngff_zarr()` function with sub-path syntax. To load the full plate structure, use `from_hcs_zarr()`.
+For programmatic access to a specific well/field image within a plate, use the `nz.from_ome_zarr()` function with sub-path syntax. To load the full plate structure, use `nz.from_hcs_zarr()`.
 
 ```python
-from ngff_zarr import from_ngff_zarr
+import ngff_zarr as nz
 
 # Load a specific well image using sub-path
-multiscales = from_ngff_zarr("plate.ome.zarr/A/1/0")
+multiscales = nz.from_ome_zarr("plate.ome.zarr/A/1/0")
 
 # Access the image data
 image = multiscales.images[0]  # Full resolution
@@ -163,10 +163,10 @@ print(f"Axes: {image.dims}")
 This is equivalent to using the HCS API:
 
 ```python
-from ngff_zarr import from_hcs_zarr
+import ngff_zarr as nz
 
 # Load the plate
-plate = from_hcs_zarr("plate.ome.zarr")
+plate = nz.from_hcs_zarr("plate.ome.zarr")
 
 # Navigate to the well and image
 well = plate.get_well("A", "1")
@@ -190,30 +190,30 @@ The expected workflow for writing HCS data is to:
 The plate metadata structure is the same for v0.4, v0.5, and v0.6. The version is specified when creating the `Plate` object:
 
 ```python
-from ngff_zarr import Plate, PlateColumn, PlateRow, PlateWell, PlateAcquisition
+import ngff_zarr as nz
 
 # Define plate structure
-columns = [PlateColumn(name="1"), PlateColumn(name="2"), PlateColumn(name="3")]
-rows = [PlateRow(name="A"), PlateRow(name="B")]
+columns = [nz.PlateColumn(name="1"), nz.PlateColumn(name="2"), nz.PlateColumn(name="3")]
+rows = [nz.PlateRow(name="A"), nz.PlateRow(name="B")]
 
 # Define wells
 wells = [
-    PlateWell(path="A/1", rowIndex=0, columnIndex=0),
-    PlateWell(path="A/2", rowIndex=0, columnIndex=1),
-    PlateWell(path="A/3", rowIndex=0, columnIndex=2),
-    PlateWell(path="B/1", rowIndex=1, columnIndex=0),
-    PlateWell(path="B/2", rowIndex=1, columnIndex=1),
-    PlateWell(path="B/3", rowIndex=1, columnIndex=2),
+    nz.PlateWell(path="A/1", rowIndex=0, columnIndex=0),
+    nz.PlateWell(path="A/2", rowIndex=0, columnIndex=1),
+    nz.PlateWell(path="A/3", rowIndex=0, columnIndex=2),
+    nz.PlateWell(path="B/1", rowIndex=1, columnIndex=0),
+    nz.PlateWell(path="B/2", rowIndex=1, columnIndex=1),
+    nz.PlateWell(path="B/3", rowIndex=1, columnIndex=2),
 ]
 
 # Optional: Define acquisitions for time series
 acquisitions = [
-    PlateAcquisition(id=0, name="Baseline", maximumfieldcount=2),
-    PlateAcquisition(id=1, name="Post-treatment", maximumfieldcount=2),
+    nz.PlateAcquisition(id=0, name="Baseline", maximumfieldcount=2),
+    nz.PlateAcquisition(id=1, name="Post-treatment", maximumfieldcount=2),
 ]
 
 # Create plate metadata for v0.4 (default)
-plate_metadata_v04 = Plate(
+plate_metadata_v04 = nz.Plate(
     name="Drug Screening Plate",
     columns=columns,
     rows=rows,
@@ -224,7 +224,7 @@ plate_metadata_v04 = Plate(
 )
 
 # Create plate metadata for v0.5
-plate_metadata_v05 = Plate(
+plate_metadata_v05 = nz.Plate(
     name="Drug Screening Plate",
     columns=columns,
     rows=rows,
@@ -235,7 +235,7 @@ plate_metadata_v05 = Plate(
 )
 
 # Create plate metadata for v0.6
-plate_metadata_v06 = Plate(
+plate_metadata_v06 = nz.Plate(
     name="Drug Screening Plate",
     columns=columns,
     rows=rows,
@@ -364,10 +364,10 @@ image = well.get_image(0)
 If you've already written an HCS plate to a regular `.ome.zarr` directory, you can convert it to `.ozx` format using `write_store_to_zip`:
 
 ```python
-from ngff_zarr import write_store_to_zip
+import ngff_zarr as nz
 
 # Convert an existing plate to .ozx
-write_store_to_zip(
+nz.write_store_to_zip(
     "existing_plate.ome.zarr",  # Source plate directory
     "plate.ozx",  # Output .ozx file
     version="0.6",  # The plate's OME-Zarr version, recorded in the ZIP comment
@@ -467,7 +467,6 @@ nz.write_hcs_well_image(
 ```python
 import ngff_zarr as nz
 import numpy as np
-from ngff_zarr import NgffImage, to_multiscales
 from ngff_zarr.hcs import HCSPlate, to_hcs_zarr
 from ngff_zarr.v04.zarr_metadata import *
 
@@ -505,7 +504,7 @@ def create_field_image(treatment_effect=1.0):
         base_intensity * treatment_effect, size=(1, 2, 10, 512, 512)
     ).astype(np.uint16)
 
-    ngff_image = NgffImage(
+    ngff_image = nz.NgffImage(
         data=data,
         dims=["t", "c", "z", "y", "x"],
         scale={"t": 1.0, "c": 1.0, "z": 0.3, "y": 0.325, "x": 0.325},
@@ -513,7 +512,7 @@ def create_field_image(treatment_effect=1.0):
         name=f"Field_effect_{treatment_effect}",
     )
 
-    return to_multiscales(ngff_image, scale_factors=[2, 4])
+    return nz.to_multiscales(ngff_image, scale_factors=[2, 4])
 
 
 # Simulate acquisition workflow
@@ -566,7 +565,6 @@ print(
 ```python
 import ngff_zarr as nz
 import numpy as np
-from ngff_zarr import NgffImage, to_multiscales
 from ngff_zarr.hcs import HCSPlate, to_hcs_zarr
 from ngff_zarr.v04.zarr_metadata import *
 
@@ -603,7 +601,7 @@ def create_field_image(treatment_effect=1.0):
         base_intensity * treatment_effect, size=(1, 2, 10, 512, 512)
     ).astype(np.uint16)
 
-    ngff_image = NgffImage(
+    ngff_image = nz.NgffImage(
         data=data,
         dims=["t", "c", "z", "y", "x"],
         scale={"t": 1.0, "c": 1.0, "z": 0.3, "y": 0.325, "x": 0.325},
@@ -611,7 +609,7 @@ def create_field_image(treatment_effect=1.0):
         name=f"Field_effect_{treatment_effect}",
     )
 
-    return to_multiscales(ngff_image, scale_factors=[2, 4])
+    return nz.to_multiscales(ngff_image, scale_factors=[2, 4])
 
 
 # Create plate structure

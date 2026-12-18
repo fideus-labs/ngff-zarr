@@ -37,11 +37,11 @@ keyword defaults to `False`); `from_hcs_zarr` takes the same keyword. The
 `ValidationError` propagates unchanged:
 
 ```python
-from ngff_zarr import from_ome_zarr, ValidationError
+import ngff_zarr as nz
 
 try:
-    multiscales = from_ome_zarr("image.ome.zarr", validate=True)
-except ValidationError as exc:
+    multiscales = nz.from_ome_zarr("image.ome.zarr", validate=True)
+except nz.ValidationError as exc:
     for problem in exc.problems:
         print(problem.code, problem.path, problem.message)
 ```
@@ -53,9 +53,9 @@ model=None, strict=False)`. It checks them at the version they declare unless
 `strict` uses the `strict_*` schemas where they exist:
 
 ```python
-from ngff_zarr import validate
+import ngff_zarr as nz
 
-validate({"ome": {"version": "0.5", "multiscales": [...]}})
+nz.validate({"ome": {"version": "0.5", "multiscales": [...]}})
 ```
 
 ## TypeScript

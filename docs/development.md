@@ -250,6 +250,11 @@ Run the tests before submitting a pull request to ensure nothing is broken. ✅
 - 🔤 **Types**: Use type hints for public APIs
 - 🏷️ **Naming**: `snake_case` for functions/variables, `PascalCase` for classes
 - 📝 **Docstrings**: Required for public functions and classes
+- 📚 **Examples**: In the documentation and in docstring examples,
+  `import ngff_zarr as nz` and call `nz.from_ome_zarr`, `nz.to_multiscales`
+  and so on, so that a reader can tell ngff-zarr from NumPy or matplotlib.
+  Imports from a submodule, such as
+  `from ngff_zarr.v06.zarr_metadata import Axis`, stay as they are.
 
 Ruff, via the prek hooks, enforces the style automatically. Run
 `cd py && pixi run lint` before committing.
@@ -355,6 +360,8 @@ they have in common:
   stay in the system's temporary directory after every build.
 - Remote reads stay at the coarse resolution levels, a few megabytes per
   lesson.
+- ngff-zarr is imported as `nz` and called as `nz.to_multiscales`, in the
+  code and in the text.
 - Figures are made with matplotlib, with axes in physical units.
 - A result the text relies on, such as pixels that come back unchanged, is
   checked with `assert` as well as printed: the build and the browser check

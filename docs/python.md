@@ -527,10 +527,10 @@ OME-TIFF files, to OME-Zarr. When reading OME-TIFF files, physical size metadata
 ### Convert all series from a TIFF file
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images, to_multiscales, to_ngff_zarr
+import ngff_zarr as nz
 
 # Convert all series from a multi-series TIFF
-images = tiff_file_to_ngff_images("multi_series.ome.tiff")
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff")
 
 for name, ngff_image in images:
     print(f"Series: {name}")
@@ -540,23 +540,23 @@ for name, ngff_image in images:
 
     # Generate multiscales and write to OME-Zarr
     # Note: series names are automatically sanitized for filesystem safety
-    multiscales = to_multiscales(ngff_image, scale_factors=[2, 4])
-    to_ngff_zarr(f"{name}.ome.zarr", multiscales)
+    multiscales = nz.to_multiscales(ngff_image, scale_factors=[2, 4])
+    nz.to_ome_zarr(f"{name}.ome.zarr", multiscales)
 ```
 
 ### Select specific series
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
 # By index
-images = tiff_file_to_ngff_images("multi_series.ome.tiff", series=0)
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff", series=0)
 
 # By glob pattern
-images = tiff_file_to_ngff_images("multi_series.ome.tiff", series="*GFP*")
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff", series="*GFP*")
 
 # Multiple selections
-images = tiff_file_to_ngff_images("multi_series.ome.tiff", series=[0, 2, "*Red*"])
+images = nz.tiff_file_to_ngff_images("multi_series.ome.tiff", series=[0, 2, "*Red*"])
 ```
 
 ### OME metadata extraction
@@ -564,9 +564,9 @@ images = tiff_file_to_ngff_images("multi_series.ome.tiff", series=[0, 2, "*Red*"
 When reading OME-TIFF files, physical sizes and units are automatically extracted:
 
 ```python
-from ngff_zarr import tiff_file_to_ngff_images
+import ngff_zarr as nz
 
-images = tiff_file_to_ngff_images("sample.ome.tiff")
+images = nz.tiff_file_to_ngff_images("sample.ome.tiff")
 name, ngff_image = images[0]
 
 # Physical sizes from OME-XML (e.g., {'x': 0.5, 'y': 0.5, 'z': 2.0})
@@ -656,14 +656,14 @@ the desired version when writing.
 
 ```python
 # Convert from 0.4 to 0.5
-multiscales = from_ngff_zarr("cthead1.ome.zarr")
-to_ngff_zarr("cthead1_zarr3.ome.zarr", multiscales, version="0.5")
+multiscales = nz.from_ome_zarr("cthead1.ome.zarr")
+nz.to_ome_zarr("cthead1_zarr3.ome.zarr", multiscales, version="0.5")
 ```
 
 ```python
 # Convert from 0.5 to 0.4
-multiscales = from_ngff_zarr("cthead1.ome.zarr")
-to_ngff_zarr("cthead1_zarr2.ome.zarr", multiscales, version="0.4")
+multiscales = nz.from_ome_zarr("cthead1.ome.zarr")
+nz.to_ome_zarr("cthead1_zarr2.ome.zarr", multiscales, version="0.4")
 ```
 
 ## Upgrade OME-Zarr versions

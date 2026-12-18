@@ -26,13 +26,13 @@ to `to_multiscales()` (a preset name such as `"LPS"` or `"RAS"`, or a per-axis
 mapping of `AnatomicalOrientation`):
 
 ```python
-import ngff_zarr
+import ngff_zarr as nz
 
 # Provide orientation via the `orientation` keyword (a preset name here)
-multiscales = ngff_zarr.to_multiscales(ngff_image, orientation="LPS")
+multiscales = nz.to_multiscales(ngff_image, orientation="LPS")
 
 # Orientation is written automatically -- no enable flag required
-ngff_zarr.to_ngff_zarr(
+nz.to_ome_zarr(
     store="output.ome.zarr",
     multiscales=multiscales,
 )
@@ -72,19 +72,19 @@ system (see the sections `Anatomical Orientation Values` and
 `ITK LPS Coordinate System` below for an explanation):
 
 ```python
-import ngff_zarr
+import ngff_zarr as nz
 from itk import imread
 
 # Read a medical image (NRRD, NIfTI, DICOM, etc.)
 image = imread("image.nrrd")
 
 # Convert to NGFF image with anatomical orientation
-ngff_image = ngff_zarr.itk_image_to_ngff_image(image, add_anatomical_orientation=True)
+ngff_image = nz.itk_image_to_ngff_image(image, add_anatomical_orientation=True)
 
 # Convert to multiscales and write to Zarr -- because the image carries
 # orientation, it is written automatically
-multiscales = ngff_zarr.to_multiscales(ngff_image)
-ngff_zarr.to_ngff_zarr(
+multiscales = nz.to_multiscales(ngff_image)
+nz.to_ome_zarr(
     store="output.ome.zarr",
     multiscales=multiscales,
 )
@@ -95,14 +95,14 @@ ngff_zarr.to_ngff_zarr(
 Similar support is available for ITK-Wasm:
 
 ```python
-import ngff_zarr
+import ngff_zarr as nz
 from itkwasm_image_io import imread
 
 # Read with ITK-Wasm
 image = imread("image.nii.gz")
 
 # Convert with anatomical orientation
-ngff_image = ngff_zarr.itk_image_to_ngff_image(image, add_anatomical_orientation=True)
+ngff_image = nz.itk_image_to_ngff_image(image, add_anatomical_orientation=True)
 ```
 
 ## Anatomical Orientation Values
@@ -280,21 +280,23 @@ The `RAS` constant is equivalent to:
 You can also manually specify orientations for custom coordinate systems:
 
 ```python
-from ngff_zarr import AnatomicalOrientation, AnatomicalOrientationValues, NgffImage
 import dask.array as da
+import ngff_zarr as nz
 
 # Create orientation objects
-x_orientation = AnatomicalOrientation(value=AnatomicalOrientationValues.right_to_left)
-y_orientation = AnatomicalOrientation(
-    value=AnatomicalOrientationValues.anterior_to_posterior
+x_orientation = nz.AnatomicalOrientation(
+    value=nz.AnatomicalOrientationValues.right_to_left
 )
-z_orientation = AnatomicalOrientation(
-    value=AnatomicalOrientationValues.inferior_to_superior
+y_orientation = nz.AnatomicalOrientation(
+    value=nz.AnatomicalOrientationValues.anterior_to_posterior
+)
+z_orientation = nz.AnatomicalOrientation(
+    value=nz.AnatomicalOrientationValues.inferior_to_superior
 )
 
 # Create NGFF image with orientations
 data = da.zeros((100, 100, 100))
-ngff_image = NgffImage(
+ngff_image = nz.NgffImage(
     data=data,
     dims=("z", "y", "x"),
     scale={"x": 1.0, "y": 1.0, "z": 1.0},
@@ -366,11 +368,11 @@ an orientation and its inverse in one coordinate system. The text does not
 forbid an orientation on a time or channel axis, so that is not refused.
 
 ```python
-from ngff_zarr import from_ome_zarr, ValidationError
+import ngff_zarr as nz
 
 try:
-    from_ome_zarr("image.ome.zarr", validate=True)
-except ValidationError as exc:
+    nz.from_ome_zarr("image.ome.zarr", validate=True)
+except nz.ValidationError as exc:
     for problem in exc.problems:
         print(problem.code, problem.message)
     # NZ-AX-001 multiscales[0].coordinateSystems[0].axes: an orientation or its

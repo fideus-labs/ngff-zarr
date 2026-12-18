@@ -14,11 +14,11 @@ import micropip
 
 await micropip.install("ngff-zarr")
 
-from ngff_zarr import from_ome_zarr, to_multiscales, to_ome_zarr
+import ngff_zarr as nz
 
-image = from_ome_zarr("https://example.org/image.ome.zarr").images[0]
-multiscales = to_multiscales(image, scale_factors=[2, 4])
-to_ome_zarr("/tmp/image.ome.zarr", multiscales)
+image = nz.from_ome_zarr("https://example.org/image.ome.zarr").images[0]
+multiscales = nz.to_multiscales(image, scale_factors=[2, 4])
+nz.to_ome_zarr("/tmp/image.ome.zarr", multiscales)
 ```
 
 micropip installs every dependency, including the Emscripten build of
@@ -111,9 +111,9 @@ places:
    was tested with. Point it at a copy you host before the first zarr call:
 
    ```python
-   from ngff_zarr import config
+   import ngff_zarr as nz
 
-   config.js_package_url = "https://static.example.org/ngff-zarr/browser.js"
+   nz.config.js_package_url = "https://static.example.org/ngff-zarr/browser.js"
    ```
 
 ## Parallel downsampling
