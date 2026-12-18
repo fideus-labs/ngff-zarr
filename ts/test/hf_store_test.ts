@@ -723,6 +723,8 @@ test("the revision API's refusal throws, its failure reads unpinned", async () =
     assertEquals(missing.status, 404);
     assertEquals(missing.code, "RevisionNotFound");
     assertStringIncludes(missing.url, "/api/datasets/org/repo/revision/nope");
+    // `/resolve/feature/foo/…` names the branch `feature`, for the Hub too.
+    assertStringIncludes(missing.message, "write a '/' in its name as '%2F'");
 
     // 401 and 403: private, gated, or no such repository.
     for (const status of [401, 403]) {
@@ -1653,6 +1655,24 @@ test("a 429 or 5xx from the CDN is sent again to the CDN, not the resolver", asy
     assertEquals(error.status, 503);
     assertEquals(error.url, `${RESOLVE}/c/0`);
     assertFalse(error.message.includes("Signature"));
+    assertStringIncludes(error.message, "after 1 retries: the CDN failed");
+    assertEquals(
+      hub.calls.map((call) => call.kind),
+      ["cdn", "cdn"],
+    );
+
+    // The CDN's 429 is not the resolvers' limit a token raises.
+    cdnFails(429, Infinity, { RateLimit: '"cdn";r=0;t=2' });
+    const limited = settled(store.get("/c/0"));
+    await vi.advanceTimersByTimeAsync(2_000);
+    const limit = await limited;
+    assertInstanceOf(limit, HfRateLimitError);
+    assertEquals(limit.resetSeconds, 2);
+    assertStringIncludes(
+      limit.message,
+      "after 1 retries: the CDN's rate limit was reached",
+    );
+    assertFalse(limit.message.includes("token"));
     assertEquals(
       hub.calls.map((call) => call.kind),
       ["cdn", "cdn"],

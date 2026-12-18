@@ -593,17 +593,22 @@ function hubError(
   const code = response.headers.get("X-Error-Code") ?? undefined;
   const said = response.headers.get("X-Error-Message");
   let reason: string;
-  if (status === 429) {
+  if (!fromHub && (status === 401 || status === 403)) {
+    reason = "the signed download URL was refused";
+  } else if (!fromHub && status === 429) {
+    // The CDN's limit is not the resolvers' one a token raises.
+    reason = "the CDN's rate limit was reached";
+  } else if (!fromHub && status >= 500) {
+    reason = "the CDN failed";
+  } else if (!fromHub) {
+    // Such as a 416 for a range past the end of a truncated file.
+    reason = "unexpected response from the CDN";
+  } else if (status === 429) {
     reason =
       "rate limit reached; a token raises it, and a sharded store needs " +
       "fewer requests";
   } else if (status >= 500) {
     reason = "the Hub failed";
-  } else if (!fromHub && (status === 401 || status === 403)) {
-    reason = "the signed download URL was refused";
-  } else if (!fromHub) {
-    // Such as a 416 for a range past the end of a truncated file.
-    reason = "unexpected response from the CDN";
   } else if (status === 401) {
     reason =
       "gated or private, or it does not exist: pass a token that may read " +
@@ -613,7 +618,9 @@ function hubError(
       "access denied: the token may not read it, or access to a gated " +
       "repository was not granted";
   } else if (code === "RevisionNotFound") {
-    reason = "revision not found: check the branch, tag or commit";
+    reason =
+      "revision not found: check the branch, tag or commit, and write a " +
+      "'/' in its name as '%2F'";
   } else if (status === 404) {
     reason = "repository or bucket not found";
   } else {
