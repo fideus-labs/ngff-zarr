@@ -110,6 +110,8 @@ test("parseHfLocation reads hf:// URIs", () => {
       "hf://datasets/my-org/my-dataset@dev/images/a.ome.zarr/",
       { ...dataset, revision: "dev", path: "images/a.ome.zarr" },
     ],
+    ["hf://datasets/my-org/my-dataset//", { ...dataset, path: "" }],
+    ["hf://buckets/my-org/my-bucket/", { ...bucket, path: "" }],
     [
       "hf://spaces/my-user/my-space@main",
       {
@@ -331,6 +333,23 @@ test("parseHfLocation refuses what is not a location", () => {
     ["hf://datasets/", "no <namespace>/<name>"],
     ["hf://buckets", "no <namespace>/<name>"],
     ["hf://buckets/", "no <namespace>/<name>"],
+    // An empty segment before <namespace>/<name>, which would otherwise make
+    // the type (or a refused prefix) the namespace of a model.
+    ...[
+      "hf:///",
+      "hf:///org/repo",
+      "hf:///datasets/org/repo",
+      "hf:///buckets/org/b/file",
+      "hf:///kernels/org/k",
+      "hf:///dataset/org/repo",
+      "hf:///papers/2502.16161",
+      "hf://datasets//org/repo",
+      "hf://buckets//org/b",
+      "hf://models///org/m",
+    ].map((input): [string, string] => [
+      input,
+      "an empty segment comes before <namespace>/<name>",
+    ]),
     // Singular types.
     ["hf://dataset/org/m", "plural: 'datasets/'"],
     ["hf://model/org/m", "plural: 'models/'"],
@@ -395,6 +414,23 @@ test("parseHfLocation refuses what is not a location", () => {
     ],
     ["https://huggingface.co/buckets/my-org/b/settings", "'/settings/' route"],
     ["https://huggingface.co/buckets/my-org/b/blob/a.zarr", "'/blob/' route"],
+    // An `@` in the id, which the URI would read as the start of a revision.
+    [
+      "https://huggingface.co/datasets/org/repo@v1/resolve/main/img.zarr",
+      "'org/repo@v1' is not a <namespace>/<name> repository or bucket id",
+    ],
+    [
+      "https://huggingface.co/datasets/org/repo@main",
+      "'org/repo@main' is not a <namespace>/<name> repository or bucket id",
+    ],
+    [
+      "https://huggingface.co/org@x/repo/tree/main/a.zarr",
+      "'org@x/repo' is not a <namespace>/<name> repository or bucket id",
+    ],
+    [
+      "https://huggingface.co/buckets/org/b@x/resolve/a.zarr",
+      "'org/b@x' is not a <namespace>/<name> repository or bucket id",
+    ],
     ["https://huggingface.co/papers/2502.16161", "'papers/' is not"],
     ["https://huggingface.co/collections/my-org/slug", "'collections/' is not"],
   ];

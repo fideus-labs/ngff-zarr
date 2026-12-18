@@ -279,6 +279,15 @@ function uriBodyOfUrl(
     );
   }
   const [namespace, name, route, ...rest] = segments;
+  // No repository or bucket id holds an `@`; in the URI it would start the
+  // revision, and `repo@v1/resolve/main` would read as the revision `v1@main`.
+  if (`${namespace}/${name}`.includes("@")) {
+    throw invalid(
+      input,
+      `'${namespace}/${name}' is not a <namespace>/<name> repository or ` +
+        "bucket id.",
+    );
+  }
   const id = `${type}${namespace}/${name}`;
   if (route === undefined) {
     return id;
@@ -361,7 +370,12 @@ export function parseHfLocation(
   } else if (SINGULAR_PREFIXES.includes(first)) {
     throw invalid(input, `the type prefix is plural: '${first}s/'.`);
   }
-  const location = body.replace(/^\/+|\/+$/g, "");
+  // An empty segment after `hf://` or the type: read past, it would let
+  // `hf:///datasets/org/repo` name the model `datasets/org`.
+  if (body.startsWith("/")) {
+    throw invalid(input, "an empty segment comes before <namespace>/<name>.");
+  }
+  const location = body.replace(/\/+$/, "");
   if (location === "") {
     throw invalid(input, `no <namespace>/<name> follows; expected ${GRAMMAR}.`);
   }
