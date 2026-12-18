@@ -13,15 +13,25 @@ import { expect, test } from "@playwright/test";
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const CHUNK = Array.from({ length: 100 }, (_, i) => i);
 
-/** Listen on a free port of 127.0.0.1; the server's origin. */
-async function listen(server) {
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
 let seen = [];
 let servers = [];
 let endpoint;
+
+/**
+ * Listen on a free port of 127.0.0.1; the server's origin. A failed bind
+ * rejects, and a bound server is recorded at once, for afterAll to close.
+ */
+async function listen(server) {
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  servers.push(server);
+  return `http://127.0.0.1:${server.address().port}`;
+}
 
 test.beforeAll(async () => {
   // As the CDN answers: any origin, any header in a preflight.
@@ -82,7 +92,6 @@ test.beforeAll(async () => {
       .end();
   });
   endpoint = await listen(hub);
-  servers = [hub, cdn];
 });
 
 test.afterAll(() => {
