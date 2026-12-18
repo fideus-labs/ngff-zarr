@@ -150,6 +150,16 @@ function isRetriable(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+/**
+ * Whether the resolver's answer to one read of a file is the answer to every
+ * read of it, whatever its method or range: a 429 or 5xx to wait out, a
+ * refusal (401, 403) or a missing file (404). Not a 416, which is about the
+ * range asked for.
+ */
+function answersEveryRead(status: number): boolean {
+  return isRetriable(status) || [401, 403, 404].includes(status);
+}
+
 function invalid(input: string, reason: string): Error {
   return new Error(`Invalid Hugging Face location '${input}': ${reason}`);
 }
@@ -182,6 +192,17 @@ function endpointOf(endpoint: string | undefined): {
   };
 }
 
+/** Whether `url` is on the endpoint's host, below its path prefix. */
+function isBelowEndpoint(
+  url: URL,
+  endpoint: { host: string; prefix: string },
+): boolean {
+  return (
+    url.host === endpoint.host &&
+    `${url.pathname}/`.startsWith(`${endpoint.prefix}/`)
+  );
+}
+
 /** `input` as a URL of the Hub, or `undefined` when it is not one. */
 function hubUrl(input: string, endpoint: string | undefined): URL | undefined {
   if (!/^https?:\/\//i.test(input)) {
@@ -193,14 +214,16 @@ function hubUrl(input: string, endpoint: string | undefined): URL | undefined {
   } catch {
     return undefined;
   }
-  const hosts = [new URL(DEFAULT_ENDPOINT).host, endpointOf(endpoint).host];
-  return hosts.includes(url.host) ? url : undefined;
+  // An endpoint below a path prefix shares its host with whatever else it
+  // serves: only the URLs below the prefix are the Hub's.
+  const below = isBelowEndpoint(url, endpointOf(endpoint));
+  return below || url.host === new URL(DEFAULT_ENDPOINT).host ? url : undefined;
 }
 
 /**
  * Whether `input` names a location on the Hugging Face Hub: an `hf://` URI,
- * or an `http(s)` URL whose host is `huggingface.co` or that of
- * `options.endpoint`. {@link parseHfLocation} may still refuse it.
+ * or an `http(s)` URL on `huggingface.co` or below `options.endpoint`.
+ * {@link parseHfLocation} may still refuse it.
  *
  * @throws when `input` is an http(s) URL and `options.endpoint` is not one.
  */
@@ -237,14 +260,10 @@ function uriBodyOfUrl(
   url: URL,
   endpoint: string | undefined,
 ): string {
-  const { host, prefix } = endpointOf(endpoint);
+  const hub = endpointOf(endpoint);
   let { pathname } = url;
-  if (
-    prefix !== "" &&
-    url.host === host &&
-    (pathname === prefix || pathname.startsWith(`${prefix}/`))
-  ) {
-    pathname = pathname.slice(prefix.length);
+  if (isBelowEndpoint(url, hub)) {
+    pathname = pathname.slice(hub.prefix.length);
   }
   let segments = pathname.split("/").filter((segment) => segment !== "");
   let type = "";
@@ -311,7 +330,7 @@ function checkedPath(input: string, path: string): string {
  * is one segment (`feature%2Ffoo` for a name with a `/`), or a special ref
  * such as `refs/pr/3`. Of a URL, the repository or bucket page and the
  * `resolve`, `tree`, `blob`, `raw` and `blame` routes are read, on
- * `huggingface.co` or the host of `options.endpoint`; its query and fragment
+ * `huggingface.co` or below `options.endpoint`; its query and fragment
  * are dropped. Anything else throws.
  *
  * @see https://huggingface.co/docs/huggingface_hub/en/package_reference/hf_uris
@@ -727,9 +746,10 @@ export async function createHfStore(
    * The resolve URLs a request is at the resolver for. Each settles to what
    * those waiting do next: look again (`true`) once a signed URL is
    * remembered or the request threw; ask the resolver themselves (`false`)
-   * when the file has none; or, when it answered 429 or 5xx, take a
-   * body-less copy of that answer to wait out as their own, rather than ask
-   * a resolver that is failing.
+   * when the file has none; or, when its answer holds for every read (see
+   * `answersEveryRead`), take a body-less copy of it as their own: a 429 or
+   * 5xx to wait out rather than ask a failing resolver, a refusal to throw,
+   * a missing file to read as missing.
    */
   const resolving = new Map<string, Promise<boolean | Exchange>>();
 
@@ -847,7 +867,7 @@ export async function createHfStore(
       try {
         const { response, signed } = await viaResolver();
         const exchanged = { response, fromHub: fromHub(response, key) };
-        next = isRetriable(response.status)
+        next = answersEveryRead(response.status)
           ? {
               response: new Response(null, {
                 status: response.status,

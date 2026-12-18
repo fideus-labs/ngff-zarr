@@ -936,7 +936,7 @@ The `hf` option of `fromOmeZarr`, and of `HCSPlate` and `HCSWell`, takes:
 | `token` | none | An access token, or a function that returns one, for a private or gated repository |
 | `revision` | `"main"` | The branch, tag or commit to read; overrides the one in the location |
 | `pinRevision` | `true` | Resolve a branch or tag to its commit once, and read every file at that commit; when the Hub cannot answer, warn and read unpinned |
-| `endpoint` | `https://huggingface.co` | The Hub to read from, an `http(s)` URL, for a mirror or a private Hub; its URLs are then Hugging Face locations too |
+| `endpoint` | `https://huggingface.co` | The Hub to read from, an `http(s)` URL, for a mirror or a private Hub; URLs below it are then Hugging Face locations too |
 | `maxRetries` | `3` | How often a request answered with 429 or 5xx is sent again |
 | `maxSignedUrls` | `10000` | How many files are remembered with their signed download URL, or as served by the Hub without one |
 | `onRateLimit` | none | Called with `{ resetSeconds, attempt }` before each wait for a rate limit to reset |

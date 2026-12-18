@@ -420,6 +420,35 @@ test("an invalid location is refused before any request", async () => {
   assertEquals(hub.calls, []);
 });
 
+test("a URL beside the endpoint's path prefix is read as any other URL", async () => {
+  const hub = new FakeHub();
+  const hf = {
+    fetch: hub.fetch,
+    token: "hf_secret",
+    endpoint: "http://localhost:8080/hf",
+  };
+  const location = "http://localhost:8080/other-app/data.ome.zarr";
+  const sent: Request[] = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push(new Request(input, init));
+    return Promise.resolve(new Response(null, { status: 404 }));
+  });
+  try {
+    for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+      await assertRejects(() => read(location, { hf }));
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  // A plain FetchStore read it, without the token; the Hub saw nothing.
+  assertEquals(hub.calls, []);
+  assert(sent.length > 0);
+  for (const request of sent) {
+    assert(request.url.startsWith(`${location}/`), request.url);
+    assertEquals(request.headers.get("Authorization"), null);
+  }
+});
+
 test("a path below a Hub location is read through one store", async () => {
   const hub = hubWith(await imageStore(false), "/images/a.ome.zarr");
   const hf = { fetch: hub.fetch, token: "hf_secret" };
@@ -618,6 +647,51 @@ test("a plate on the Hub is read through one store", async () => {
   const reopened = await refused.getWell("A", "1");
   assert((await reopened!.getImage(0)) !== null);
   assertEquals(hub.sent("api").length, 1);
+});
+
+test("a plate or well that cannot be opened on the Hub throws, not reads as missing", async () => {
+  const hub = new FakeHub();
+  const metadata = {
+    columns: [{ name: "1" }],
+    rows: [{ name: "A" }],
+    wells: [{ path: "A/1", rowIndex: 0, columnIndex: 0 }],
+    version: "0.5",
+  };
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const [store, hf, message] of [
+      [
+        "hf://dataset/org/repo",
+        { fetch: hub.fetch },
+        "Invalid Hugging Face location 'hf://dataset/org/repo'",
+      ],
+      [
+        "hf://datasets/org/repo",
+        { fetch: hub.fetch, maxRetries: -1 },
+        "HfStoreOptions.maxRetries must be a whole number",
+      ],
+      [
+        "hf://datasets/org/repo",
+        { fetch: hub.fetch, endpoint: "hub.example.com" },
+        "Invalid Hugging Face endpoint 'hub.example.com'",
+      ],
+    ] as const) {
+      const plate = new HCSPlate({ store, metadata, hf });
+      await assertRejects(() => plate.getWell("A", "1"), Error, message);
+      const well = new HCSWell({
+        store,
+        wellPath: "A/1",
+        plateMetadata: metadata.wells[0],
+        wellGroupMetadata: { images: [{ path: "0" }], version: "0.5" },
+        hf,
+      });
+      await assertRejects(() => well.getImage(0), Error, message);
+    }
+    assertEquals(logged.mock.calls, []);
+  } finally {
+    logged.mockRestore();
+  }
+  assertEquals(hub.calls, []);
 });
 
 test("Hugging Face locations are read-only", async () => {

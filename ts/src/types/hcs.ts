@@ -414,6 +414,9 @@ export class HCSPlate {
       return cached;
     }
 
+    // A store that cannot be opened, such as a Hugging Face location or
+    // options that are invalid, is not a well that is missing.
+    const store = await this.readStore();
     // Load the well; with validation it is checked against the acquisitions
     // of this plate where it is first loaded, and the plate's own rules are
     // left to the check of the plate. A ValidationError propagates to the
@@ -421,7 +424,7 @@ export class HCSPlate {
     let well: HCSWell;
     try {
       well = await HCSWell.fromStore(
-        await this.readStore(),
+        store,
         wellPath,
         wellMeta,
         this.imageCacheSize,

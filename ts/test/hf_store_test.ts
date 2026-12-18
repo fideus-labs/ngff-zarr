@@ -305,6 +305,15 @@ test("parseHfLocation reads URLs of a configured endpoint", () => {
     Error,
     "Invalid Hugging Face location",
   );
+  // Nor is a URL beside the endpoint's path prefix, on its host.
+  assertThrows(
+    () =>
+      parseHfLocation("http://localhost:8080/datasets/a/b/tree/main/x.zarr", {
+        endpoint: "http://localhost:8080/hf",
+      }),
+    Error,
+    "or a URL of the Hub",
+  );
 });
 
 test("parseHfLocation refuses what is not a location", () => {
@@ -439,6 +448,17 @@ test("isHfLocation detects hf:// URIs and URLs of the Hub", () => {
     }),
   );
   assertFalse(isHfLocation("https://hub.example.com/org/repo"));
+  // An endpoint below a path prefix claims only the URLs below it: its host
+  // may serve other things beside it.
+  const endpoint = "http://localhost:8080/hf/";
+  assert(isHfLocation("http://localhost:8080/hf/org/repo", { endpoint }));
+  assert(isHfLocation("http://localhost:8080/hf", { endpoint }));
+  assert(isHfLocation("https://huggingface.co/org/repo", { endpoint }));
+  assertFalse(
+    isHfLocation("http://localhost:8080/other-app/data.ome.zarr", { endpoint }),
+  );
+  assertFalse(isHfLocation("http://localhost:8080/hfx/org/repo", { endpoint }));
+  assertFalse(isHfLocation("http://localhost:8080/", { endpoint }));
   assertFalse(isHfLocation("https://example.com/data.ome.zarr"));
   assertFalse(isHfLocation("https://huggingface.co.evil.com/org/repo"));
   assertFalse(isHfLocation("huggingface.co/org/repo"));
@@ -1154,6 +1174,83 @@ test("reads waiting for a resolver call that is refused 429 or 5xx wait it out t
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("reads waiting for a resolver call that is refused or finds no file take its answer", async () => {
+  for (const [status, code] of [
+    [404, "EntryNotFound"],
+    [401, "GatedRepo"],
+    [403, undefined],
+    [404, "RevisionNotFound"],
+  ] as const) {
+    const hub = hubWithChunk();
+    const store = await open(hub);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    hub.intercept = async (call) => {
+      if (call.kind !== "resolver") return undefined;
+      await gate;
+      return hubResponse(status, {
+        url: call.url,
+        headers: code === undefined ? {} : { "X-Error-Code": code },
+        body: "refused",
+      });
+    };
+
+    // A HEAD and three range reads of one file, asked for at once.
+    const reads = [
+      settled(store.getRange("/c/0", { suffixLength: 20 })),
+      ...[0, 20, 40].map((offset) =>
+        settled(store.getRange("/c/0", { offset, length: 20 })),
+      ),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    const outcomes = await Promise.all(reads);
+    const label = `${status} ${code}`;
+    assertEquals(hub.sent("resolver").length, 1, label);
+    for (const outcome of outcomes) {
+      if (code === "EntryNotFound") {
+        assertEquals(outcome, undefined, label);
+      } else {
+        assertInstanceOf(outcome, HfHubError, label);
+        assertEquals(outcome.status, status, label);
+      }
+    }
+  }
+});
+
+test("reads waiting for a resolver call answered 416 read their own range", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let first = true;
+  hub.intercept = async (call) => {
+    if (call.kind !== "resolver" || !first) return undefined;
+    first = false;
+    await gate;
+    // A range past the end of the file, as the CDN answers it.
+    return hubResponse(416, {
+      url: `${CDN}/xet/c/0?Signature=x`,
+      redirected: true,
+    });
+  };
+
+  // A 416 is about the range asked for: the other ranges are still read.
+  const reads = [0, 20, 40].map((offset) =>
+    settled(store.getRange("/c/0", { offset, length: 20 })),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  release();
+  const [refused, ...read] = await Promise.all(reads);
+  assertInstanceOf(refused, HfHubError);
+  assertEquals(refused.status, 416);
+  assertEquals(read, [CHUNK.slice(20, 40), CHUNK.slice(40, 60)]);
 });
 
 test("maxSignedUrls: 0 remembers no signed URL", async () => {
