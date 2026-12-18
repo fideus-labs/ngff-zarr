@@ -936,11 +936,11 @@ The `hf` option of `fromOmeZarr`, and of `HCSPlate` and `HCSWell`, takes:
 | `token` | none | An access token, or a function that returns one, for a private or gated repository |
 | `revision` | `"main"` | The branch, tag or commit to read; overrides the one in the location |
 | `pinRevision` | `true` | Resolve a branch or tag to its commit once, and read every file at that commit; when the Hub cannot answer, warn and read unpinned |
-| `endpoint` | `https://huggingface.co` | The Hub to read from, for a mirror or a private Hub; its URLs are then Hugging Face locations too |
+| `endpoint` | `https://huggingface.co` | The Hub to read from, an `http(s)` URL, for a mirror or a private Hub; its URLs are then Hugging Face locations too |
 | `maxRetries` | `3` | How often a request answered with 429 or 5xx is sent again |
-| `maxSignedUrls` | `10000` | How many signed download URLs are remembered |
+| `maxSignedUrls` | `10000` | How many files are remembered with their signed download URL, or as served by the Hub without one |
 | `onRateLimit` | none | Called with `{ resetSeconds, attempt }` before each wait for a rate limit to reset |
-| `fetch` | global `fetch` | The `fetch` to send requests with |
+| `fetch` | global `fetch` | The `fetch` to send requests with; it must drop `Authorization` on a redirect to another origin (see [Tokens](#tokens)) |
 
 `createHfStore()` takes the same options and returns the store itself: a
 zarrita `FetchStore` to pass to `fromOmeZarr` or to zarrita, with the commit
@@ -963,7 +963,11 @@ const multiscales = await fromOmeZarr(store);
 A public repository needs no token. For a private or gated one, pass a token
 that may read it as `hf.token`. The token is sent to the Hub alone: the Hub
 answers most reads with a redirect to a signed URL on its CDN, and no request
-to the CDN carries the token. Cookies are never sent. A store reads only the
+to the CDN carries the token. The store sends the CDN no token itself, but the
+first read of a file is redirected there by `fetch`, which must drop the
+token on the way, as the Fetch standard asks. Browsers do (Chrome, Firefox
+111 and Safari 16.1 or later), and so does the `fetch` of Node.js; a `fetch`
+passed as `hf.fetch` must too. Cookies are never sent. A store reads only the
 files below its location: a path in its metadata that would lead elsewhere on
 the Hub (such as an encoded `%2e%2e`) throws, and is not sent.
 

@@ -400,6 +400,23 @@ test("an invalid location is refused before any request", async () => {
       );
     }
   }
+  // An endpoint that is not an http(s) URL, also for a store elsewhere.
+  vi.stubGlobal("fetch", hub.fetch);
+  try {
+    for (const read of [fromOmeZarr, fromOmeZarrBrowser]) {
+      for (const endpoint of ["hub.example.com", "localhost:8080"]) {
+        for (const store of ["hf://org/repo", "https://example.com/a.zarr"]) {
+          await assertRejects(
+            () => read(store, { hf: { ...hf, endpoint } }),
+            Error,
+            `Invalid Hugging Face endpoint '${endpoint}'`,
+          );
+        }
+      }
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
   assertEquals(hub.calls, []);
 });
 

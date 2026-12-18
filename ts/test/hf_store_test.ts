@@ -5,6 +5,9 @@
  * handler of `createHfStore` against a stand-in for the Hub and its CDN
  * (`_hf_hub.ts`). Reads through `fromOmeZarr` are in hf_read_test.ts.
  */
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { test, vi } from "vite-plus/test";
 import {
   assert,
@@ -400,6 +403,30 @@ test("parseHfLocation refuses what is not a location", () => {
   }
 });
 
+test("an endpoint that is not an http(s) URL is refused before any request", async () => {
+  const hub = hubWithChunk();
+  // Not a URL, and a URL of the scheme `localhost:`.
+  for (const endpoint of ["hub.example.com", "localhost:8080", "ftp://hub"]) {
+    const message = `Invalid Hugging Face endpoint '${endpoint}': expected an http(s) URL.`;
+    assertThrows(
+      () => isHfLocation("https://example.com/a.zarr", { endpoint }),
+      Error,
+      message,
+    );
+    assertThrows(
+      () => parseHfLocation(`${ENDPOINT}/org/repo`, { endpoint }),
+      Error,
+      message,
+    );
+    await assertRejects(
+      () => createHfStore("hf://org/repo", { endpoint, fetch: hub.fetch }),
+      Error,
+      message,
+    );
+  }
+  assertEquals(hub.calls, []);
+});
+
 test("isHfLocation detects hf:// URIs and URLs of the Hub", () => {
   assert(isHfLocation("hf://datasets/org/repo@main/a.zarr"));
   assert(isHfLocation("https://huggingface.co/org/repo/tree/main/a.zarr"));
@@ -718,6 +745,63 @@ test("the token is sent to the endpoint only, and no cookies anywhere", async ()
   assertEquals(asked, hub.sent("api").length + hub.sent("resolver").length);
 });
 
+/** Listen on a free port of 127.0.0.1; the server's origin. */
+async function listen(server: Server): Promise<string> {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+test("the global fetch leaves the token behind on the redirect to the CDN", async () => {
+  // The Hub and its CDN as two origins, read with Node's own `fetch`, which
+  // follows the resolver's redirect itself: the store never sees that hop.
+  const seen: [string, string, string | null][] = [];
+  const cdn = createServer((request, response) => {
+    seen.push(["cdn", request.method!, request.headers.authorization ?? null]);
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(
+      request.headers.range ?? "",
+    ) ?? [undefined, "0", String(CHUNK.length - 1)];
+    const body = CHUNK.slice(Number(start), Number(end) + 1);
+    response.writeHead(request.headers.range ? 206 : 200, {
+      "Content-Length": body.length,
+    });
+    response.end(request.method === "HEAD" ? undefined : body);
+  });
+  const cdnOrigin = await listen(cdn);
+  const hub = createServer((request, response) => {
+    seen.push(["hub", request.method!, request.headers.authorization ?? null]);
+    response.writeHead(302, {
+      Location: `${cdnOrigin}/xet/c/0?Expires=${Math.floor(Date.now() / 1000) + 3600}`,
+    });
+    response.end();
+  });
+  const endpoint = await listen(hub);
+  try {
+    const store = await createHfStore(`hf://datasets/org/repo@${COMMIT}`, {
+      endpoint,
+      token: "hf_secret",
+    });
+    assertEquals(
+      await store.getRange("/c/0", { offset: 0, length: 4 }),
+      CHUNK.slice(0, 4),
+    );
+    assertEquals(
+      await store.getRange("/c/0", { suffixLength: 4 }),
+      CHUNK.slice(96),
+    );
+    assertEquals(seen, [
+      ["hub", "GET", "Bearer hf_secret"],
+      ["cdn", "GET", null],
+      ["cdn", "HEAD", null],
+      ["cdn", "GET", null],
+    ]);
+  } finally {
+    for (const server of [hub, cdn]) {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+});
+
 test("a key that resolves outside the store is refused, not sent", async () => {
   const hub = new FakeHub({
     files: new Map([
@@ -993,6 +1077,31 @@ test("concurrent reads of a file kept in git each call the resolver once", async
   const expected = new TextEncoder().encode("{}");
   assertEquals(await Promise.all(reads), [expected, expected, expected]);
   assertEquals(hub.sent("resolver").length, 3);
+  assertEquals(hub.sent("cdn"), []);
+});
+
+test("reads of a file the Hub serves itself wait for no other read", async () => {
+  const hub = hubWithChunk();
+  const store = await open(hub);
+  // Once read, the file is known to have no signed URL to share.
+  await store.get("/zarr.json");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  hub.intercept = async (call) => {
+    if (call.kind === "resolver") await gate;
+    return undefined;
+  };
+
+  const reads = [0, 1, 2].map(() => store.get("/zarr.json"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // All three are sent at once, none waits for the headers of another.
+  assertEquals(hub.sent("resolver").length, 4);
+  release();
+  const expected = new TextEncoder().encode("{}");
+  assertEquals(await Promise.all(reads), [expected, expected, expected]);
+  assertEquals(hub.sent("resolver").length, 4);
   assertEquals(hub.sent("cdn"), []);
 });
 
@@ -1360,6 +1469,78 @@ test("a 5xx is sent again with exponential backoff", async () => {
     assertEquals(error.status, 502);
     assertStringIncludes(error.message, "after 1 retries: the Hub failed");
     assertEquals(down.sent("resolver").length, 2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a 429 or 5xx from the CDN is sent again to the CDN, not the resolver", async () => {
+  vi.useFakeTimers();
+  try {
+    const hub = hubWithChunk();
+    const store = await open(hub, { maxRetries: 1 });
+    await store.get("/c/0");
+    /** The CDN answers the next `times` requests with `status`. */
+    const cdnFails = (
+      status: number,
+      times: number,
+      headers: Record<string, string> = {},
+    ) => {
+      let seen = 0;
+      hub.calls.length = 0;
+      hub.intercept = (call) =>
+        call.kind === "cdn" && seen++ < times
+          ? hubResponse(status, { url: call.url, headers })
+          : undefined;
+    };
+
+    // Waited out, and sent again with the same signed URL.
+    for (const [status, headers, waitMs] of [
+      [503, {}, 500],
+      [429, { RateLimit: '"cdn";r=0;t=2' }, 2_000],
+    ] as const) {
+      cdnFails(status, 1, headers);
+      const read = settled(store.get("/c/0"));
+      await vi.advanceTimersByTimeAsync(waitMs);
+      assertEquals(await read, CHUNK, String(status));
+      assertEquals(
+        hub.calls.map((call) => call.kind),
+        ["cdn", "cdn"],
+        String(status),
+      );
+      assertEquals(new Set(hub.calls.map((call) => call.url)).size, 1);
+    }
+
+    // After the last retry: an error that names the resolve URL.
+    cdnFails(503, Infinity);
+    const failing = settled(store.get("/c/0"));
+    await vi.advanceTimersByTimeAsync(500);
+    const error = await failing;
+    assertInstanceOf(error, HfHubError);
+    assertEquals(error.status, 503);
+    assertEquals(error.url, `${RESOLVE}/c/0`);
+    assertFalse(error.message.includes("Signature"));
+    assertEquals(
+      hub.calls.map((call) => call.kind),
+      ["cdn", "cdn"],
+    );
+
+    // Any other refusal by the CDN is not blamed on the signed URL.
+    cdnFails(416, 1);
+    const unsatisfiable = await assertRejects(
+      () => store.getRange("/c/0", { offset: 0, length: 4 }),
+      HfHubError,
+      "answered 416",
+    );
+    assertStringIncludes(
+      unsatisfiable.message,
+      "unexpected response from the CDN",
+    );
+    assertFalse(unsatisfiable.message.includes("refused"));
+    assertEquals(
+      hub.calls.map((call) => call.kind),
+      ["cdn"],
+    );
   } finally {
     vi.useRealTimers();
   }

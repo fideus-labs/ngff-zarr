@@ -240,7 +240,9 @@ NGFF_ZARR_NETWORK_TESTS=1 pixi run test-browser
 With `HF_TOKEN` set as well, one more test reads with the token and checks
 that it is sent to the Hub alone. It reads `NGFF_ZARR_HF_PRIVATE_STORE`, the
 `hf://` URI of a private OME-Zarr store the token may read, or else a public
-store. Run them after a change to `ts/src/io/hf_store.ts`.
+store. Run them after a change to `ts/src/io/hf_store.ts`. Without the
+network, `ts/test/browser-npm/hf-token.test.js` checks, in every browser, that
+the token is not sent on to the CDN the Hub redirects to.
 
 ## 🧪 Testing
 

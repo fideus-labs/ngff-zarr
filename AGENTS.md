@@ -105,7 +105,9 @@ as well, one more reads with the token: `NGFF_ZARR_HF_PRIVATE_STORE`, the
 `hf://` URI of a private store the token may read, or else a public store. Run
 them after a change to `ts/src/io/hf_store.ts`; its unit tests
 (`ts/test/hf_store_test.ts`, `ts/test/hf_read_test.ts`) use the stand-in Hub of
-`ts/test/_hf_hub.ts` and need no network.
+`ts/test/_hf_hub.ts` and need no network, as does
+`ts/test/browser-npm/hf-token.test.js`, which checks in every browser that the
+token is not sent on to the CDN.
 
 ### Documentation (docs/)
 

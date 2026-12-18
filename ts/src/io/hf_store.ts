@@ -32,7 +32,7 @@ export interface HfLocation {
 
 /** What tells a URL of the Hub from any other. */
 export interface HfLocationOptions {
-  /** The Hub to read from (default `https://huggingface.co`). */
+  /** The Hub to read from, an http(s) URL (default `https://huggingface.co`). */
   endpoint?: string;
 }
 
@@ -53,14 +53,23 @@ export interface HfStoreOptions extends HfLocationOptions {
   pinRevision?: boolean;
   /** How often a request the Hub answers with 429 or 5xx is sent again (default 3). */
   maxRetries?: number;
-  /** How many signed CDN URLs are remembered, least recently used first out (default 10 000). */
+  /**
+   * How many files are remembered with their signed CDN URL, or as served by
+   * the Hub without one, least recently used first out (default 10 000).
+   */
   maxSignedUrls?: number;
   /**
    * Called before each wait for a rate limit to reset: `resetSeconds` as the
    * Hub reports it, `attempt` counted from 1.
    */
   onRateLimit?: (info: { resetSeconds: number; attempt: number }) => void;
-  /** The `fetch` to send requests with (default: the global one). */
+  /**
+   * The `fetch` to send requests with (default: the global one). The Hub
+   * redirects the first read of a file to its CDN, and `fetch` follows the
+   * redirect: it must drop `Authorization` when the redirect leads to
+   * another origin, as the Fetch standard asks and browsers and Node.js do,
+   * or the token reaches the CDN.
+   */
   fetch?: typeof fetch;
 }
 
@@ -145,13 +154,27 @@ function invalid(input: string, reason: string): Error {
   return new Error(`Invalid Hugging Face location '${input}': ${reason}`);
 }
 
-/** The origin of the Hub at `endpoint`, and the URL its routes are below. */
+/**
+ * The origin of the Hub at `endpoint`, and the URL its routes are below;
+ * refused unless an http(s) URL.
+ */
 function endpointOf(endpoint: string | undefined): {
   origin: string;
   host: string;
   prefix: string;
 } {
-  const url = new URL(endpoint ?? DEFAULT_ENDPOINT);
+  let url: URL | undefined;
+  try {
+    url = new URL(endpoint ?? DEFAULT_ENDPOINT);
+  } catch {
+    url = undefined;
+  }
+  // `localhost:8080` parses, as a URL of the scheme `localhost:`.
+  if (url === undefined || !["http:", "https:"].includes(url.protocol)) {
+    throw new Error(
+      `Invalid Hugging Face endpoint '${endpoint}': expected an http(s) URL.`,
+    );
+  }
   return {
     origin: url.origin,
     host: url.host,
@@ -178,6 +201,8 @@ function hubUrl(input: string, endpoint: string | undefined): URL | undefined {
  * Whether `input` names a location on the Hugging Face Hub: an `hf://` URI,
  * or an `http(s)` URL whose host is `huggingface.co` or that of
  * `options.endpoint`. {@link parseHfLocation} may still refuse it.
+ *
+ * @throws when `input` is an http(s) URL and `options.endpoint` is not one.
  */
 export function isHfLocation(
   input: unknown,
@@ -541,8 +566,11 @@ function hubError(
       "fewer requests";
   } else if (status >= 500) {
     reason = "the Hub failed";
-  } else if (!fromHub) {
+  } else if (!fromHub && (status === 401 || status === 403)) {
     reason = "the signed download URL was refused";
+  } else if (!fromHub) {
+    // Such as a 416 for a range past the end of a truncated file.
+    reason = "unexpected response from the CDN";
   } else if (status === 401) {
     reason =
       "gated or private, or it does not exist: pass a token that may read " +
@@ -685,8 +713,14 @@ export async function createHfStore(
     }
   }
 
-  /** Signed CDN URLs by resolve URL, the least recently used first. */
-  const signedUrls = new Map<string, { url: string; expiresAt: number }>();
+  /**
+   * Signed CDN URLs by resolve URL, the least recently used first; `null` for
+   * a file the Hub serves itself, which has none to wait for.
+   */
+  const signedUrls = new Map<
+    string,
+    { url: string | null; expiresAt: number }
+  >();
   /** A response, and whether the Hub (not its CDN) sent it. */
   type Exchange = { response: Response; fromHub: boolean };
   /**
@@ -699,7 +733,8 @@ export async function createHfStore(
    */
   const resolving = new Map<string, Promise<boolean | Exchange>>();
 
-  const signedUrlOf = (key: string): string | undefined => {
+  /** The remembered signed URL of `key`, `null` for none, or `undefined`. */
+  const signedUrlOf = (key: string): string | null | undefined => {
     const entry = signedUrls.get(key);
     if (entry === undefined) {
       return undefined;
@@ -712,29 +747,35 @@ export async function createHfStore(
     return entry.url;
   };
 
-  /** Remember the signed URL `response` was redirected to, if it was. */
+  /**
+   * Remember the signed URL `response` was redirected to, or that the Hub
+   * served the file itself; whether it was a signed URL.
+   */
   const remember = (key: string, response: Response): boolean => {
-    if (!response.redirected || !response.ok || response.url === "") {
+    if (!response.ok || maxSignedUrls < 1) {
       return false;
     }
-    const url = new URL(response.url);
-    if (url.origin === endpoint.origin) {
-      return false;
-    }
-    const expires = Number(url.searchParams.get("Expires"));
-    const expiresAt =
-      expires > 0
-        ? expires * 1000 - EXPIRY_MARGIN_MS
-        : Date.now() + DEFAULT_TTL_MS;
-    if (expiresAt <= Date.now() || maxSignedUrls < 1) {
-      return false;
+    let url: string | null = null;
+    let expiresAt = Date.now() + DEFAULT_TTL_MS;
+    if (response.redirected && response.url !== "") {
+      const target = new URL(response.url);
+      if (target.origin !== endpoint.origin) {
+        url = response.url;
+        const expires = Number(target.searchParams.get("Expires"));
+        if (expires > 0) {
+          expiresAt = expires * 1000 - EXPIRY_MARGIN_MS;
+        }
+        if (expiresAt <= Date.now()) {
+          return false;
+        }
+      }
     }
     signedUrls.delete(key);
-    signedUrls.set(key, { url: response.url, expiresAt });
+    signedUrls.set(key, { url, expiresAt });
     if (signedUrls.size > maxSignedUrls) {
       signedUrls.delete(signedUrls.keys().next().value!);
     }
-    return true;
+    return url !== null;
   };
 
   /**
@@ -758,9 +799,18 @@ export async function createHfStore(
       const response = await send(key, init);
       return { response, signed: remember(key, response) };
     };
+    /** One exchange with the resolver, waiting for no other read's. */
+    const alone = async (): Promise<Exchange> => {
+      const { response } = await viaResolver();
+      return { response, fromHub: fromHub(response, key) };
+    };
     let refused = false;
     for (;;) {
       const signedUrl = signedUrlOf(key);
+      if (signedUrl === null) {
+        // The Hub serves the file itself: there is no signed URL to wait for.
+        return await alone();
+      }
       if (signedUrl !== undefined) {
         const response = await send(signedUrl, init);
         if (response.status !== 403 || refused) {
@@ -784,8 +834,7 @@ export async function createHfStore(
         if (next !== false) {
           return next;
         }
-        const { response } = await viaResolver();
-        return { response, fromHub: fromHub(response, key) };
+        return await alone();
       }
       let settle!: (next: boolean | Exchange) => void;
       resolving.set(
