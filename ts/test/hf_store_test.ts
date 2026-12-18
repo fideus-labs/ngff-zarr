@@ -602,6 +602,10 @@ test("the revision and the path are percent-encoded segment by segment", async (
     `${ENDPOINT}/org/repo/resolve/refs%2Fpr%2F7/my%20images/a%20b.zarr`,
   );
   assertEquals(await store.get("/c/0"), CHUNK);
+  // Again, with the signed URL the first read got.
+  assertEquals(await store.get("/c/0"), CHUNK);
+  assertEquals(hub.sent("resolver").length, 1);
+  assertEquals(hub.sent("cdn").length, 1);
 
   // The option overrides the revision of the location, and is encoded whole
   // for the revision API too.
@@ -805,7 +809,13 @@ test("the token is sent to the endpoint only, and no cookies anywhere", async ()
 
 /** Listen on a free port of 127.0.0.1; the server's origin. */
 async function listen(server: Server): Promise<string> {
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
@@ -824,7 +834,7 @@ test("the global fetch leaves the token behind on the redirect to the CDN", asyn
     });
     response.end(request.method === "HEAD" ? undefined : body);
   });
-  const cdnOrigin = await listen(cdn);
+  let cdnOrigin = "";
   const hub = createServer((request, response) => {
     seen.push(["hub", request.method!, request.headers.authorization ?? null]);
     response.writeHead(302, {
@@ -832,8 +842,9 @@ test("the global fetch leaves the token behind on the redirect to the CDN", asyn
     });
     response.end();
   });
-  const endpoint = await listen(hub);
   try {
+    cdnOrigin = await listen(cdn);
+    const endpoint = await listen(hub);
     const store = await createHfStore(`hf://datasets/org/repo@${COMMIT}`, {
       endpoint,
       token: "hf_secret",
@@ -1258,6 +1269,44 @@ test("reads waiting for a resolver call that is refused or finds no file take it
       }
     }
   }
+});
+
+test("a read waiting for a refusal made with an older token asks with its own", async () => {
+  const hub = hubWithChunk();
+  let token = "hf_old";
+  const store = await open(hub, { token: () => token });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  hub.intercept = async (call) => {
+    if (call.kind !== "resolver" || call.authorization !== "Bearer hf_old") {
+      return undefined;
+    }
+    await gate;
+    return hubResponse(401, {
+      url: call.url,
+      headers: { "X-Error-Code": "GatedRepo" },
+      body: "refused",
+    });
+  };
+
+  const old = settled(store.getRange("/c/0", { offset: 0, length: 20 }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // The token is refreshed while the first read is at the resolver.
+  token = "hf_new";
+  const fresh = settled(store.getRange("/c/0", { offset: 20, length: 20 }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  release();
+
+  const refusal = await old;
+  assertInstanceOf(refusal, HfHubError);
+  assertEquals(refusal.status, 401);
+  assertEquals(await fresh, CHUNK.slice(20, 40));
+  assertEquals(
+    hub.sent("resolver").map((call) => call.authorization),
+    ["Bearer hf_old", "Bearer hf_new"],
+  );
 });
 
 test("reads waiting for a resolver call answered 416 read their own range", async () => {

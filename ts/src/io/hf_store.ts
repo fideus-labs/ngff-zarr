@@ -770,7 +770,8 @@ export async function createHfStore(
    * when the file has none; or, when its answer holds for every read (see
    * `answersEveryRead`), take a body-less copy of it as their own: a 429 or
    * 5xx to wait out rather than ask a failing resolver, a refusal to throw,
-   * a missing file to read as missing.
+   * a missing file to read as missing. A token function may have given a new
+   * token since the refused request, so its 401 and 403 are not shared.
    */
   const resolving = new Map<string, Promise<boolean | Exchange>>();
 
@@ -845,6 +846,11 @@ export async function createHfStore(
       const { response } = await viaResolver();
       return { response, fromHub: fromHub(response, key) };
     };
+    /** A refusal by the Hub that a later token, not this one, may lift. */
+    const refusedToken = (next: Exchange) =>
+      next.fromHub &&
+      typeof options.token === "function" &&
+      (next.response.status === 401 || next.response.status === 403);
     let refused = false;
     for (;;) {
       const signedUrl = signedUrlOf(key);
@@ -872,10 +878,10 @@ export async function createHfStore(
         if (next === true) {
           continue;
         }
-        if (next !== false) {
-          return next;
+        if (next === false || refusedToken(next)) {
+          return await alone();
         }
-        return await alone();
+        return next;
       }
       let settle!: (next: boolean | Exchange) => void;
       resolving.set(

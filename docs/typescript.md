@@ -984,13 +984,15 @@ that is read through the Hub.
 
 The Hub [limits the requests] a client makes in a five-minute window, with a
 higher limit for requests that carry a token. Reading a file takes one request
-to the Hub, which answers with a signed CDN URL that stays valid for about an
-hour. The store remembers it, so further reads of the same file, like the index
-and the other chunks of a shard, go to the CDN and do not count.
+to the Hub. For a file stored with Xet or LFS, such as a chunk or a shard, the
+Hub answers with a signed CDN URL that stays valid for about an hour. The store
+remembers it, so further reads of the same file, like the index and the other
+chunks of a shard, go to the CDN and do not count. A small file kept in git,
+such as `zarr.json`, has no signed URL: each read of it is a request to the Hub.
 
-- **Shard the store.** A read costs one request to the Hub per file: per shard
-  of a sharded store, per chunk of one that is not. Write stores for the Hub
-  with `chunksPerShard` (`chunks_per_shard` in Python).
+- **Shard the store.** A read costs one request to the Hub per chunk file: per
+  shard of a sharded store, per chunk of one that is not. Write stores for the
+  Hub with `chunksPerShard` (`chunks_per_shard` in Python).
 - **Pin a commit.** With `@<commit>` in the location, the read is reproducible
   and the request that resolves the branch is saved. Without it, a branch or
   tag is resolved once when the store opens, so a push during a read cannot mix

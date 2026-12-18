@@ -204,7 +204,7 @@ export class FakeHub {
     return serve(
       bytes,
       call,
-      `${CDN}/xet${key}?${expires}Signature=${signature}`,
+      `${CDN}/xet${segments.map((s) => `/${encodeURIComponent(s)}`).join("")}?${expires}Signature=${signature}`,
       true,
     );
   }
@@ -217,7 +217,9 @@ export class FakeHub {
     ) {
       return hubResponse(403, { url: url.href });
     }
-    const bytes = this.files.get(url.pathname.slice("/xet".length));
+    const bytes = this.files.get(
+      decodeURIComponent(url.pathname.slice("/xet".length)),
+    );
     return bytes === undefined
       ? hubResponse(404, {
           url: url.href,
