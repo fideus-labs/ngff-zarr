@@ -1,6 +1,6 @@
 {
   "name": "@fideus-labs/ngff-zarr",
-  "version": "0.44.0",
+  "version": "0.44.1",
   "description": "TypeScript implementation of ngff-zarr for reading and writing OME-Zarr files",
   "keywords": [
     "imaging",
