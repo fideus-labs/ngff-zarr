@@ -1,3 +1,10 @@
+## py-v0.55.1 (2026-12-21)
+
+### 🐛 Bug Fixes
+
+- **py**: answer empty and out-of-range selections without JavaScript ([bdc5af3](https://github.com/fideus-labs/ngff-zarr/commit/bdc5af348dbea8a110779e8667ddbc6339654af5))
+- **py**: read OME-Zarr 0.6 image dims back as a tuple ([dce7e1c](https://github.com/fideus-labs/ngff-zarr/commit/dce7e1cc551a9bda28b31f302735723d8402bbc1))
+
 ## py-v0.55.0 (2026-12-14)
 
 ### ✨ Features
