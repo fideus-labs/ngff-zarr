@@ -46,6 +46,11 @@
   failing CI until the pull request is quiet and green, woken by pull request events where
   GitHub offers them and hourly where not. A `steward-in-progress` label marks the pull
   request from its opening until the history is rewritten.
+- 🗺️ **Change summaries** -- each pull request gets a summary for its reviewers: what changed
+  and why, a diagram of how the flow changes, a code tour, and a verification table whose
+  statuses come from collected evidence, for the two commits it names. Published as a pull
+  request artifact with a section in the description, and kept with the branch as it moves
+  ([docs/pr-summary.md](docs/pr-summary.md)).
 - 🧹 **Logical commit history** -- the per-stage checkpoints are rewritten into logically
   related commits with meaningful messages, without changing the code.
 - 🧱 **Reusable components** -- each stage is a Fabro subgraph you can import into your own
@@ -89,7 +94,8 @@ Each stage is a Fabro subgraph in `components/` that can be imported into your o
 | `review-loop.fabro` | The three reviews above as one stage: Codex, Claude, CodeRabbit, then a script compares the branch diff with the one the pass began with; while a pass changed it, the three review the changed code again, five passes at most, and each pass's records are kept (`.fidfab/reviews-<n>/`). It imports the three components, so `scripts/sync-components.sh` puts it beside the workflow graph: `import="review-loop.fabro"` |
 | `security-review.fabro` | opus security review of the changes, then verify and address |
 | `personal-data-audit.fabro` | Codex decides whether the changes touch potentially personal data; if so runs the [Cloudflare security-audit skill](https://github.com/cloudflare/security-audit-skill) and opus addresses the findings |
-| `commit-and-pr.fabro` | Descriptive commit, `gh pr create --fill`, then title and body rewritten from the diff |
+| `commit-and-pr.fabro` | Descriptive commit, `gh pr create --fill`, the review records published as a [pull request artifact](docs/workflows.md#the-review-records), then title and body rewritten from the diff |
+| `pr-summary.fabro` | The [change summary](docs/pr-summary.md) of the pull request: a script collects the facts of the diff, the checks and the run's records, opus explains them as JSON tied to those facts, a script checks that against its schema and the facts (twice refused, the facts alone are used), renders HTML and Markdown and publishes the artifact `change-summary` and a section of the description. Imported twice: once the pull request exists, and after the history rewrite. Never fails the run; `-I pr_summary=false` turns it off |
 | `pr-steward.fabro` | Labels the pull request `steward-in-progress`, then an hourly loop: review threads (human-screened, replies approved before they are posted, and the commits the steward holds back before they are pushed; a stage that fails before its hold pushes them all the same, see [what the hold does not do](docs/workflows.md#review-comments-are-untrusted); unless `steward_gate=false`, or for threads that are wholly those of reviewers named in `steward_auto`), conflicts, CI; exits when all clear |
 | `logical-commits.fabro` | After the steward, if it ended green and quiet: opus rewrites the branch into logically related commits with meaningful messages, leaving the code unchanged, and force-pushes the pull request branch. Rewritten or not, the `steward-in-progress` label then comes off |
 | `plan-with-files.fabro` | planning-with-files draft, human approve/revise loop |
@@ -126,12 +132,14 @@ reached the same way, reviews in place of Codex when Codex is down.
    per finding. The Codex, Claude and CodeRabbit reviews are a loop: while the findings of
    a pass changed the code they review it again, five passes at most.
 4. **Ship** -- opus writes the commit, opens the PR with `gh pr create --fill`, then rewrites
-   the title and body from the actual diff and task context.
+   the title and body from the actual diff and task context. The change summary for the
+   reviewers is collected, explained, checked and published on the pull request.
 5. **Steward** -- a loop (opus) addresses review threads, rebases on conflicts, fixes failing
    CI, then waits for the next pull request event, three hours at most (an hour where GitHub's
    event streams are not available), and repeats until the PR is quiet and green.
 6. **Tidy** -- opus rewrites the branch's commits into logically related ones, without
-   changing the code, and force-pushes the pull request branch.
+   changing the code, and force-pushes the pull request branch. The change summary is then
+   bound to the new head, or written anew where the steward changed the code.
 
 The models, effort levels, and tools for each step are declared in the DOT graphs under
 `.fabro/workflows/` and the components under `components/`; the prompts are plain Markdown
@@ -219,7 +227,8 @@ docker/
   build.sh               local build with optional baked-in target repository
   config/                Claude Code and Codex settings baked into the image
   rootfs/usr/local/bin/  fidfab-* helpers used by the workflows
-  rootfs/usr/local/lib/fidfab/  jq library: quote.jq renders untrusted text inert, checks.jq counts a PR's failed and pending checks
+  rootfs/usr/local/lib/fidfab/  jq library: quote.jq renders untrusted text inert, checks.jq counts a PR's failed and pending checks;
+                         pr_summary.py and its schema, which fidfab-pr-summary runs
   litellm/config.yaml    LiteLLM proxy model list (Gemini on Vertex AI)
 scripts/
   setup.sh               host setup (Fabro, git author, LiteLLM provider, Brave, agents, environment, doctor, GitHub App)
@@ -234,6 +243,8 @@ docs/
   vertex-ai-litellm.md   Google Cloud project, service account, monitoring, and proxy setup
   github-token.md        GitHub App or scoped token for Fabro runs
   vscode.md              dev container, attaching to a running sandbox
+  pr-summary.md          the change summary of a pull request: formats, evidence producers, freshness, failure
+  examples/pr-summary/   a change summary of one of fidfab's pull requests, and a producer to copy
   testing.md             every test and what it checks
   limitations.md         known limitations
   graphs/                rendered workflow graphs
@@ -248,7 +259,8 @@ docs/
 | `scripts/litellm-proxy.sh <command>` | `init`, `start`, `stop`, `status` or `test` the local LiteLLM proxy for Vertex AI |
 | `docker/build.sh [--nvidia\|--cpu] [REPO BRANCH]` | Build the sandbox image for the host's NVIDIA GPU or for the CPU (by default, whichever the host has), optionally with a baked-in clone and warm caches |
 | `tests/test-image.sh` | Run the image tests in `docker run`, passing credentials through |
-| `tests/validate-workflows.sh` | `fabro validate` on every workflow, and the offline order, review loop, history, Fabro pin and `workflow.toml` drift checks |
+| `tests/validate-workflows.sh` | `fabro validate` on every workflow, and the offline order, review loop, history, Fabro pin, `workflow.toml` drift and change summary checks |
+| `docker/rootfs/usr/local/bin/fidfab-pr-summary --dir DIR dry-run` | Render the [change summary](docs/pr-summary.md#a-dry-run) of the checked-out branch into `DIR`, with no model and nothing published |
 | `scripts/sync-components.sh` | Vendor `components/` into the workflow directories, the review loop beside each graph (`--check` compares the copies) |
 | `scripts/render-graphs.sh` | Re-render `docs/graphs/*.svg` |
 | `scripts/fabro-version.sh install\|bump\|propose` | The Fabro release CI validates the workflows with, pinned in `.github/fabro-version`: install it, move the pin to the newest release, open a pull request for the move ([docs/testing.md](docs/testing.md#the-fabro-release-ci-uses)) |
@@ -261,6 +273,8 @@ See [`docs/testing.md`](docs/testing.md) for every test and what it checks, and
 - [Setup](docs/setup.md) -- the guided script and each step by hand
 - [Workflows](docs/workflows.md) -- the pipeline in detail, effort levels, running workflows,
   review-comment gates, commit history, and using fidfab from another repository
+- [Change summary](docs/pr-summary.md) -- the evidence-backed summary a run publishes on its
+  pull request: formats, evidence producers, freshness, failure behaviour, a dry run
 - [GitHub token](docs/github-token.md) -- a GitHub App or a scoped token for Fabro runs
 - [Vertex AI through LiteLLM](docs/vertex-ai-litellm.md) -- Google Cloud project, service
   account, monitoring, and proxy setup

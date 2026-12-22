@@ -1,0 +1,21 @@
+# .fidfab-evidence.toml — what this repository can measure for the change summary of a pull
+# request (docs/pr-summary.md). This one is an example: copy it and evidence/ to the root of
+# a repository. Its commands run only in a run started with -I summary_evidence=true.
+version = 1
+
+[[producer]]
+id = "prompt-size"
+title = "Size of the prompts"
+kind = "metric"
+# An argument list, started in a checkout of the commit it measures. No shell reads it.
+command = ["sh", "evidence/words.sh"]
+# Measured at the base and at the head commit, so the report can set the two side by side.
+compare = true
+timeout_seconds = 30
+requires = ["sh", "find", "wc", "jq"]
+# What both measurements read. The report says whether it is the same in the two commits.
+inputs = ["evidence/words.sh"]
+
+# Each reaches the command as FIDFAB_EVIDENCE_PARAM_<NAME>, and is recorded with the result.
+[producer.parameters]
+dir = "components/prompts"

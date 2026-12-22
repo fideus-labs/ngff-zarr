@@ -276,7 +276,11 @@ check bash -c "$fabro_stage"'; git remote set-url origin https://example.com/o/r
   git config credential.helper "!f() { echo username=u; echo password=other-host; }; f"; [ "$(gh auth token)" = stale ]'
 check bash -c "cd $tmp"' && unset GH_TOKEN && [ "$(GITHUB_TOKEN=stale gh auth token)" = stale ]'
 rm -rf "$tmp"
-for s in fidfab-bootstrap fidfab-claude-acp fidfab-codex-acp fidfab-coderabbit fidfab-diff fidfab-pr-status fidfab-pr-reply fidfab-pr-commits fidfab-pr-wait fidfab-pr-label fidfab-doctor fidfab-warm-cache fidfab-walls fidfab-state fidfab-review-loop; do check command -v "$s"; done
+for s in fidfab-bootstrap fidfab-claude-acp fidfab-codex-acp fidfab-coderabbit fidfab-diff fidfab-pr-status fidfab-pr-reply fidfab-pr-commits fidfab-pr-wait fidfab-pr-label fidfab-doctor fidfab-warm-cache fidfab-walls fidfab-state fidfab-review-loop fidfab-pr-summary; do check command -v "$s"; done
+# fidfab-pr-summary is Python beside the helpers: it starts, and finds its schema, with the
+# image's own python3 (tomllib, for a repository's .fidfab-evidence.toml, needs 3.11).
+check bash -c '[ "$(cd /tmp && fidfab-pr-summary schema | jq -r ".[\"\$id\"]")" = "fidfab.pr-summary/1" ]'
+check python3 -c 'import tomllib'
 # pixi can create an environment offline-free (uses the warm cache if present)
 tmp="$(mktemp -d)"; ( cd "$tmp" && pixi init -q . >/dev/null && pixi --version >/dev/null ) && echo "[tools] ok   pixi init" || { echo "[tools] FAIL pixi init"; fail=1; }
 rm -rf "$tmp"

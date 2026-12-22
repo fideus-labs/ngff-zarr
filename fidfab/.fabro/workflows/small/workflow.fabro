@@ -1,8 +1,8 @@
 // fidfab: small development implementation
 //
 // One-shot prompt → Claude Code (fable) implements with a lightweight
-// planning-with-files record → verification pipeline → PR → steward loop →
-// history rewritten into logical commits.
+// planning-with-files record → verification pipeline → PR → change summary →
+// steward loop → history rewritten into logical commits → summary brought up to date.
 //
 // The verification pipeline is spelled out explicitly (one import per stage)
 // so the whole process is readable here and each component stays reusable.
@@ -30,14 +30,20 @@ digraph FidfabSmall {
   security   [import="components/security-review.fabro"]
   personal   [import="components/personal-data-audit.fabro"]
   ship       [import="components/commit-and-pr.fabro"]
+  // The summary of the change for its reviewers, once the pull request exists, and again
+  // when the steward's fixes and the history rewrite are through: the one component
+  // imported twice. Written anew only where the code or its base changed, else bound to
+  // the commits as they are now (components/pr-summary.fabro).
+  summary    [import="components/pr-summary.fabro"]
   steward    [import="components/pr-steward.fabro"]
   history    [import="components/logical-commits.fabro"]
+  resummary  [import="components/pr-summary.fabro"]
   done       [shape=diamond, label="Done"]
 
   start -> bootstrap -> preflight -> implement -> has_changes
   has_changes -> coverage [label="has-changes"]
   has_changes -> done     [label="no-changes"]
-  coverage -> simplify -> review_loop -> security -> personal -> ship -> steward
-  steward -> history -> done
+  coverage -> simplify -> review_loop -> security -> personal -> ship -> summary -> steward
+  steward -> history -> resummary -> done
   done -> exit
 }

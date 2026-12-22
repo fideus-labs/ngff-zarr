@@ -16,6 +16,45 @@
   records the branch diff a pass starts from, came after those probes; `tests/test-review-loop.sh`
   runs its script and the helper's comparison. Not seen: the agent stages and gates inside the
   loop, and CodeRabbit's rate limit over several passes.
+- No live run has published the review records as a pull request artifact yet
+  ([workflows.md](workflows.md#the-review-records)). GitHub's artifacts are a public preview
+  that may change. Probes that created nothing (gh 2.106.1, an App installation token,
+  2026-12-17) showed the request `gh` sends and that GitHub routes it to the artifact
+  endpoint, which asks for the Pull requests write permission; a request that succeeds, and
+  the Artifacts tab after the head has moved, were not seen. Nor was the `creator.id` GitHub
+  lists for an artifact an App's installation token published: the stage's look for its own
+  artifact, after a request without an answer, takes it to be the id GraphQL's `viewer`
+  gives (the bot user's, as on its comments). Were it the App's id, the look would find
+  nothing, and an artifact GitHub saved without the answer reaching the stage would get the
+  comment as well: a second copy, none lost. Where GitHub refuses the artifact, the records go into a comment on the pull
+  request, as before. The records are published in full unless GitHub answers that they
+  are too long, when the stage abbreviates the earlier passes' records and publishes again,
+  or go into the comment, which is abbreviated too; each run of the stage that publishes
+  the artifact saves a new version of it (the comment fallback saves none); whether an artifact or an earlier version of it can be
+  deleted, and whether its page is seen by anyone but those who see the pull request, was
+  not checked. Read the records before the pull request stage when a review may quote
+  personal data: what they publish may not be removable.
+- No live run has published the change summary yet either ([pr-summary.md](pr-summary.md)).
+  It is the same request with the type `embedded_html` and a `commit_oid`, which was read in
+  GitHub's OpenAPI description and never sent: how the Artifacts tab shows the HTML page, the
+  size it takes, which version it lists while Fabro's checkpoints move the head between
+  two publications, and whether GitHub takes a `commit_oid` other than the head's were not
+  seen (the head is sent its version first, so such a refusal costs the commit below alone). The helper is tested against a stub of `gh`
+  (`tests/test-pr-summary.sh`), and its drawing by its geometry, not by eye. Where GitHub
+  refuses the page, a smaller one, then the Markdown report, then the description's section
+  alone carry the summary, and the report stays in `.fidfab/summary/`. A summary is a
+  model's explanation held to collected facts: the check proves that the facts it cites
+  exist and that a status is what its evidence says, not that the prose is right
+  ([what it is held to](pr-summary.md#the-explanation-and-what-it-is-held-to)).
+- The change summary's evidence producers are commands of the repository, run only with
+  `-I summary_evidence=true`, without the run's tokens in their environment but as the
+  sandbox's user, with its network and file system: no jail. Such a command can read the
+  run's tokens where that user can (its parents' environment in `/proc`, Fabro's git
+  credential store), so approve it only for branches you would let run tests. A producer that
+  declares `lfs = true` has every Git LFS file of the commit fetched for its checkouts, not
+  only those it reads.
+  `.fidfab/summary/`, their images included, is saved to `origin` in git notes with the rest
+  of `.fidfab/`.
 - Fabro ends a run at a node's third failure with the same message, counted over the whole run,
   however many retries worked between (probe runs on 2026-12-02, Fabro 0.423). The nodes that
   call CodeRabbit route instead of failing, so its gate can be retried in every pass; the
@@ -27,6 +66,13 @@
   to Neon, runs again at a re-check only while Codex is down too, once it failed in the run.
   Whether a fork of that run starts with a fresh count is not known: `fabro fork` needs a
   GitHub-backed run, which the probes did not use.
+- A `fabro fork` and, since Fabro 0.444, a `fabro rewind` start a new run, whose hooks Fabro
+  seldom runs, so their checkpoints got no note of `.fidfab/` and the review loop counted from
+  one again in each. The loop now counts its passes from the checkpoints, and the helpers note
+  `.fidfab/` as a stage starts (`fidfab-state stage`); that is tested against local
+  repositories, not yet in a live fork or rewind. A checkpoint that a gate, a conditional node or the end of the run follows still gets no
+  note in a run without hooks, so a fork of a fork that starts there starts without `.fidfab/`
+  ([Forks](workflows.md#forks)).
 - `fabro graph` needs a ready LLM provider on the server before it renders.
 - The history rewrite cannot keep Fabro from committing and pushing the empty `fabro(...)`
   checkpoints of the nodes that run after it; only the workflows' `run_complete` hook

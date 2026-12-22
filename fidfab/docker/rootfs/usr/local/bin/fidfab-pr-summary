@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# fidfab-pr-summary — the evidence-backed summary of a pull request: what changed and why, how
+# the flow of the code changes, where to look and what was checked, for the two commits it
+# names. A model writes the explanation as JSON; this helper collects the facts it must hold
+# to, checks it against them, renders it and publishes it.
+#
+# Usage: fidfab-pr-summary [--dir <dir>] <command>
+#
+#   plan      for pr-summary.fabro: prints the label generate, rebind or off
+#   collect   the facts of the comparison, to <dir>/facts.json
+#               [--base <commit>] [--head <commit>] [--offline] [--evidence]
+#   check     <dir>/summary.json against its schema and the facts
+#               [--route] prints the label valid, invalid or fallback; [--fallback] writes the
+#               summary from the facts alone
+#   render    <dir>/report.html, report.md and description.md
+#   publish   the report as the pull request artifact `change-summary`, tied to the head, and
+#             the section of the description between its two markers; [--dry-run] sends nothing
+#   settle    publish where the head only moved, mark the section out of date where its code
+#             changed; never fails, prints no brace (the steward's wait, the run_complete hook),
+#             and leaves the description alone where only the tally of the checks would change
+#   dry-run   collect, check and render with no request to GitHub
+#               [--base <commit>] [--head <commit>] [--summary <file>] [--checks] [--evidence]
+#   schema    print the schema of summary.json
+#
+# <dir> is .fidfab/summary at the top of the checkout, wherever the command is started, unless
+# --dir or FIDFAB_SUMMARY_DIR names another (read from where it is started). The work is done by
+# lib/fidfab/pr_summary.py, where each command is described; docs/pr-summary.md has the formats.
+set -euo pipefail
+# A fork starts without .fidfab/, and its stages run no hook that saves it.
+if command -v fidfab-state >/dev/null; then fidfab-state stage || true; fi
+exec python3 "$(dirname "$(readlink -f "$0")")/../lib/fidfab/pr_summary.py" "$@"

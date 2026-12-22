@@ -38,7 +38,7 @@ digraph FidfabLarge {
   critique_blocked [shape=hexagon,
             label="Neither Codex nor Gemini could critique the roadmap: a usage limit, a login or another error (see the critique stages in the run's log). Retry once it is lifted, or continue without the critique, which .fidfab/reviews/roadmap-critique.md will say. Once Codex is down in this run a retry goes to Gemini. Typed text retries."]
   critique_skipped [label="Record the skipped critique",
-            script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Roadmap critique skipped: neither Codex nor Gemini could critique the roadmap (a usage limit, a login or another error) and a person chose to continue without it.' > .fidfab/reviews/roadmap-critique.md"]
+            script="{ fidfab-state stage || [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Roadmap critique skipped: neither Codex nor Gemini could critique the roadmap (a usage limit, a login or another error) and a person chose to continue without it.' > .fidfab/reviews/roadmap-critique.md"]
   address  [label="Address critique (Claude fable)", class="claude fable plan",
             backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
             prompt="@components/prompts/roadmap-address-critique.md"]
@@ -50,8 +50,12 @@ digraph FidfabLarge {
   pr       [label="Pull request (Claude opus)", class="claude opus git",
             backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
             prompt="@components/prompts/pull-request.md"]
+  // The summary of the change for its reviewers, once the pull request exists, and again
+  // when the steward's fixes and the history rewrite are through (components/pr-summary.fabro).
+  summary  [import="components/pr-summary.fabro"]
   steward  [import="components/pr-steward.fabro"]
   history  [import="components/logical-commits.fabro"]
+  resummary [import="components/pr-summary.fabro"]
 
   start -> bootstrap -> preflight -> draft -> gate
   gate   -> critique_up [label="[A] Approve draft"]
@@ -73,5 +77,5 @@ digraph FidfabLarge {
   address -> final
   final  -> commit   [label="[A] Approve roadmap"]
   final  -> revise   [freeform=true]
-  commit -> pr -> steward -> history -> exit
+  commit -> pr -> summary -> steward -> history -> resummary -> exit
 }

@@ -22,7 +22,7 @@
 # context.walls_gemini, which a fresh check keeps, to probe Gemini again only while Codex is down.
 set -euo pipefail
 
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 walls=.fidfab/walls
 record=.fidfab/reviews/preflight.md
 mkdir -p "$walls" .fidfab/reviews

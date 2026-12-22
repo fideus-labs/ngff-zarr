@@ -400,3 +400,14 @@ fabro doctor
 
 Expect green for the local server, LLM provider (litellm), GitHub token, Docker sandbox, and
 Web Search (`brave: configured and reachable`).
+
+## 8. Read what a run publishes on its pull request
+
+A run publishes two pull request artifacts: the review records
+([workflows.md](workflows.md#the-review-records)) and the change summary for the reviewers
+([pr-summary.md](pr-summary.md)). They are a public preview of GitHub's: to see a pull
+request's **Artifacts** tab, enable **Pull Request Artifacts** under **Feature preview** in
+the menu of your profile picture. The change summary needs nothing else set up. Its helper is
+part of the image, so rebuild the image after updating fidfab (step 4), and it runs a
+repository's own measurements only in a run started with `-I summary_evidence=true`
+([evidence producers](pr-summary.md#evidence-producers)).

@@ -9,7 +9,8 @@
 #   {"preferred_next_label": "done" | "review" | "work" | "pending" | "no-pr", "context_updates": {...}}
 # context_updates.pr_status repeats the label, so a stage after the steward loop can tell how it
 # ended (logical-commits.fabro rewrites the history only after "done").
-# The same text goes to .fidfab/reviews/pr-status.md, the copy later steward stages read, and
+# The same text goes to .fidfab/reviews/pr-status.md, the copy later steward stages read (what
+# is printed has ｛ for each {, see the end of this file), and
 # the thread ids to .fidfab/reviews/pr-threads.json, which fidfab-pr-reply checks replies against.
 # The pull request's head commit goes to .fidfab/reviews/pr-head, and the branch it was read for
 # to the line after it: fidfab-history-tree record binds the history rewrite to the commit this
@@ -28,7 +29,7 @@
 #            merge conflicts, or failed checks
 #   pending  checks still running, or every unresolved thread already ends with our reply
 set -euo pipefail
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 [[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
 lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
 out=.fidfab/reviews
@@ -78,7 +79,7 @@ read_pr() {
     cat "$err" >&2
     exit 1
   fi
-  echo "No open pull request for branch $branch"
+  echo "No open pull request for branch ${branch//\{/｛}"   # no brace before the directive, see the end
   echo '{"preferred_next_label":"no-pr","context_updates":{"pr_status":"no-pr","pr_open":false}}'
   exit 0
 }
@@ -275,7 +276,17 @@ listing="$({
   fi
 })"
 printf '%s\n' "$listing" > "$out/pr-status.md"
-cat "$out/pr-status.md"
+# Printed without an opening brace. Fabro finds the directive below by counting braces from the
+# first byte of the stage's output: one a comment leaves unclosed (a diff) makes the directive
+# the inside of an object that never ends, and the stage fails for want of one, onto the route
+# where the steward reads the file above unscreened (run of 2026-12-18, which ended at the
+# third such failure). Closed after an object with a routing field, it leaves that object the
+# last: the commenter's label routes the stage. The steward's copy has the braces as written.
+sed 's/{/｛/g' "$out/pr-status.md"
+if grep -qF '{' "$out/pr-status.md"; then
+  echo "An opening curly bracket is printed above as ｛, since Fabro reads this stage's output for"
+  echo "JSON. The steward's copy, $out/pr-status.md, has it as written."
+fi
 
 jq -nc --arg l "$label" --argjson n "$number" --arg u "$url" --arg m "$mergeable" \
   --argjson ur "$unresolved" --argjson aw "$awaiting" --argjson cf "$checks_failed" \

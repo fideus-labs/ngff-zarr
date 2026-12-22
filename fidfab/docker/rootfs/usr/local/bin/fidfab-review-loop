@@ -20,15 +20,22 @@
 # .fidfab/reviews/review-loop.md says how many passes ran and whether the last still changed
 # the code.
 #
+# The passes are counted from the run branch, not from a file: the checkpoints of the loop's begin
+# node (`fabro(<run>): <loop>.begin (…)`, of any run) since the loop was entered, after the last
+# checkpoint outside it. A fork or a rewind is a new run, cloned at a checkpoint, with every
+# checkpoint before it: it counts on from there, whatever fidfab-state could restore. <loop> is the
+# id the workflow imports the loop by (review_loop in fidfab's own), read from the checkpoints too:
+# at the end of a pass the last is one of the loop's nodes; at the start of one it is the loop's
+# own `next` (another pass), or a node outside the loop (a loop entered).
+#
 # Without an argument it prints that, then a Fabro routing object (output_schema="routing"):
 # preferred_next_label `again` or `done`, and context.review_pass, the pass that starts or the
 # last that ran.
 set -euo pipefail
 
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 max=5
 reviews=.fidfab/reviews
-count=.fidfab/review-loop-pass    # the pass that is ending; absent during the first
 start=.fidfab/review-loop-start   # the checksum of the branch diff when the pass began
 mkdir -p "$reviews"
 # The checksum of the branch diff, with whole object names: git abbreviates them to a length
@@ -50,12 +57,31 @@ keep() {
   echo "$n"
 }
 
-pass="$(cat "$count" 2>/dev/null || true)"
-[[ "$pass" =~ ^[1-9][0-9]*$ ]] || pass=1
+# node: the node of the newest checkpoint, past an agent's commits; empty outside a run.
+node() {
+  git log --first-parent --format='%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x1f%s' HEAD 2>/dev/null |
+    awk -F $'\x1f' '$1 ~ /^[0-9A-Za-z]+$/ && sub(/^fabro\([0-9A-Za-z]+\): /, "", $2) { sub(/ \([^()]*\)$/, "", $2); print $2; exit }'
+}
+# begun <loop>: the checkpoints of <loop>.begin since the loop was entered, after the newest
+# checkpoint whose node is not the loop's. 0 when git cannot say.
+begun() {
+  git log --first-parent --format='%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x1f%s' HEAD 2>/dev/null |
+    awk -F $'\x1f' -v loop="$1" '
+      $1 !~ /^[0-9A-Za-z]+$/ || !sub(/^fabro\([0-9A-Za-z]+\): /, "", $2) { next }   # an agent commit
+      { sub(/ \([^()]*\)$/, "", $2) }
+      index($2, loop ".") != 1 { exit }
+      $2 == loop ".begin" { n++ }
+      END { print n + 0 }'
+}
+here="$(node || true)"
+rm -f .fidfab/review-loop-pass   # where an older helper counted, which a fork may have restored
 
 case "${1:-}" in
   begin)
-    if [[ ! -e "$count" ]]; then   # a new loop: the last pass of an earlier one may have left records
+    # Another pass follows the loop's next; anything else enters the loop.
+    pass=1
+    if [[ "$here" =~ ^([^.]+)\.next$ ]]; then pass=$(( $(begun "${BASH_REMATCH[1]}" || true) + 1 )); fi
+    if (( pass == 1 )); then   # a new loop: the last pass of an earlier one may have left records
       for f in "${records[@]}"; do
         if [[ -e "$reviews/$f" ]]; then
           n="$(keep)"
@@ -68,7 +94,11 @@ case "${1:-}" in
     echo "Review loop: pass $pass of at most $max begins."
     exit 0
     ;;
-  "") ;;
+  "")
+    pass=0
+    if [[ "$here" == *.* ]]; then pass="$(begun "${here%%.*}" || true)"; fi
+    (( pass >= 1 )) || pass=1   # a pass whose begin left no checkpoint is the first
+    ;;
   *) echo "usage: fidfab-review-loop [begin]" >&2; exit 64 ;;
 esac
 
@@ -84,15 +114,14 @@ fi
 
 if [[ -n "$changed" && $pass -lt $max ]]; then
   n="$(keep)"
-  rm -f "$start"                  # the next pass records its own, or is compared with none
-  echo $((pass + 1)) > "$count"   # last: a pass is counted once its records are away
+  rm -f "$start"   # the next pass records its own, or is compared with none
   echo "Review loop: pass $pass $changed (records in .fidfab/reviews-$n/); pass $((pass + 1)) of at most $max follows."
   printf '{"preferred_next_label":"again","context_updates":{"review_pass":%d}}\n' $((pass + 1))
   exit 0
 fi
 
-# A loop entered again counts from one, and never compares with this loop's start.
-rm -f "$count" "$start"
+# A loop entered again never compares with this loop's start.
+rm -f "$start"
 if [[ -z "$changed" ]]; then
   echo "Review loop: $pass of at most $max passes ran; the last left the code as it found it."
 else
