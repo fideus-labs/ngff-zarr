@@ -13,7 +13,8 @@ a Docker sandbox image and tests. Keep the following in mind.
   lies beside each `workflow.fabro` (`import="review-loop.fabro"`), not in the copied
   `components/`.
 - `docker/` — Dockerfile, agent configs, and `rootfs/usr/local/bin/fidfab-*` helpers that run
-  inside the sandbox.
+  inside the sandbox. `fidfab-pr-summary` starts `rootfs/usr/local/lib/fidfab/pr_summary.py`
+  (Python's standard library alone), whose schema lies beside it.
 - `tests/` — shell tests that run inside the image (`tests/test-image.sh` drives them) and
   `validate-workflows.sh` for offline validation.
 - `scripts/` — host-side setup, component sync, graph rendering, and the Fabro release CI
@@ -42,12 +43,13 @@ a Docker sandbox image and tests. Keep the following in mind.
   the node that takes it off (`unmark`). Nothing reads the label, so each of the two has an
   `outcome=failed` edge to where it leads anyway.
 - `tests/test-pipeline-order.sh` must pass after any change to a workflow graph or to a prompt
-  that addresses a review or answers a review thread, `pr-steward.fabro`, a `fidfab-pr-*`
-  helper, `quote.jq` or `checks.jq` (`validate-workflows.sh` runs it too).
+  that addresses a review or answers a review thread, `pull-request.md`, `pr-steward.fabro`, a
+  `fidfab-pr-*` helper, `quote.jq` or `checks.jq` (`validate-workflows.sh` runs it too).
   `small`, `medium` and `verify`
   run coverage, the ponytail review (`simplify.fabro`), the Codex review, the Claude review, the
-  CodeRabbit review, the security review, the personal-data audit, commit and PR, the steward and
-  the history rewrite, in that order; the Codex, Claude and CodeRabbit reviews are one stage of
+  CodeRabbit review, the security review, the personal-data audit, commit and PR, the change
+  summary (`pr-summary.fabro`), the steward, the history rewrite and the change summary again,
+  in that order: it is the one component a workflow imports twice; the Codex, Claude and CodeRabbit reviews are one stage of
   the workflow graph, the review loop (`review-loop.fabro`);
   the prompt that addresses a review names the response record of every review before it, and
   those of the loop include `partials/earlier-passes.md`. The steward answers review threads
@@ -61,6 +63,19 @@ a Docker sandbox image and tests. Keep the following in mind.
   decision in the reply and decide again on the code as it is now.
   The record of a new review takes a name that ends in `-response.md`. The test checks
   this only for names with `response` in them; it does not see a record named without the word.
+  The pull request stage publishes the records that pattern takes, of every pass, as one pull
+  request artifact, `review-records`, by name and without a commit, before it writes the
+  description, which links it; a comment on the pull request is only the way out where GitHub
+  refuses the artifact, and the prompt names `gh pr comment` once, after the request, in the
+  sentence of that refusal, whose condition the test pins up to its parenthesis. The request
+  takes `-i --jq .number`: the retry before the comment waits for GitHub's rate-limit
+  headers (`Retry-After`, `x-ratelimit-reset`), which gh prints only with `-i`. After a
+  request without an answer the prompt looks whether GitHub has it with two commands, which
+  the test runs against a stub of gh: they print only the number of the run's own artifact
+  (its account's, by GraphQL's `viewer`, tied to no commit) or the URL of its own comment
+  that holds the file's text, `\r\n` and whitespace at its end aside, and gh's error where it
+  fails, which an empty output would pass off as "none". They are the stage's only reads of
+  the pull request's artifacts and comments, which anyone may write, and the prompt says so.
   The gated steward reads these records without a person screening them, so nothing written
   from the pull request or by the steward takes such a name or goes into
   `.fidfab/reviews-<n>/`: the test fails when the steward's prompts or a partial they include,
@@ -72,6 +87,43 @@ a Docker sandbox image and tests. Keep the following in mind.
   `.fidfab/` before it rebases onto it, and when it finds a file there leaves the conflict to
   a person and says so on the pull request (`gh pr comment`); its CI step brings the base in
   only that way.
+- `tests/test-pr-summary.sh` must pass after any change to `fidfab-pr-summary`, `pr_summary.py`,
+  `pr-summary.schema.json`, `pr-summary.fabro`, `pr-summary.md`, the `wait` node of
+  `pr-steward.fabro`, a workflow graph, the `pr_summary` and `summary_evidence` inputs or the
+  `[[run.hooks]]` of a `workflow.toml`, or `docs/examples/pr-summary/`
+  (`validate-workflows.sh` runs it too). The change summary (`docs/pr-summary.md`) is a
+  reviewer's aid, so nothing of it fails a run or changes what a stage found: every node of
+  `pr-summary.fabro` has an `outcome=failed` edge that leads on, `publish` exits 0 when GitHub
+  refuses, and `settle` never fails. A model writes `summary.json` and nothing else: no HTML,
+  no Markdown, no link. `check` holds it to the schema and to `facts.json` (every id cited is
+  a fact, every path and line is in the commit named, a verification status is what
+  `status_of` makes of the cited evidence, a review record is `unknown`, a failure is always
+  shown), and after two refusals the summary from the facts alone is used; so is one from the
+  facts as they are now, unsaved, where GitHub's checks change in a way the summary cannot
+  show. `render` is the
+  same for the same input, and takes no markup, link or URL from the summary, the repository
+  or a producer. The artifact `change-summary` is published only for commits that have the
+  tree the facts describe, by full SHA (the pull request's head, and the commit below it that
+  last changed a file), and the description's section only between its two markers. Whether
+  the code is the same is the tree's to say, never the commit id: `plan` says `rebind` after
+  checkpoints, the trim and a rewrite that kept the tree, `generate` after a change of the
+  code or the base, and for a summary from the facts alone, which the second import has the
+  agent write again. `settle` runs in the steward's `wait` node, a routing node, silenced
+  there (the first time beside the listener, which hears no event from before it attached),
+  and in a `run_complete` hook after the trim: it prints no brace, and publishes
+  nothing of a dry run's or in a run started with `pr_summary=false` (the wait passes the
+  input; a hook is given none, so `plan` records it in the summary's state). It does not edit
+  the description where only the tally of the checks would change: an edit there can start a
+  check (`pull_request: edited`) that the status check finds running. The repository's
+  evidence producers (`.fidfab-evidence.toml`) run only with `summary_evidence=true`, without
+  the run's tokens in their environment, in checkouts that count against the collection's 30
+  minutes and hold a Git LFS file as its pointer (the image's smudge filter would fetch with the
+  stage's credentials) unless a producer declares `lfs = true`, and their logs never go into `.fidfab/`, which
+  `fidfab-state` saves to `origin`: what they write, a parameter or a command's option named
+  as a credential and GitHub's check names are cleaned before `facts.json` is written, and
+  what `gh` says of a failure before `publish.md` is.
+  A change to what `render` writes needs the reports of
+  `docs/examples/pr-summary/` rendered again (its README has the command).
 - `tests/test-review-loop.sh` must pass after any change to `review-loop.fabro`,
   `fidfab-review-loop`, `codex-review.fabro`, `coderabbit-review.fabro` or
   `scripts/sync-components.sh` (`validate-workflows.sh` runs it too). The loop reviews again
@@ -182,7 +234,9 @@ a Docker sandbox image and tests. Keep the following in mind.
   `fidfab-coderabbit`, `fidfab-walls`, `preflight.fabro` or the credential step of `fidfab-bootstrap`.
 - `tests/test-fork-state.sh` must pass after any change to `fidfab-state`, to a helper that
   reads `.fidfab/` or to a script node that names it; each such helper and node restores it first
-  (`fidfab-state restore`) when `run.env` is missing, since a fork may start at it.
+  (`fidfab-state stage`, which restores when `run.env` is missing), since a fork may start at it,
+  and notes the checkpoint before its stage where the hooks did not. Not at a stage's end: the
+  stage's own checkpoint does not exist yet, and the one before would get a state one stage too new.
 - Every workflow graph sets `on_failure="exit"`, and every `workflow.toml` has the
   `fidfab-state save` hooks and excludes Fabro's hook context files from the checkpoints, never
   `.fidfab/` (`validate-workflows.sh` checks both).
@@ -206,7 +260,7 @@ a Docker sandbox image and tests. Keep the following in mind.
   back in until `max_node_visits`).
 - A script node with `output_schema="routing"` fails (`bad_output`) unless it prints a JSON
   object with a routing field (`preferred_next_label`, `context_updates`, …); text before the
-  object is fine.
+  object is fine while it has no `{` (see below).
 - A failed node hands on to its unconditional edge unless `on_failure` says otherwise. The
   graph-level `on_failure="exit"` reaches imported nodes too (imports are merged at parse time;
   checked with a probe run on 2026-11-23), and an explicit `condition="outcome=failed"` edge
@@ -272,13 +326,30 @@ a Docker sandbox image and tests. Keep the following in mind.
   `context_updates`); other JSON lines before it, such as CodeRabbit's agent output, are
   skipped, and in the `local` environment stderr is read with stdout. Labels match without
   regard to case or a `[X] ` prefix (probe runs on 2026-12-02, Fabro 0.423).
+- Fabro finds those objects by counting braces from the first byte of the node's output, which
+  is stdout and stderr in every environment (the script runs after `exec 2>&1`), and takes a
+  `"` for a string's only inside a brace, where alone a `}` counts (`directive.rs` and
+  `command.rs` of petri at the revisions Fabro 0.423 and 0.447 pin, read on 2026-12-18). So
+  text before the directive is fine only without a `{`. One left unclosed makes the directive the inside of an object that
+  never ends, and the node fails `bad_output`: a run of 2026-12-18 ended at the third such
+  failure of the steward's `wait`, over a diff in a review comment the status listed. One
+  closed after an object that carries a routing field leaves that object the last, so whoever
+  wrote the text routes the node. A routing node therefore prints no `{` of text its helper did
+  not write: `fidfab-pr-status` prints its listing with `｛` for each and says so
+  (`pr-status.md`, the steward's copy, has them as written), and `fidfab-pr-wait` the lines of
+  gh's listener likewise, not yet what gh says of its first read of the pull request. The
+  `publish` node (git's and GitHub's messages, commit subjects) and CodeRabbit's `run` (the
+  CLI's output) still print others' text as it is.
 - A fork or a rewind clones the run branch at the checkpoint into a fresh workspace: nothing
   outside git survives, `.fidfab/` and `.git/info/exclude` included. `fidfab-state` carries
   `.fidfab/` in git notes. Hooks (Fabro 0.403, probe runs on 2026-11-24):
   - `checkpoint_saved` never runs.
   - `stage_complete` runs after the stage's checkpoint commit.
   - A forked run runs its hooks seldom if at all (none for its first stages, `stage_start` reported
-    "no sandbox environment"), so the helpers restore, not a hook.
+    "no sandbox environment"), so the helpers restore, not a hook, and save as their stage starts.
+    Since Fabro 0.444 `fabro rewind` starts a new run ID as well, without a start checkpoint, and
+    its hooks seldom run either. The review loop counts its passes from the checkpoints for that
+    reason.
   - Hooks see `FABRO_RUN_ID=petri`; the run id is the checkpoint's `Fabro-Run:` trailer.
   - Each hook writes a `.fabro-hook-context-*.json` into the workspace, which checkpoints commit
     unless `[run.checkpoint] exclude_globs` lists it. The server honours `exclude_globs` even
@@ -300,6 +371,10 @@ a Docker sandbox image and tests. Keep the following in mind.
   whether a GPU arrived, not the variable.
 - An imported component's `exit` must have exactly one predecessor; funnel through a
   `done` diamond.
+- A graph may import one component under two node names (`summary` and `resummary` import
+  `pr-summary.fabro`): each import is a copy of the component's nodes of its own, which the
+  node count of `fabro validate` has twice (Fabro 0.447, 2026-12-20; no run has walked both
+  yet).
 - `@prompt` paths inside components are resolved relative to the importing workflow
   directory and must not use `..`. A nested import gets the directory of the component that
   imports it added to its prompt paths again (`components/components/prompts/…`), so a graph
@@ -345,6 +420,24 @@ a Docker sandbox image and tests. Keep the following in mind.
   push a workflow file either, which is why CI's Fabro pin is a file of its own, and CI on a
   pull request that token opened waits for a person's approval (GitHub's documentation,
   2026-12-07).
+- A pull request artifact (GitHub's public preview of 2026-12-15, on `github.com`: a Markdown
+  or HTML document in the pull request's Artifacts tab, which a person sees after enabling the
+  feature preview) takes one request, `PUT /repos/{owner}/{repo}/pulls/<n>/artifacts/<name>`
+  with `body`, `type` (`generic`, Markdown, unless `embedded_html`) and an optional
+  `commit_oid`, under the Pull requests write permission, an installation token's included.
+  By name it creates the caller's own artifact or saves a new version of it (`201`, `200`),
+  never another account's; the page is `<PR URL>/artifacts/<number>`, with the answer's
+  `number`. The default listing has, of each artifact, the version of the pull request's head
+  commit, else the one without a commit, else nothing: what is to stay listed while the head
+  moves is published without `commit_oid` (the review records), and what must not be listed
+  for a head with other code is published with it, a version for each head that has the same
+  tree (the change summary, `fidfab-pr-summary`; an artifact keeps its `type`, so its
+  Markdown fallback has a name of its own). The `gh-pr-artifact` extension is a client of the
+  same request and sends the head commit unless told `--commit ''`; `gh api -F body=@<file>`
+  sends it without the extension (GitHub's OpenAPI description and the extension's
+  `client.go` at v0.5.1, read on 2026-12-17; probes with gh 2.106.1 that created nothing: the
+  listing answers `200`, the `PUT` `404` for a pull request that does not exist and `422` for
+  a name it does not take. A `PUT` that succeeds was not probed).
 - `fabro install github` only registers a new App. An existing one takes
   `[server.integrations.github]` written by hand (`strategy = "app"`, `app_id` as a string,
   `client_id`, `slug`) and the vault secrets `GITHUB_APP_PRIVATE_KEY` (`--type file`, base64

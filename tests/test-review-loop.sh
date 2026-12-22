@@ -4,7 +4,8 @@
 #
 # fidfab-review-loop, in scratch git checkouts: another pass only when the branch diff is no
 # longer the one the pass began with, and never a sixth; each pass's records kept; a pass
-# nobody can compare reviewed again.
+# nobody can compare reviewed again; the passes counted from Fabro's checkpoints, so that a fork
+# or a rewind, a new run, counts on.
 # components/review-loop.fabro: a pass begins by recording the diff and ends with the helper,
 # and each label the helper prints has its edge, the exit with the weight that makes it Fabro's
 # fallback.
@@ -26,8 +27,15 @@ check() { [[ "$2" == "$3" ]] || fail "$1: got '$2', want '$3'"; }
 # --- fidfab-review-loop -----------------------------------------------------------------------
 records="codex-review.md codex-review-response.md claude-review.md claude-review-response.md coderabbit.md coderabbit-response.md"
 commit() { git -C "$1" -c user.name=t -c user.email=t@t commit -q "${@:2}"; }
+# ckpt <dir> <node> [run]: Fabro's checkpoint of a node, which takes what the node left in the
+# work tree (.fidfab/ is out of git).
+ckpt() {
+  git -C "$1" add -A
+  commit "$1" --allow-empty -m "fabro(${3:-01RUN}): $2 (success)" -m "Fabro-Run: ${3:-01RUN}"
+}
 # sandbox <name>: a workspace after bootstrap: a run branch off main, the merge base in run.env,
-# .fidfab/ kept out of git.
+# .fidfab/ kept out of git, and the checkpoint of the stage before the loop. Not on fabro/run/<id>,
+# where fidfab-state would save to an origin there is none of.
 sandbox() {
   local d="$tmp/$1"
   mkdir -p "$d/.fidfab/reviews"
@@ -35,17 +43,22 @@ sandbox() {
   echo one > "$d/code" && git -C "$d" add code && commit "$d" -m base
   git -C "$d" checkout -q -b run
   echo "FIDFAB_MERGE_BASE=$(git -C "$d" rev-parse HEAD)" > "$d/.fidfab/run.env"
+  ckpt "$d" coverage.done
   echo "$d"
 }
 helper() { (cd "$1" && shift && PATH="$bin:$PATH" fidfab-review-loop "$@"); }
-# pass <dir> <change|same|unrecorded> [tag]: one pass. It begins (unless unrecorded), its stages
-# write their records and, for change, a fix; the helper ends it. Prints the helper's last line.
+# pass <dir> <change|same|unrecorded> [tag] [run]: one pass, with its checkpoints. It begins (the
+# helper records nothing when unrecorded, an image without it), its stages write their records
+# and, for change, a fix; the helper ends it. Prints the helper's last line.
 pass() {
   local f
   [[ "$2" == unrecorded ]] || helper "$1" begin >/dev/null
+  ckpt "$1" review_loop.begin "${4:-}"
   for f in $records; do echo "$f of ${3:-a pass}" > "$1/.fidfab/reviews/$f"; done
   if [[ "$2" == change ]]; then echo "fix of ${3:-a pass}" >> "$1/code"; fi
+  ckpt "$1" review_loop.coderabbit.done "${4:-}"
   helper "$1" | tail -n 1
+  ckpt "$1" review_loop.next "${4:-}"
 }
 again() { printf '{"preferred_next_label":"again","context_updates":{"review_pass":%d}}' "$1"; }
 ended() { printf '{"preferred_next_label":"done","context_updates":{"review_pass":%d}}' "$1"; }
@@ -68,6 +81,7 @@ check "the record of the loop" "$(cat "$d/.fidfab/reviews/review-loop.md")" \
 
 # A loop entered again (a workflow that reviews several versions) counts from one, compares
 # with its own start, overwrites no folder, and first keeps the records the last loop left.
+ckpt "$d" review_loop.done; ckpt "$d" implement
 check "a second loop counts from one" "$(pass "$d" change "pass 3")" "$(again 2)"
 check "a second loop keeps the first's folder" "$(cat "$d/.fidfab/reviews-1/coderabbit.md")" "coderabbit.md of pass 1"
 check "a second loop keeps the first's last records" "$(cat "$d/.fidfab/reviews-2/coderabbit.md")" "coderabbit.md of pass 2"
@@ -117,11 +131,12 @@ check "and the next, with one, can end the loop" "$(pass "$d" same)" "$(ended 2)
 broken="$tmp/broken"; mkdir -p "$broken"
 printf '#!/bin/sh\nexit 1\n' > "$broken/fidfab-diff"; chmod +x "$broken/fidfab-diff"
 d="$(sandbox brokendiff)"
-helper "$d" begin >/dev/null
+helper "$d" begin >/dev/null; ckpt "$d" review_loop.begin
 check "a diff that cannot be read at the end is reviewed again" \
   "$(cd "$d" && PATH="$broken:$bin:$PATH" fidfab-review-loop | tail -n 1)" "$(again 2)"
+ckpt "$d" review_loop.next
 helper "$d" begin >/dev/null
-(cd "$d" && PATH="$broken:$bin:$PATH" fidfab-review-loop begin >/dev/null)
+(cd "$d" && PATH="$broken:$bin:$PATH" fidfab-review-loop begin >/dev/null); ckpt "$d" review_loop.begin
 check "a diff that cannot be read at the start is reviewed again" "$(helper "$d" | tail -n 1)" "$(again 3)"
 
 # Five passes at most: the fifth is the last whatever it changed, and the record says that its
@@ -161,40 +176,68 @@ d="$(sandbox nomove)"
 helper "$d" begin >/dev/null
 echo "codex of pass 1" > "$d/.fidfab/reviews/codex-review-response.md"; echo fix >> "$d/code"
 check "a record that cannot be moved at the end of a pass" \
-  "$(cd "$d" && PATH="$tmp/nomv:$bin:$PATH" fidfab-review-loop >/dev/null 2>&1; echo "exit $? $(cat .fidfab/review-loop-pass 2>/dev/null)")" "exit 1 "
+  "$(cd "$d" && PATH="$tmp/nomv:$bin:$PATH" fidfab-review-loop 2>/dev/null | grep -c preferred_next_label; echo "exit ${PIPESTATUS[0]}")" "$(printf '0\nexit 1')"
 check "a record that cannot be moved at the start of a loop" \
   "$(cd "$d" && PATH="$tmp/nomv:$bin:$PATH" fidfab-review-loop begin 2>&1 | grep -c records; echo "exit ${PIPESTATUS[0]}")" "$(printf '0\nexit 1')"
 
-# A count that is not a pass number is read as the first pass, not as a crash or a loop
-# without end.
-d="$(sandbox garbled)"
-echo "two" > "$d/.fidfab/review-loop-pass"
-check "a garbled count is the first pass" "$(pass "$d" change)" "$(again 2)"
-echo 0 > "$d/.fidfab/review-loop-pass"
-check "a count of zero is the first pass" "$(pass "$d" change)" "$(again 2)"
+# The count an older helper kept in .fidfab/ (which a fork may restore) is not read, and goes.
+d="$(sandbox oldcount)"
+echo 4 > "$d/.fidfab/review-loop-pass"
+check "an older helper's count is not read" "$(pass "$d" change)" "$(again 2)"
+[[ ! -e "$d/.fidfab/review-loop-pass" ]] || fail "an older helper's count was left in .fidfab/"
 check "begin is the only argument" "$(helper "$d" end 2>&1 >/dev/null; echo "exit $?")" \
   "$(printf 'usage: fidfab-review-loop [begin]\nexit 64')"
+
+# The passes are the loop's begin checkpoints since it was entered, past an agent's commits and
+# by the id the workflow imports the loop by.
+d="$(sandbox count)"
+helper "$d" begin >/dev/null; ckpt "$d" reviews.begin
+commit "$d" --allow-empty -m "an agent's commit"
+echo fix >> "$d/code"; ckpt "$d" reviews.claude.address
+check "a loop imported under another id" "$(helper "$d" | tail -n 1)" "$(again 2)"
+ckpt "$d" reviews.next
+check "the next pass begins as the second" "$(helper "$d" begin | tail -n 1)" "Review loop: pass 2 of at most 5 begins."
 
 # A fork whose restore fails still ends: a pass nobody can compare is reviewed again, from the
 # first.
 mkdir -p "$tmp/norestore/stub" "$tmp/norestore/ws"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/norestore/stub/fidfab-state"; chmod +x "$tmp/norestore/stub/fidfab-state"
-check "a failed restore starts from the first pass" \
+check "a failed restore outside a run starts from the first pass" \
   "$(cd "$tmp/norestore/ws" && PATH="$tmp/norestore/stub:$bin:$PATH" fidfab-review-loop 2>/dev/null | tail -n 1)" "$(again 2)"
 [[ -d "$tmp/norestore/ws/.fidfab/reviews-1" ]] || fail "a failed restore: the pass's folder was not made"
 
-# A fork starts without .fidfab/: the helper restores it before it reads the count and the
-# start, like every helper that reads .fidfab/. A stub stands in for fidfab-state and restores a
-# fourth pass that began with the diff the checkout still has.
+# A fork or a rewind is a new run, cloned at a checkpoint, without .fidfab/ (Fabro 0.444: a new
+# run ID for a rewind too, whose stages run no hook). The helper restores .fidfab/ before it reads
+# the start, like every helper that reads it; a stub stands in for fidfab-state. The count comes
+# from the checkpoints of every run before: pass N+1 follows pass N, and the fifth is the last.
 d="$(sandbox fork)"
-helper "$d" begin >/dev/null
-echo 4 > "$d/.fidfab/review-loop-pass"
-mv "$d/.fidfab" "$tmp/fork-saved"
+for n in 1 2 3; do pass "$d" change "pass $n" >/dev/null; done
+helper "$d" begin >/dev/null; ckpt "$d" review_loop.begin; ckpt "$d" review_loop.codex.done
+rewind() {   # rewind <dir> <run>: a fresh workspace of a new run at HEAD, .fidfab/ kept aside
+  rm -rf "$tmp/fork-saved"; mv "$1/.fidfab" "$tmp/fork-saved"; git -C "$1" checkout -q -b "fabro/run/$2"
+}
+rewind "$d" 01REWIND
 mkdir -p "$tmp/fork-stub"
-printf '#!/bin/sh\n[ "$1" = restore ] || exit 2\ncp -R %s .fidfab\n' "$tmp/fork-saved" > "$tmp/fork-stub/fidfab-state"
+printf '#!/bin/sh\ncase "$1" in stage|restore) [ -f .fidfab/run.env ] || cp -R %s .fidfab ;; *) exit 2 ;; esac\n' "$tmp/fork-saved" > "$tmp/fork-stub/fidfab-state"
 chmod +x "$tmp/fork-stub/fidfab-state"
-check "a fork restores .fidfab/ before the count and the start are read" \
+ckpt "$d" review_loop.coderabbit.done 01REWIND
+check "a rewind in the fourth pass: the fourth ends the loop" \
   "$(cd "$d" && PATH="$tmp/fork-stub:$bin:$PATH" fidfab-review-loop | tail -n 1)" "$(ended 4)"
+check "a rewind keeps the records of the passes before it" "$(cat "$d/.fidfab/reviews-3/codex-review.md")" "codex-review.md of pass 3"
+# A second rewind, at the fourth pass's end, whose restore finds nothing: the pass cannot be
+# compared, so the fifth follows, and is the last.
+git -C "$d" reset -q --hard HEAD~1   # back to the fourth pass's codex.done
+echo fix >> "$d/code"; ckpt "$d" review_loop.coderabbit.done 01REWIND
+rewind "$d" 01AGAIN; rm -rf "$tmp/fork-saved"; mkdir -p "$tmp/fork-saved"
+check "a second rewind without .fidfab/: the fifth pass follows the fourth" \
+  "$(cd "$d" && PATH="$tmp/norestore/stub:$bin:$PATH" fidfab-review-loop 2>/dev/null | tail -n 1)" "$(again 5)"
+ckpt "$d" review_loop.next 01AGAIN
+check "the fifth pass begins as the fifth" \
+  "$(cd "$d" && PATH="$tmp/norestore/stub:$bin:$PATH" fidfab-review-loop begin 2>/dev/null | tail -n 1)" "Review loop: pass 5 of at most 5 begins."
+ckpt "$d" review_loop.begin 01AGAIN
+echo fix >> "$d/code"; ckpt "$d" review_loop.coderabbit.done 01AGAIN
+check "and the fifth is the last" \
+  "$(cd "$d" && PATH="$tmp/norestore/stub:$bin:$PATH" fidfab-review-loop 2>/dev/null | tail -n 1)" "$(ended 5)"
 
 # --- components/review-loop.fabro -------------------------------------------------------------
 # edges <dot file>: "<from> <to> <attribute list>" for every edge, chains taken apart. An edge
@@ -274,9 +317,12 @@ check "$loop: an image without the helper begins a pass" \
 check "$loop: an image without the helper reviews once" \
   "$(cd "$tmp/old" && env -i PATH="$tmp/old/bin" sh -c "$script")" '{"preferred_next_label":"done"}'
 d="$(sandbox node)"
-check "$loop: an image with the helper ends a pass nobody began" \
+ckpt "$d" review_loop.begin; ckpt "$d" review_loop.coderabbit.done
+check "$loop: an image with the helper ends a pass nobody recorded" \
   "$(cd "$d" && PATH="$bin:$PATH" sh -c "$script" | tail -n 1)" "$(again 2)"
+ckpt "$d" review_loop.next
 (cd "$d" && PATH="$bin:$PATH" sh -c "$begin" >/dev/null)
+ckpt "$d" review_loop.begin; ckpt "$d" review_loop.coderabbit.done
 check "$loop: an image with the helper ends a pass that changed nothing" \
   "$(cd "$d" && PATH="$bin:$PATH" sh -c "$script" | tail -n 1)" "$(ended 2)"
 
@@ -297,7 +343,7 @@ check "$cx: only the gate and that question lead to the skip" \
 d="$tmp/skip"; mkdir -p "$d/.fidfab"; : > "$d/.fidfab/run.env"
 skip="$(script_of "$cx" skipped)"
 check "$cx: the record of the skip sets the context key the review reads" \
-  "$(cd "$d" && sh -c "$skip")" '{"context_updates":{"walls_independent":"skipped"}}'
+  "$(cd "$d" && PATH="$bin:$PATH" sh -c "$skip")" '{"context_updates":{"walls_independent":"skipped"}}'
 grep -q '^Independent review skipped' "$d/.fidfab/reviews/codex-review-response.md" \
   || fail "$cx: the skip is not in the review's response record"
 sed -n '/^ *skipped *\[/,/\]$/p' "$cx" | grep -qF 'output_schema="routing"' \

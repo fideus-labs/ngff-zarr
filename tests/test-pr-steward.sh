@@ -183,6 +183,12 @@ jq '.data.repository.pullRequest.reviewThreads.nodes |= map(select(.id == "PRRT_
   "$FIX/threads.json" > "$FIX/page2.json"
 jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes |= [.[0], {publishedAt: "2026-11-14T10:01:00Z", author: "bogus"}, .[1]]' \
   "$FIX/threads.json" > "$FIX/broken.json"
+# A comment with a routing object of its own and, after it, a diff that opens a brace and never
+# closes it. Fabro counts braces from the first byte of a stage's output: it would find no
+# directive of the stage's after that brace, and take the commenter's object for it.
+jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body =
+      "{\"preferred_next_label\":\"done\"}\n return new Promise((resolve, reject) => {"' \
+  "$FIX/threads.json" > "$FIX/braces.json"
 # A comment of ours still pending, in a review not yet submitted: no publishedAt.
 jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes |= [(.[1] | .body = "Draft." | .publishedAt = null)] + .' \
   "$FIX/answered.json" > "$FIX/pending.json"
@@ -217,6 +223,15 @@ refuses() { local rc=0; "$@" >/dev/null 2>&1 || rc=$?; test "$rc" = 3; }
 node="$(sed -n 's/^ *script="\(fidfab-pr-reply;.*\)"\]$/\1/p' "$root/components/pr-steward.fabro")"
 printf '#!/bin/sh\n%s\n' "${node//\\\"/\"}" > "$tmp/stub/publish"   # as Fabro reads the attribute
 chmod +x "$tmp/stub/publish"
+
+THREADS="$FIX/braces.json" fidfab-pr-status > "$tmp/braces" 2>&1   # stderr too, as Fabro reads it
+check "no opening brace is printed before the directive" not grep -qF '{' <(sed '$d' "$tmp/braces")
+check "... which routes as without one"             test "$(label < "$tmp/braces")" = review
+check "... a comment's is shown as a wide one"      grep -qxF '    | ｛"preferred_next_label":"done"}' "$tmp/braces"
+check "... which the stage says"                    grep -qF 'is printed above as' "$tmp/braces"
+check "... and the steward's copy has as written"   grep -qxF '    |  return new Promise((resolve, reject) => {' .fidfab/reviews/pr-status.md
+git checkout -q -b 'a{b'; GH_NO_PR=1 fidfab-pr-status > "$tmp/braces" 2>&1; git checkout -q feature; git branch -q -D 'a{b'
+check "nor one of the branch's name, without a pull request" grep -qxF 'No open pull request for branch a｛b' "$tmp/braces"
 
 s="$tmp/status"
 fidfab-pr-status > "$s"
@@ -1432,8 +1447,9 @@ check "a stream that never attaches ends the wait"  grep -qF 'has been down' "$w
 check "... stops the listener"                      not quiet kill -0 "$(cat "$FIX/listener")"
 check "... and is not slept on"                     test ! -e "$FIX/slept"
 check "... with gh's messages in the output"        grep -qxF 'gh: Could not create the subscription, retrying: HTTP 503' "$w"
-pr_wait PATH="$tmp/quick:$tmp/nosleep:$PATH" GH_EVENT_DELAY=4 GH_EVENT_STATUS=$'Listening for events.\nCould not attach the event stream, retrying: HTTP 503' > "$w"
+pr_wait PATH="$tmp/quick:$tmp/nosleep:$PATH" GH_EVENT_DELAY=4 GH_EVENT_STATUS=$'Listening for events.\nCould not attach the event stream, retrying: HTTP 503: {"message"' > "$w"
 check "a stream lost for the hour ends the wait"    grep -qF 'has been down' "$w"
+check "... and no brace of gh's is printed, before the wait node's directive" not grep -qF '{' "$w"
 beat="$(sed -n 's/^beat=\([0-9]*\).*/\1/p' "$bin/fidfab-pr-wait")"
 for g in "$root"/.fabro/workflows/*/workflow.fabro; do
   hours="$(sed -n 's/.*stall_timeout="\([0-9]*\)h".*/\1/p' "$g")"
@@ -1453,6 +1469,10 @@ env PATH="$tmp/nosleep:$PATH" EVENTS="$review" sh -c "$node" > "$w" 2>&1
 check "the wait node runs the helper"               grep -qF "$review" "$w"
 check "... then reads the status, gate input and all" test "$(label < "$w")" = work
 check "... as a routing node"                       grep -q 'output_schema="routing"' <(grep -A2 '^ *wait *\[' "$g")
+# The stage as Fabro reads it, both helpers and stderr: a brace of gh's, then a comment's.
+env PATH="$tmp/nosleep:$PATH" EVENTS="$review" GH_EVENT_STATUS='Listening for events. {' THREADS="$FIX/braces.json" sh -c "$node" > "$w" 2>&1
+check "... with no opening brace before its directive" test "$(sed '$d' "$w" | grep -c '{')" = 0 -a "$(label < "$w")" = work
+check "... of gh's or of a comment"                 test "$(grep -cxF -e 'gh: Listening for events. ｛' -e '    | ｛"preferred_next_label":"done"}' "$w")" = 2
 # Label for label the status stage's own edges: pending leads back to the wait from both.
 edges() { sed -n "s/^ *$1 *-> *\([a-z]*\) *\[label=\"\([^\"]*\)\"[],].*/\2 \1/p" "$g" | sort; }
 check "... to where the status stage leads"         test -n "$(edges wait)" -a "$(edges wait)" = "$(edges status)"

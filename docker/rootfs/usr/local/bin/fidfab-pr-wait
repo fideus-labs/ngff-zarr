@@ -48,6 +48,12 @@ if [[ -n "$url" ]]; then
     rc=0; read -r -t "$beat" event <&3 || rc=$?
     if (( rc > 128 )); then echo "fidfab-pr-wait: listening, $((SECONDS / 60)) minutes so far"; continue; fi
     (( rc == 0 )) || break   # the listener ended
+    # The wait node prints its routing JSON after these lines, and Fabro counts braces from the
+    # first byte of the stage's output to find it (see fidfab-pr-status): gh's are not printed.
+    # shortcut: what gh says of the read of the URL above still is, as it says it. The status
+    # stage, which a wait that failed leads to, captures its own; filter that read too if a
+    # wait fails for it.
+    event="${event//\{/｛}"
     if [[ "$event" != com.github.* ]]; then
       echo "gh: $event"
       case "$event" in

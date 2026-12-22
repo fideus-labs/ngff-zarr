@@ -2,43 +2,79 @@
 # fidfab-state — carries .fidfab/ across `fabro fork` and `fabro rewind`.
 #
 # .fidfab/ (run.env, the reviews, what a refused stage said) lives in the sandbox only, and a fork
-# or a rewind starts a fresh workspace at the chosen checkpoint. So after every stage a hook
-# (workflow.toml) notes the stage's checkpoint with a tarball of .fidfab/, pushed to origin as
-# refs/notes/fidfab/<run id>, and in the fork every helper that reads .fidfab/ restores it when
-# .fidfab/run.env is missing. Fabro 0.403 runs the hooks of a forked run seldom if at all (none
-# for its first stages, probe runs on 2026-11-24): the restore cannot be a hook, and the fork's own
-# checkpoints mostly have no note. The run id comes from the checkpoint's Fabro-Run trailer, hooks
-# see FABRO_RUN_ID=petri. Whoever can push to origin can write these notes, as they can the run
-# branch itself.
+# or a rewind starts a fresh workspace at the chosen checkpoint, as a new run with an ID of its own
+# (a rewind too, in Fabro 0.444). So each checkpoint is noted with a tarball of .fidfab/ as it was
+# when its stage ended, pushed to origin as refs/notes/fidfab/<run id>, and in the new run every
+# helper that reads .fidfab/ restores it when .fidfab/run.env is missing. The run id comes from the
+# checkpoint's Fabro-Run trailer, hooks see FABRO_RUN_ID=petri. Whoever can push to origin can
+# write these notes, as they can the run branch itself.
+#
+# Two things save. A hook (workflow.toml) after every stage, which Fabro runs seldom if at all in a
+# forked or rewound run (Fabro 0.403 and 0.444); and every helper that reads .fidfab/, through
+# `stage`, which the ACP wrappers run as an agent stage starts and a script node's helper as its
+# stage starts. Then HEAD is the checkpoint of the stage before, and .fidfab/ is as that stage
+# left it: the note the hook would have written. Not at a stage's end: its own checkpoint does not
+# exist yet, and the one before would get a state one stage too new (a rewind to it would find the
+# stage done already).
+# An agent calls helpers too, in the middle of its stage, so `stage` notes a checkpoint of this run
+# only at its first call for it, and only when it has no note yet. What has none in a run without
+# hooks is a checkpoint that a gate, a conditional node or the end of the run follows: nothing of
+# fidfab's starts there.
 #
 # Usage: fidfab-state save      after a stage; never fails it
+#        fidfab-state stage     as a stage starts: restore when run.env is missing, then note the
+#                               checkpoint before the stage when it is this run's and has none; never
+#                               fails, and prints nothing on stdout (an ACP wrapper's is the protocol)
 #        fidfab-state restore   exits 1 when there is no note to restore
 set -uo pipefail
+# save_head: notes HEAD with .fidfab/ and pushes the note; never fails.
+save_head() {
+  run="$(git log -1 --format='%(trailers:key=Fabro-Run,valueonly)' HEAD 2>/dev/null | head -n1)"
+  # Not a checkpoint, or no run.env yet: before bootstrap, or a fork whose .fidfab/ is still to restore.
+  [[ "$run" =~ ^[0-9A-Za-z]+$ && -f .fidfab/run.env ]] || return 0
+  ref="refs/notes/fidfab/$run"
+  # A failed push is made good by the next stage's, which carries every note of the run.
+  blob="$(tar czf - .fidfab | git hash-object -w --stdin)" &&
+    git -c user.name=fidfab -c user.email=fidfab@fideus.io notes --ref="$ref" add -f -C "$blob" HEAD ||
+    { echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2; return 0; }
+  # .fidfab/ holds the steward's held commits, which go nowhere but the branch's origin before a
+  # human approves them: where origin pushes to other URLs than it fetches from (pushurl,
+  # pushInsteadOf), the note stays here, as fidfab-pr-reply refuses to push the commits there.
+  if [[ "$(git remote get-url --push --all origin 2>&1)" != "$(git remote get-url origin 2>&1)" ]]; then
+    echo "fidfab-state: origin pushes to other URLs than it fetches from: .fidfab/ is not saved to origin with $(git rev-parse --short HEAD); a fork from it starts without" >&2
+  else
+    git push -q origin "$ref" ||
+      echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2
+  fi
+}
 case "${1:-}" in
-  save)
-    run="$(git log -1 --format='%(trailers:key=Fabro-Run,valueonly)' HEAD 2>/dev/null | head -n1)"
-    # Not a checkpoint, or no run.env yet: before bootstrap, or a fork whose .fidfab/ is still to restore.
-    [[ "$run" =~ ^[0-9A-Za-z]+$ && -f .fidfab/run.env ]] || exit 0
-    ref="refs/notes/fidfab/$run"
-    # A failed push is made good by the next stage's, which carries every note of the run.
-    blob="$(tar czf - .fidfab | git hash-object -w --stdin)" &&
-      git -c user.name=fidfab -c user.email=fidfab@fideus.io notes --ref="$ref" add -f -C "$blob" HEAD ||
-      { echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2; exit 0; }
-    # .fidfab/ holds the steward's held commits, which go nowhere but the branch's origin before a
-    # human approves them: where origin pushes to other URLs than it fetches from (pushurl,
-    # pushInsteadOf), the note stays here, as fidfab-pr-reply refuses to push the commits there.
-    if [[ "$(git remote get-url --push --all origin 2>&1)" != "$(git remote get-url origin 2>&1)" ]]; then
-      echo "fidfab-state: origin pushes to other URLs than it fetches from: .fidfab/ is not saved to origin with $(git rev-parse --short HEAD); a fork from it starts without" >&2
-    else
-      git push -q origin "$ref" ||
-        echo "fidfab-state: .fidfab/ not saved with $(git rev-parse --short HEAD); a fork from it starts without" >&2
-    fi
-    exit 0 ;;
+  save) save_head; exit 0 ;;
+  stage)
+    { [[ -f .fidfab/run.env ]] || "$0" restore || true; } >&2
+    [[ "$(git branch --show-current 2>/dev/null)" =~ ^fabro/run/([0-9A-Za-z]+)$ ]] || exit 0
+    current="${BASH_REMATCH[1]}"
+    # A checkpoint of this run, by its subject as well: the history rewrite keeps the trailer on the
+    # commits it writes, and an agent's commit has none. Another run's checkpoint (the one a fork
+    # starts at) is that run's to note.
+    [[ "$(git log -1 --format='%(trailers:key=Fabro-Run,valueonly)' HEAD 2>/dev/null | head -n1)" == "$current" &&
+       "$(git log -1 --format=%s HEAD 2>/dev/null)" == "fabro($current): "* ]] || exit 0
+    # The first call for a checkpoint is the stage's start: later ones (an agent's helpers) save
+    # nothing, also where that first one did not (no run.env yet, a note that could not be written),
+    # since .fidfab/ may have changed since. Recorded in the git directory, out of .fidfab/ and so of
+    # the notes; a run that retries the stage starts at the same checkpoint and saves nothing either.
+    first="$(git rev-parse --git-path fidfab-stage 2>/dev/null)" || exit 0
+    head="$(git rev-parse HEAD)"
+    [[ "$(cat "$first" 2>/dev/null)" != "$head" ]] || exit 0
+    echo "$head" > "$first" || exit 0
+    git notes --ref="refs/notes/fidfab/$current" show HEAD >/dev/null 2>&1 && exit 0
+    save_head >&2; exit 0 ;;
   restore)
     # Only in a run's sandbox, on fabro/run/<id>. The note of the closest checkpoint at or before HEAD:
-    # this run's checkpoints without one (a fork's) are passed over; a checkpoint of the run it was forked
-    # from without one is a failed save, and the notes before it are stale (the reviews of an older version,
-    # say), so the search ends there, as it does at a start checkpoint: however many checkpoints the fork made.
+    # this run's checkpoints without one (those `stage` could not note yet, or any of a run whose hooks did
+    # not run, on an image without `stage`) are passed over; a checkpoint of the run it was forked from
+    # without one is a failed save, or one that a gate, a conditional node or the run's end followed, and
+    # the notes before it are stale (the reviews of an older version, say), so the search ends there, as
+    # it does at a start checkpoint: however many checkpoints the fork made.
     # A new run never gets here: bootstrap, its first stage (validate-workflows.sh checks it), writes
     # run.env before any helper reads it, with or without a start checkpoint (Fabro 0.423 makes one).
     [[ "$(git branch --show-current 2>/dev/null)" =~ ^fabro/run/([0-9A-Za-z]+)$ ]] || exit 1
@@ -76,5 +112,5 @@ case "${1:-}" in
     done < <(git log --first-parent --format='%H%x1f%(trailers:key=Fabro-Run,valueonly,separator=%x2C)%x1f%s' 2>/dev/null)
     echo "fidfab-state: no note to restore .fidfab/ from; the stages go on without it" >&2
     exit 1 ;;
-  *) echo "usage: fidfab-state save|restore" >&2; exit 2 ;;
+  *) echo "usage: fidfab-state save|stage|restore" >&2; exit 2 ;;
 esac

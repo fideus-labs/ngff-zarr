@@ -27,7 +27,7 @@ branch="$(git branch --show-current)"
 # A rewrite that left HEAD on another branch (the one the run started from) would have gh read
 # that branch's pull request: fail as well. The branch is the second line of what
 # `fidfab-history-tree record` wrote before the rewrite, and its verify fails the same way.
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 recorded="$(sed -n 2p .fidfab/reviews/history-tree 2>/dev/null || true)"
 [[ "$1" == add || -z "$recorded" || "$recorded" == "$branch" ]] ||
   { echo "fidfab-pr-label: HEAD is on $branch, the history rewrite was recorded on $recorded: cannot tell which pull request to $1" >&2; exit 1; }

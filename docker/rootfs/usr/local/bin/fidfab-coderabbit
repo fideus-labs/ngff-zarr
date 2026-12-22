@@ -10,7 +10,7 @@
 # Claude's built-in review.
 set -euo pipefail
 
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 [[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
 # The commit the review starts from when run.env names one (a run's merge base, or FidLab's last scored version): it
 # is in the branch's history, a fork's too, where a local base branch such as fidlab-scored does not exist. A branch

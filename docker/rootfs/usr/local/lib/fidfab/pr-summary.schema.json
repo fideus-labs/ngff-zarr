@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "fidfab.pr-summary/1",
+  "title": "fidfab pull request summary",
+  "description": "The explanation of a pull request that fidfab-pr-summary renders and publishes. A model writes it from the facts fidfab-pr-summary collected (facts.json); every `evidence` entry is the `id` of a fact there. Text is plain text: no Markdown, no HTML, no links. docs/pr-summary.md describes the fields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "title", "overview", "purpose", "changes", "attention", "diagram", "tour", "verification", "limitations"],
+  "properties": {
+    "schema": {"const": "fidfab.pr-summary/1"},
+    "title": {"type": "string", "minLength": 3, "maxLength": 120, "description": "What the change is, in a line."},
+    "overview": {"type": "string", "minLength": 20, "maxLength": 900, "description": "What changed and why, in a short paragraph a reviewer reads first."},
+    "purpose": {"$ref": "#/$defs/claim", "description": "Why the change was made."},
+    "changes": {
+      "type": "array", "minItems": 1, "maxItems": 8,
+      "description": "The changes that matter, most important first.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["title", "text", "kind", "basis", "evidence"],
+        "properties": {
+          "title": {"type": "string", "minLength": 3, "maxLength": 100},
+          "text": {"type": "string", "minLength": 3, "maxLength": 500},
+          "kind": {"$ref": "#/$defs/change"},
+          "basis": {"$ref": "#/$defs/basis"},
+          "evidence": {"$ref": "#/$defs/evidence"}
+        }
+      }
+    },
+    "attention": {
+      "type": "array", "maxItems": 8,
+      "description": "The files and symbols a reviewer should read, and why.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["path", "reason", "evidence"],
+        "properties": {
+          "path": {"$ref": "#/$defs/path"},
+          "symbol": {"type": "string", "minLength": 1, "maxLength": 80},
+          "reason": {"type": "string", "minLength": 3, "maxLength": 300},
+          "evidence": {"$ref": "#/$defs/evidence"}
+        }
+      }
+    },
+    "diagram": {
+      "description": "How the flow of the code or the data changes, or null where a diagram would explain nothing (a trivial change, documentation alone).",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["title", "description", "nodes", "edges"],
+          "properties": {
+            "title": {"type": "string", "minLength": 3, "maxLength": 100},
+            "description": {"type": "string", "minLength": 20, "maxLength": 600, "description": "The diagram in words, for a reader who cannot see it."},
+            "nodes": {
+              "type": "array", "minItems": 2, "maxItems": 12,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["id", "label", "kind", "evidence"],
+                "properties": {
+                  "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
+                  "label": {"type": "string", "minLength": 1, "maxLength": 48},
+                  "kind": {"$ref": "#/$defs/element"},
+                  "evidence": {"$ref": "#/$defs/evidence"}
+                }
+              }
+            },
+            "edges": {
+              "type": "array", "minItems": 1, "maxItems": 18,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["from", "to", "kind"],
+                "properties": {
+                  "from": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
+                  "to": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$"},
+                  "label": {"type": "string", "minLength": 1, "maxLength": 40},
+                  "kind": {"$ref": "#/$defs/element"}
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "tour": {
+      "type": "array", "maxItems": 6,
+      "description": "A walk through the code in reading order: three to six steps, or none where the change does not warrant one.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["title", "text", "path", "start_line", "end_line", "evidence"],
+        "properties": {
+          "title": {"type": "string", "minLength": 3, "maxLength": 100},
+          "text": {"type": "string", "minLength": 3, "maxLength": 600},
+          "path": {"$ref": "#/$defs/path"},
+          "start_line": {"type": "integer", "minimum": 1},
+          "end_line": {"type": "integer", "minimum": 1},
+          "side": {"enum": ["head", "base"], "description": "The commit the lines are read from: head (the default), or base for code the change removed."},
+          "evidence": {"$ref": "#/$defs/evidence"}
+        }
+      }
+    },
+    "verification": {
+      "type": "array", "maxItems": 16,
+      "description": "What was checked. A status is what the cited evidence says, never more.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["check", "status", "evidence"],
+        "properties": {
+          "check": {"type": "string", "minLength": 3, "maxLength": 100},
+          "status": {"enum": ["passed", "failed", "skipped", "unavailable", "unknown", "stale"]},
+          "evidence": {"$ref": "#/$defs/evidence"},
+          "note": {"type": "string", "minLength": 1, "maxLength": 300}
+        }
+      }
+    },
+    "limitations": {
+      "type": "array", "maxItems": 8,
+      "description": "What the summary does not cover or could not establish.",
+      "items": {"type": "string", "minLength": 3, "maxLength": 300}
+    }
+  },
+  "$defs": {
+    "basis": {
+      "enum": ["observed", "interpretation", "unverified"],
+      "description": "observed: the cited evidence shows it. interpretation: a reading of the cited evidence. unverified: nothing collected supports it; the report says so."
+    },
+    "change": {"enum": ["added", "changed", "removed"]},
+    "element": {"enum": ["added", "changed", "removed", "context"], "description": "context: unchanged code shown for orientation."},
+    "evidence": {
+      "type": "array", "maxItems": 12,
+      "items": {"type": "string", "minLength": 3, "maxLength": 300, "pattern": "^(file|hunk|commit|record|check|evidence):"}
+    },
+    "path": {"type": "string", "minLength": 1, "maxLength": 300, "description": "A path in the repository, relative to its root."},
+    "claim": {
+      "type": "object", "additionalProperties": false,
+      "required": ["text", "basis", "evidence"],
+      "properties": {
+        "text": {"type": "string", "minLength": 3, "maxLength": 600},
+        "basis": {"$ref": "#/$defs/basis"},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    }
+  }
+}
