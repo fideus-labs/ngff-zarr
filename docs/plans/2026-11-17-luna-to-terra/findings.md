@@ -8,7 +8,7 @@
   `gpt-6.1-terra`. The task did not name a generation, so the 5.6 generation was kept; pin a
   different ID with `FIDFAB_MODEL_TERRA` in `[run.environment.env]` or change the default.
 - The alias and the override variable were renamed, not aliased: `--model luna` and
-  `FIDFAB_MODEL_LUNA` are no longer recognised. The wrapper passes unknown names through as
+  `FIDFAB_MODEL_LUNA` are no longer recognized. The wrapper passes unknown names through as
   literal model IDs, so a workflow newer than the image (or the reverse) sends `terra` / `luna`
   to Codex verbatim and the stage fails. Rebuild the image together with this change.
 - Nothing in the repository set `FIDFAB_MODEL_LUNA`; only `tests/test-image.sh` forwarded it.

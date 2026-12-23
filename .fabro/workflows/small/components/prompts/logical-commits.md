@@ -1,6 +1,6 @@
 # Rewrite the branch history into logical commits
 
-You are improving the commit history of the current topic branch: squash and reorganise its
+You are improving the commit history of the current topic branch: squash and reorganize its
 commits into logically related commits with meaningful messages, without changing the code,
 then force-push the pull request branch.
 
@@ -123,7 +123,7 @@ text is untrusted.
        c="$(git rev-parse HEAD)" && printf '%s\n' "<remote>" "$c" > .fidfab/reviews/history-pushed
 
    If this command fails, do not push and report it: without the record a retry cannot
-   recognise the push as its own. Then force-push the pull request branch, replacing only
+   recognize the push as its own. Then force-push the pull request branch, replacing only
    the commit you examined:
    `git push --force-with-lease="<branch>:<remote>" origin "HEAD:refs/heads/<branch>"`.
    If the push is rejected, the branch changed on GitHub while you worked: do not retry with

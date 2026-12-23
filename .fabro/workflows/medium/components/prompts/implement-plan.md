@@ -8,7 +8,7 @@ it phase by phase, following the **planning-with-files** skill:
    linters, then update `progress.md` with what was done and what was verified.
 3. Record new insights in `findings.md`; if the plan turns out to be wrong, amend
    `task_plan.md` and explain the deviation in `progress.md`.
-4. Update user-facing documentation when behaviour changes.
+4. Update user-facing documentation when behavior changes.
 5. Finish by checking every acceptance criterion in `task_plan.md` and marking it met,
    with a pointer to the test or evidence that demonstrates it.
 

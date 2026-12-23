@@ -1,6 +1,6 @@
 // fidfab: medium development implementation
 //
-// planning-with-files plan (Claude fable) → iterate with the human on
+// planning-with-files plan (Claude opus) → iterate with the human on
 // task_plan.md → implement the approved plan → verification pipeline →
 // PR → change summary → steward loop → history rewritten into logical commits →
 // summary brought up to date.
@@ -15,8 +15,8 @@ digraph FidfabMedium {
   bootstrap [import="components/bootstrap.fabro"]
   preflight [import="components/preflight.fabro"]
   plan      [import="components/plan-with-files.fabro"]
-  implement [label="Implement approved plan (Claude fable)", class="claude fable implement",
-             backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  implement [label="Implement approved plan (Claude opus)", class="claude opus implement",
+             backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
              prompt="@components/prompts/implement-plan.md"]
 
   has_changes [label="Branch has changes?", script="fidfab-diff --has-changes", output_schema="routing"]

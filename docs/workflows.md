@@ -11,12 +11,12 @@ components.
    CodeRabbit is down, or when neither Codex nor Gemini answers; Codex alone down is recorded, and
    Gemini reviews in its place. Each check is one short request to its model, which a metered
    account pays for like any other. For `medium` and
-   `large`, a Claude Code (fable) session first produces planning documents and pauses at a
+   `large`, a Claude Code (opus) session first produces planning documents and pauses at a
    human gate; you approve or type feedback, as many rounds as needed.
 2. Claude Code implements the approved plan in the sandbox.
-3. The verification pipeline runs over the diff: coverage of uncovered behaviour (opus), a
-   [ponytail](https://github.com/DietrichGebert/ponytail) review (fable) that simplifies the
-   change, Codex (astra) review, Claude (fable) review, CodeRabbit review and autonomous fix
+3. The verification pipeline runs over the diff: coverage of uncovered behavior (opus), a
+   [ponytail](https://github.com/DietrichGebert/ponytail) review (opus) that simplifies the
+   change, Codex (astra) review, Claude (opus) review, CodeRabbit review and autonomous fix
    (opus), a security review, a personal-data decision with an optional Cloudflare security
    audit, each followed by an opus "verify and address" pass that writes a Markdown record of
    the approach taken per finding. The ponytail review is the `ponytail-review` skill of the
@@ -63,7 +63,7 @@ components.
    CodeRabbit app comments on the diff the CodeRabbit CLI reviewed): the steward reads the
    run's review records (`.fidfab/reviews/*-response.md`, `.fidfab/reviews-<n>/` for the
    review loop's earlier passes, the personal-data decision, and the coverage check's record
-   of behaviour left untested on purpose), names that review and its decision in the reply,
+   of behavior left untested on purpose), names that review and its decision in the reply,
    and decides again on the code as it is now. These records are the run's own:
    `fidfab-bootstrap` fails a run whose branch tracks a file in `.fidfab/`, which
    `.git/info/exclude` would not keep out. It checks when the run starts. A file in `.fidfab/`
@@ -233,7 +233,7 @@ Human gates (plan and roadmap approvals, steward screening and reply approval) a
 in the terminal when `fabro run` is attached, or in the run page of the Fabro web UI; type
 feedback to request a revision, pick "Approve" to continue ([interviews](https://docs.fabro.sh/human-tools/interviews)). Use
 `--auto-approve` only for unattended runs. `fabro steer` can redirect an agent mid-step, and
-`fabro events`, `fabro inspect` and `fabro artifact` expose every step for review afterwards.
+`fabro events`, `fabro inspect` and `fabro artifact` expose every step for review afterward.
 
 Inputs (`-I key=value`): `plans_dir` (default `docs/plans`, `docs/roadmap` for `large`),
 `plan_slug` (default `task`), `draft_pr` (`true`/`false`), `steward_gate` (default `true`,
@@ -244,7 +244,7 @@ its summaries, see [evidence producers](pr-summary.md#evidence-producers)).
 
 When `plan_slug` is left at `task` and the run starts from a topic branch (the checkout's
 current branch, or `--target OWNER/REPO@branch`), the slug becomes the run date and the branch
-name, with `/` replaced by `-`: a run from `feature/threads` on 10 November 2026 writes to
+name, with `/` replaced by `-`: a run from `feature/threads` on November 10, 2026, writes to
 `docs/plans/2026-11-10-feature-threads/`. The date is the day (UTC) Fabro created the run's
 sandbox checkout, so it is the run's start date and stays the same for as long as that sandbox
 is used; a branch name that already begins with a date is not dated again. Runs from `main`,
@@ -635,7 +635,7 @@ the reviews, as it would without the label.
 `gh pr list --label steward-in-progress` lists them.
 
 - A repository without the label gets it, yellow and with a description. One of that name
-  you created yourself is used as it is, with your colour and description, in whatever case
+  you created yourself is used as it is, with your color and description, in whatever case
   you wrote it: GitHub tells labels apart without regard to case.
 - The label comes off on every way through the history rewrite: when the history was
   rewritten, when it was left as it was (the steward did not end green and quiet, or nothing
@@ -644,7 +644,7 @@ the reviews, as it would without the label.
   checkpoints of its last stages and the `run_complete` hook takes them off again
   ([Commit history](#commit-history)): the head of the branch moves for a moment longer, the
   code and the rewritten commits do not.
-- A run that fails or is cancelled in between leaves the label on, and the pull request is
+- A run that fails or is canceled in between leaves the label on, and the pull request is
   indeed unfinished. A `fabro fork`, or since Fabro 0.444 a `fabro rewind`, that gets to the end
   does not take it off: it is a new run on a branch of its own
   (`fabro/run/<its id>`), and the stages find the pull request by the branch, so it does not

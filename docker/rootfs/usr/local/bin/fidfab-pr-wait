@@ -65,7 +65,7 @@ if [[ -n "$url" ]]; then
     if [[ "$event" == *check_suite* ]]; then
       # Other checks still run and none has failed: the status check would only send the steward
       # back here. Read and counted as fidfab-pr-status does (checks.jq), not with gh pr checks,
-      # which leaves out a cancelled run once a later one has its name. Checks that cannot be
+      # which leaves out a canceled run once a later one has its name. Checks that cannot be
       # read end the wait. The line is output too: events that keep coming would otherwise keep
       # the stage quiet.
       checks="$(timeout 60 gh pr view "$url" --json statusCheckRollup 2>/dev/null)"

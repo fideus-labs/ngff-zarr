@@ -7,8 +7,10 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$HOME/.fabro/bin:$PATH"
 
-# Model aliases first: offline, so it reports even where fabro is not installed.
-"$here/tests/check-model-aliases.sh"
+# Model aliases first: offline, so it reports even where fabro is not installed. The test, not
+# the bare lint: it runs the lint on this repository last, and its cases of the lint and of
+# fidfab-claude-acp's resolution reach CI only through this script.
+"$here/tests/test-model-aliases.sh" | { grep -v '^ok ' || true; }   # its failures and its last line
 # Offline as well: the verification pipeline runs its stages in one order, the review loop
 # reviews again only after a pass that changed the code and five times at most, and the
 # history rewrite follows the PR steward in every workflow.

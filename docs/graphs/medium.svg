@@ -75,10 +75,10 @@
 <polygon fill="#666666" stroke="#666666" points="150.48,-970.35 146.98,-960.35 143.48,-970.35 150.48,-970.35"/>
 </g>
 <!-- implement -->
-<g id="node6" class="node claude fable implement">
+<g id="node6" class="node claude opus implement">
 <title>implement</title>
 <ellipse fill="none" stroke="#357f9e" cx="146.98" cy="-867.8" rx="146.98" ry="18"/>
-<text xml:space="preserve" text-anchor="middle" x="146.98" y="-864.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Implement approved plan (Claude fable)</text>
+<text xml:space="preserve" text-anchor="middle" x="146.98" y="-864.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Implement approved plan (Claude opus)</text>
 </g>
 <!-- plan&#45;&gt;implement -->
 <g id="edge4" class="edge">

@@ -285,7 +285,7 @@ grep -qF -- '.fidfab/reviews-<n>/' components/prompts/partials/earlier-passes.md
 # reviewed. So the two texts that show the steward a thread name the records of all of them,
 # by the pattern of their names, the folders of the loop's earlier passes and the two records
 # of a decision the pattern does not take, each by the name its prompt writes: the
-# personal-data decision, and the coverage check's record, which has the behaviour it left
+# personal-data decision, and the coverage check's record, which has the behavior it left
 # untested on purpose and why ("add a test for X" is a common thread). The two texts are the
 # partial of the gated steward's draft and revise prompts, and the branch of pr-steward.md
 # without the gate (the other is shown no thread).
@@ -361,7 +361,7 @@ done
 # its graph, the helpers that read the pull request or write for it and their jq name none,
 # but in that paragraph of the two texts that name the records.
 # steward_names: prints each name in its input that the steward would read as such a record,
-# in any case. A name is read whole, without the full stop of a sentence it ends: one that
+# in any case. A name is read whole, without the period of a sentence it ends: one that
 # ends in response.md; personal-data-decision.md or coverage.md itself, not a name that ends
 # in it (pr-coverage.md); and a folder reviews-<n>: reviews- followed by a number, or by
 # anything but a letter or a digit, the end of the name included (<n>, a glob such as * or
@@ -494,7 +494,7 @@ done < <(with_includes components/pr-steward.fabro "${steward_prompts[@]}" \
 # texts name by themselves, are such records): AGENTS.md states the rule for people.
 # off_pattern <files or directories...>: prints each such record the files name that the
 # pattern does not take. A name is read whole, dots inside it included (a .bak after .md is
-# part of it), and without the full stop of a sentence it ends.
+# part of it), and without the period of a sentence it ends.
 off_pattern() {
   { grep -rhoiE '\.fidfab/reviews/[A-Za-z0-9_.-]*response[A-Za-z0-9_.-]*' "$@" || true; } \
     | sed 's/\.*$//' | LC_ALL=C sort -u | { grep -v -- '-response\.md$' || true; }
@@ -525,7 +525,7 @@ done < <(off_pattern components)
 # records.
 # A comment is the way out where GitHub refuses the artifact (a preview, and on github.com
 # alone), so the prompt names it once, after the request, in the sentence of that refusal:
-# read from the last full stop before the command, it begins with the condition the prompt
+# read from the last period before the command, it begins with the condition the prompt
 # words, up to its parenthesis, which the main clause follows. A text check reads words, not
 # meaning: a condition added inside the parenthesis is not seen. The description is written
 # after both, and says where the records are. The request is pinned whole: its closing

@@ -4,10 +4,16 @@
 // the protocol, and (when credentials are present) answers a prompt.
 //
 // Usage:
-//   node acp-smoke.mjs [--handshake-only] [--expect-command <name>] [--timeout <s>] -- <agent command> [args...]
+//   node acp-smoke.mjs [--handshake-only] [--expect-command <name>] [--expect-session-model]
+//                      [--timeout <s>] -- <agent command> [args...]
 //
 // --expect-command opens a session, also with --handshake-only, and fails unless the
 // agent offers that slash command in it (a skill of an installed plugin, for example).
+// --expect-session-model fails a prompt unless the model the session's row names ("Opus 5.6")
+// answered it and no other version of its family did (claude-opus-5-5), by the models the
+// agent says answered (Claude's adapter: `_meta.quota.model_usage`). Claude Code that the API
+// refuses a model goes on to an older one, and the turn succeeds all the same. Claude's
+// names only.
 //
 // Exit codes: 0 ok, 1 protocol/handshake failure or a missing command, 2 prompt failed
 // or wrong answer, 3 timeout.
@@ -17,6 +23,7 @@ import { createInterface } from "node:readline";
 const argv = process.argv.slice(2);
 let handshakeOnly = false;
 let expectCommand = "";
+let expectSessionModel = false;
 let timeoutSec = 180;
 const sep = argv.indexOf("--");
 const opts = sep >= 0 ? argv.slice(0, sep) : argv;
@@ -24,11 +31,27 @@ const cmd = sep >= 0 ? argv.slice(sep + 1) : [];
 for (let i = 0; i < opts.length; i++) {
   if (opts[i] === "--handshake-only") handshakeOnly = true;
   else if (opts[i] === "--expect-command") expectCommand = opts[++i];
+  else if (opts[i] === "--expect-session-model") expectSessionModel = true;
   else if (opts[i] === "--timeout") timeoutSec = Number(opts[++i]);
 }
 if (cmd.length === 0) {
-  console.error("usage: acp-smoke.mjs [--handshake-only] [--expect-command name] [--timeout s] -- <command> [args]");
+  console.error("usage: acp-smoke.mjs [--handshake-only] [--expect-command name] [--expect-session-model] [--timeout s] -- <command> [args]");
   process.exit(64);
+}
+
+// Why the models that answered are not the one the session's row `shown` names, or "". The row
+// "Opus 5.6" is claude-opus-5-6 (a date such as -20261201 or a suffix such as [1m] aside), and
+// so is "Opus 5.6 (1M context)", the adapter's row for a pin such as claude-opus-5-6[1m].
+function modelMismatch(shown, answered) {
+  const row = /^([A-Za-z]+) (\d+(?:\.\d+)*)(?:\s+\(\d+[mk] context\))?$/i.exec(shown ?? "");
+  if (!row) return `the session's model row ${JSON.stringify(shown ?? "")} names no model and version`;
+  if (answered.length === 0) return "the agent does not say which model answered";
+  const family = answered
+    .map((id) => /^claude-([a-z]+)-(\d+(?:-\d+)*?)(?:-\d{8})?(?:\[[^\]]*\])?$/.exec(id))
+    .filter((id) => id && id[1] === row[1].toLowerCase());
+  const same = family.filter((id) => id[2].replaceAll("-", ".") === row[2]);
+  if (same.length > 0 && same.length === family.length) return "";
+  return `the session shows ${shown}, but ${answered.join(", ")} answered`;
 }
 
 const MAGIC = "FIDFAB_ACP_OK";
@@ -91,6 +114,10 @@ try {
 
   const session = await request("session/new", { cwd: process.cwd(), mcpServers: [] });
   console.log(`acp-smoke: session ${session.sessionId}`);
+  // Which model the session runs, as the agent names it (Claude's adapter: the CLI's row).
+  const model = session.configOptions?.find((o) => o.category === "model");
+  const row = model?.options?.find((o) => o.value === model.currentValue);
+  if (model) console.log(`acp-smoke: model ${model.currentValue}${row?.name ? ` (${row.name})` : ""}`);
   if (expectCommand) {
     // The agent lists its commands in a session update, after it has answered session/new.
     for (let i = 0; i < 300 && !commands.includes(expectCommand); i++) await new Promise((r) => setTimeout(r, 100));
@@ -103,8 +130,13 @@ try {
     prompt: [{ type: "text", text: `Reply with exactly the token ${MAGIC} and nothing else. Do not use any tools.` }],
   });
   console.log(`acp-smoke: stopReason=${result.stopReason} text=${JSON.stringify(agentText.trim()).slice(0, 200)}`);
+  // Which models answered, as the agent says (Claude's adapter: Claude Code's `modelUsage`).
+  const answered = (result._meta?.quota?.model_usage ?? []).map((u) => u?.model).filter((m) => typeof m === "string");
+  console.log(`acp-smoke: answered by ${answered.join(", ") || "a model the agent does not name"}`);
+  const wrongModel = expectSessionModel ? modelMismatch(row?.name, answered) : "";
+  if (wrongModel) console.error(`acp-smoke: ${wrongModel}`);
   done = true; clearTimeout(timer); child.kill();
-  process.exit(agentText.includes(MAGIC) ? 0 : 2);
+  process.exit(agentText.includes(MAGIC) && !wrongModel ? 0 : 2);
 } catch (err) {
   console.error(`acp-smoke: ${err.message}`);
   done = true; clearTimeout(timer); child.kill();

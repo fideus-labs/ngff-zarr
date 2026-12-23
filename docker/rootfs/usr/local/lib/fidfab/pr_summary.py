@@ -776,7 +776,7 @@ def checks(pr, tree, since=None, earlier=(), cited=()):
     """GitHub's checks of the pull request's head, each passed, failed, skipped or unknown as
     checks.jq counts them for the steward, but for a run still going, which says nothing yet
     where a run of the check for this head has ended; stale where that head is not the code
-    compared. Of a check's entries, a cancelled run is set aside where a later run of it stands
+    compared. Of a check's entries, a canceled run is set aside where a later run of it stands
     beside it, or where it ended before `since`, a time when the head was another commit.
     `earlier`, the checks read for an earlier head with this tree: one GitHub does not list now
     (none yet, for a head pushed seconds before) stands as it was read, and says for which
@@ -816,12 +816,12 @@ def checks(pr, tree, since=None, earlier=(), cited=()):
             status = "unknown"
         merged.setdefault(name, []).append({
             "status": status, "result": "in progress" if entry["pending"] else entry["result"] or "no result",
-            "cancelled": entry["result"] == "CANCELLED" and not entry["pending"], "pending": entry["pending"],
+            "canceled": entry["result"] == "CANCELLED" and not entry["pending"], "pending": entry["pending"],
             "started": moment(entry["started"]), "ended": moment(entry["ended"])})
 
     def after(other, run):
         """Whether `other` is a later run than `run`: it started after `run` did (or ended, for
-        a run cancelled before it started), or is queued and has not started."""
+        a run canceled before it started), or is queued and has not started."""
         mark = run["started"] or run["ended"]
         if other["started"]:
             return bool(mark) and other["started"] > mark
@@ -847,12 +847,12 @@ def checks(pr, tree, since=None, earlier=(), cited=()):
         name = names[identity]
         # The rollup keeps every run of a check, and a commit pushed again (the trim of the
         # history rewrite's checkpoints takes the branch back to one that was the head before)
-        # has the runs of each time it was the head. A run cancelled there says nothing of the
+        # has the runs of each time it was the head. A run canceled there says nothing of the
         # code: where a later run stands beside it, or where it ended while another commit was
-        # the head (`since`; a push to that one cancelled it), it is named, not counted.
+        # the head (`since`; a push to that one canceled it), it is named, not counted.
         aside = {}
         for n, e in enumerate(entries):
-            if not e["cancelled"]:
+            if not e["canceled"]:
                 continue
             if any(after(o, e) for o in entries if o is not e):
                 aside[n] = "CANCELLED, followed by a later run"
@@ -871,7 +871,7 @@ def checks(pr, tree, since=None, earlier=(), cited=()):
             status, detail = "stale", detail + "; for a head with other code than the commit compared"
         item = {"id": "check:" + name, "name": name, "status": status, "detail": detail, "commit": commit}
         # No run of this head has ended, and the check was read for an earlier head with this
-        # tree (the trim's push, or a checkpoint's, seconds before; a run cancelled there) with a
+        # tree (the trim's push, or a checkpoint's, seconds before; a run canceled there) with a
         # result: that result, of the same code, stands. Ranked and counted by what GitHub says
         # of this head.
         earlier_one = before.get(item["id"])
@@ -997,7 +997,7 @@ def _gif_size(data):
     width, height, flags = struct.unpack("<HHB", data[6:11])
     at, images = 13 + (3 << ((flags & 7) + 1) if flags & 0x80 else 0), 0
     while data[at] != 0x3B:  # blocks to the trailer
-        if data[at] == 0x2C:  # an image: its descriptor, its own colours, the code size, its data
+        if data[at] == 0x2C:  # an image: its descriptor, its own colors, the code size, its data
             local = data[at + 9]
             at += 10 + (3 << ((local & 7) + 1) if local & 0x80 else 0) + 1
             images += 1
@@ -1766,7 +1766,7 @@ def collect(store, args):
     head = commit_of(args.head or "HEAD")
     if not head:
         raise Fail("no commit %s" % (args.head or "HEAD"))
-    # When the checks were read: taken before the request, so that a cancelled run of a later
+    # When the checks were read: taken before the request, so that a canceled run of a later
     # head is not set aside by a cutoff that falls after the read (cutoff()).
     read_at = now()
     pr, why = (None, "this was an offline collection") if args.offline else pull_request()
@@ -2073,9 +2073,9 @@ def facts_key(facts):
 
 
 def cutoff(read, facts, pr):
-    """The time before which a cancelled run of the pull request's head is not counted (checks()),
+    """The time before which a canceled run of the pull request's head is not counted (checks()),
     from `read`, the last reading of the checks for the facts. Where that reading was of another
-    head, the head now was not the head then: a run of it cancelled before that is of an earlier
+    head, the head now was not the head then: a run of it canceled before that is of an earlier
     time it was. That time is kept with the checks read for this head, so that the next reading
     agrees. The last reading, not the facts': a head read with the same results is a head seen
     all the same."""
@@ -2241,7 +2241,7 @@ def fallback(facts):
     files = sorted(facts["files"], key=lambda f: ("same_as" in f, -(f["additions"] + f["deletions"])))
     totals, base, head = facts["totals"], facts["comparison"]["base"]["sha"], facts["comparison"]["head"]["sha"]
     if not files:
-        raise Fail("no file differs between %s and %s: nothing to summarise" % (base[:12], head[:12]))
+        raise Fail("no file differs between %s and %s: nothing to summarize" % (base[:12], head[:12]))
 
     def what(f):
         size = "binary" if f["binary"] else "+%d -%d lines" % (f["additions"], f["deletions"])
@@ -2404,8 +2404,8 @@ def svg(diagram, clean):
     runs in the gaps between the rows and in a lane beside them, down on the right and up on
     the left, so that no edge passes through a box. In a gap each of those has a line of its
     own, and below them each caption of a curve has one, so no two captions share a line.
-    Kinds differ by the mark before the label and by the stroke, never by colour: everything
-    is drawn in the colour of the text, light or dark."""
+    Kinds differ by the mark before the label and by the stroke, never by color: everything
+    is drawn in the color of the text, light or dark."""
     nodes = diagram["nodes"]
     ids = [n["id"] for n in nodes]
     out = {i: [] for i in ids}

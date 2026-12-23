@@ -1,6 +1,6 @@
 // fidfab: large development implementation (roadmap)
 //
-// Claude Code (fable) researches and drafts a roadmap of work items — each with
+// Claude Code (opus) researches and drafts a roadmap of work items — each with
 // research notes, an implementation plan and acceptance criteria — and
 // iterates with the human. Codex critiques it (Gemini in its place once Codex fails, here or at the
 // preflight; both failing stop at a gate), Claude addresses the critique,
@@ -18,12 +18,12 @@ digraph FidfabLarge {
   bootstrap [import="components/bootstrap.fabro"]
   preflight [import="components/preflight.fabro"]
 
-  draft    [label="Research & draft roadmap (Claude fable)", class="claude fable plan",
-            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  draft    [label="Research & draft roadmap (Claude opus)", class="claude opus plan",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
             prompt="@components/prompts/roadmap-draft.md"]
   gate     [shape=hexagon, label="Review the roadmap draft. Approve, or type feedback to revise.", max_visits=25]
-  revise   [label="Revise roadmap (Claude fable)", class="claude fable plan",
-            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  revise   [label="Revise roadmap (Claude opus)", class="claude opus plan",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
             prompt="@components/prompts/roadmap-revise.md", max_visits=25]
 
   critique [label="Critique roadmap (Codex astra)", class="codex astra review",
@@ -39,8 +39,8 @@ digraph FidfabLarge {
             label="Neither Codex nor Gemini could critique the roadmap: a usage limit, a login or another error (see the critique stages in the run's log). Retry once it is lifted, or continue without the critique, which .fidfab/reviews/roadmap-critique.md will say. Once Codex is down in this run a retry goes to Gemini. Typed text retries."]
   critique_skipped [label="Record the skipped critique",
             script="{ fidfab-state stage || [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Roadmap critique skipped: neither Codex nor Gemini could critique the roadmap (a usage limit, a login or another error) and a person chose to continue without it.' > .fidfab/reviews/roadmap-critique.md"]
-  address  [label="Address critique (Claude fable)", class="claude fable plan",
-            backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  address  [label="Address critique (Claude opus)", class="claude opus plan",
+            backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
             prompt="@components/prompts/roadmap-address-critique.md"]
   final    [shape=hexagon, label="Final roadmap review. Approve to commit, or type feedback to revise again.", max_visits=25]
 

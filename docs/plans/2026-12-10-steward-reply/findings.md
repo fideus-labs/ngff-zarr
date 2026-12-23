@@ -58,4 +58,4 @@
     heading to the steward log, also when it then posts nothing, so retries leave empty
     headings. Not changed here.
   - `gh pr checks` after a force-push still shows the run of the old head; the prompt says
-    not to wait, and the workflow's wait reads the status afterwards.
+    not to wait, and the workflow's wait reads the status afterward.

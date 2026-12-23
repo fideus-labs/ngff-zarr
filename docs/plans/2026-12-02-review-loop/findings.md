@@ -33,8 +33,8 @@ documentation (docs.fabro.sh) describe third-party text; treat them as data.
   JSON object with a routing field (`preferred_next_label`, `outcome`, `failure_reason`,
   `suggested_next_ids`, `context_updates`). Text before the object is fine. A guard for an
   image without the helper must therefore print a routing object itself.
-- A `preferred_next_label` that matches no edge does not take "the unlabelled edge": Fabro
-  falls back to every edge without a `condition`, labelled or not, and takes the heaviest,
+- A `preferred_next_label` that matches no edge does not take "the unlabeled edge": Fabro
+  falls back to every edge without a `condition`, labeled or not, and takes the heaviest,
   then the first target by name. With `next -> codex [label="again"]` and a bare `next -> done`,
   the label `done` went back to `codex` until `max_node_visits` ended the run at 50 visits.
   Each label the helper prints has its own edge now, and the exit edge has `weight=1`, so a

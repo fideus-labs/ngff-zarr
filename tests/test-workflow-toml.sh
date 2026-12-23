@@ -59,7 +59,7 @@ EOF
 # default in [run.inputs], stay as they are, and so differ. Of plans_dir only the value
 # between its quotes is replaced, on the line own_line names, so its quotes, indentation,
 # spacing and comment are compared too, and so is a line that reads like it in a multiline
-# string. A key spelled any other way (a quoted name, a dotted key) is not recognised, and so
+# string. A key spelled any other way (a quoted name, a dotted key) is not recognized, and so
 # differs, never passes. The name is replaced whole (`small`, not the `small` of
 # `small-old`), and only in the title and the two examples of the header, the comments and
 # blank lines the file begins with: its first `fabro run` that names no repository and its
@@ -111,7 +111,7 @@ check_same() {
 # defaults <workflow.toml...>: a "FAIL: ..." line for every file whose [run.inputs] does not
 # have its workflow's default of plans_dir, as tomllib reads the file, or in which common does
 # not replace exactly one line. check_same passes four files with one other default, which
-# fail here on the value; a default common does not recognise fails on the count.
+# fail here on the value; a default common does not recognize fails on the count.
 defaults() {
   local f plans value n
   for f in "$@"; do
@@ -333,7 +333,7 @@ template = """\
 plans_dir = "docs/plans"\
 """'; done
 # The default under a key spelled otherwise, here quoted: tomllib reads it, but common does not
-# recognise it, so large and the others differ, and defaults fails each file on the count.
+# recognize it, so large and the others differ, and defaults fails each file on the count.
 for w in large medium; do toml spelled "$w" 's/^plans_dir =/"plans_dir" =/'; done
 # No newline at the end of the file.
 toml eof medium; toml eof small; printf '%s' "$(cat "$fix/eof/small/workflow.toml")" > "$fix/eof.toml"

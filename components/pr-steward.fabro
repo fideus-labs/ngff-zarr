@@ -14,7 +14,7 @@
 // that moved seconds before and never find its checks complete. Its timeout is
 // explicit and above the helper's three hours: Fabro ends a script node after 10
 // minutes otherwise. The helper prints a line every half hour, since a stage
-// quiet for the graph's stall_timeout gets the run cancelled. A wait that fails
+// quiet for the graph's stall_timeout gets the run canceled. A wait that fails
 // goes on to the status stage. After a failed steward nothing on the pull
 // request is waited for, so that retry keeps its plain hour (backoff).
 //
@@ -122,7 +122,7 @@ digraph PRSteward {
   done    [shape=diamond, label="PR green & quiet"]
 
   start   -> mark -> status
-  mark    -> status  [condition="outcome=failed"]  // unlabelled, the steward works all the same
+  mark    -> status  [condition="outcome=failed"]  // unlabeled, the steward works all the same
   status  -> steward [label="work"]
   status  -> screen  [label="review"]
   status  -> auto    [label="auto"]
