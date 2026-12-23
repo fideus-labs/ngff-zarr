@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # test-build.sh — host-side check that docker/build.sh passes the host's claude / codex
-# version to the build as a floor (">=<version>") unless the version is set by hand, and
+# version to the build as a floor (">=<version>"), claude's own 2.1.354 where the host's
+# claude is older or missing, unless the version is set by hand, and
 # that the Dockerfile quotes the specs that receive it, that PONYTAIL_REF, the skills' refs and
 # SKILLS_CLI_VERSION reach the build when set, that the Dockerfile pins each ref to a full
 # commit and the skills CLI to a release, that its skills step runs the release
@@ -55,14 +56,28 @@ check() { # name, expected version build args
   if [[ "$(cat "$FIDFAB_TEST_LOG")" == "$2" ]]; then echo "ok   $1"; else echo "FAIL $1: $(cat "$FIDFAB_TEST_LOG")"; fail=1; fi
 }
 
+HOST_claude="2.1.400 (Claude Code)" docker/build.sh >/dev/null
+check "host versions -> passed as floors" "CLAUDE_CODE_VERSION=>=2.1.400 CODEX_VERSION=>=0.154.0 "
+
+# claude has a floor of its own, the first that takes opus for Opus 5.6: a cached agents' layer
+# from before it is rebuilt once, wherever the host's claude stands below it or is missing.
 docker/build.sh >/dev/null
-check "host versions -> passed as floors" "CLAUDE_CODE_VERSION=>=2.1.325 CODEX_VERSION=>=0.154.0 "
+check "host claude below the image's own floor -> that floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
+
+HOST_claude="2.1.354 (Claude Code)" docker/build.sh >/dev/null
+check "host claude at the image's own floor -> that floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
 
 CLAUDE_CODE_VERSION=latest docker/build.sh >/dev/null
 check "explicit CLAUDE_CODE_VERSION wins" "CLAUDE_CODE_VERSION=latest CODEX_VERSION=>=0.154.0 "
 
+CLAUDE_CODE_VERSION=2.1.325 docker/build.sh >/dev/null
+check "explicit CLAUDE_CODE_VERSION wins over the floor" "CLAUDE_CODE_VERSION=2.1.325 CODEX_VERSION=>=0.154.0 "
+
 HOST_claude="" docker/build.sh >/dev/null
-check "host claude prints no version -> no floor for it" "CODEX_VERSION=>=0.154.0 "
+check "host claude prints no version -> the image's own floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
+
+HOST_codex="" docker/build.sh >/dev/null
+check "host codex prints no version -> no floor for it" "CLAUDE_CODE_VERSION=>=2.1.354 "
 
 # The refs of the ponytail plugin and of the three skills are pinned in the Dockerfile, and
 # the skills CLI is its default; an override reaches the build.

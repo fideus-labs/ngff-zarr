@@ -58,7 +58,7 @@ a Docker sandbox image and tests. Keep the following in mind.
   all of them by the pattern of their names, `.fidfab/reviews/*-response.md`, the folders
   `.fidfab/reviews-<n>/`, and by their own names the two records of a decision the pattern
   does not take, the personal-data decision (`personal-data-decision.md`) and the coverage
-  check's `coverage.md` (behaviour left untested on purpose, and why), and tell it to read them
+  check's `coverage.md` (behavior left untested on purpose, and why), and tell it to read them
   and, for a thread that repeats a finding one of them decided, to name the review and its
   decision in the reply and decide again on the code as it is now.
   The record of a new review takes a name that ends in `-response.md`. The test checks
@@ -147,10 +147,11 @@ a Docker sandbox image and tests. Keep the following in mind.
   or the skills step of `docker/Dockerfile` (it runs the nvidia stage's install step and the
   skills step), to the order of its layers, to the runtime `tests/test-image.sh` picks or its
   list of tests, or to `.github/workflows/image.yml`. The order is for Docker's cache, which
-  CI's cold build of the image does not have. `build.sh` passes the host's `claude`
-  and `codex` versions as floors, so the agents' layer and all after it are rebuilt whenever
-  the host's have moved: what installs without an agent (the CodeRabbit CLI, Serena,
-  cocoindex-code) goes above the agents, which are in the last stage. `docker/rootfs/` is
+  CI's cold build of the image does not have. `build.sh` passes the host's `claude` and `codex`
+  versions as floors (`claude` at 2.1.354 at least, the first that takes `opus` for Opus 5.6),
+  so the agents' layer and all after it are rebuilt whenever the host's have moved: what
+  installs without an agent (the CodeRabbit CLI, Serena, cocoindex-code) goes above the agents,
+  which are in the last stage. `docker/rootfs/` is
   copied after the baked clone's warm build, so a helper edit does not redo it; only what the
   clone and the warm build run (`ssh_known_hosts`, `fidfab-warm-cache`) is copied ahead of
   them. The image has two targets,
@@ -167,9 +168,25 @@ a Docker sandbox image and tests. Keep the following in mind.
   variable, and hands the `+cuNNN` it gets to `uv tool install --torch-backend`. For a driver
   older than every CUDA build uv knows (418.39) torch resolves `+cpu`, and the stage fails.
 - `tests/test-model-aliases.sh` must pass after any change to a `.fabro`, a `fidfab-*-acp`
-  wrapper or `tests/check-model-aliases.sh` (`validate-workflows.sh` runs the check too).
+  wrapper or `tests/check-model-aliases.sh` (`validate-workflows.sh` runs it too).
   Workflows pass model aliases (`--model astra`), never literal IDs; exact IDs are pinned with
-  `FIDFAB_MODEL_*` in `[run.environment.env]`.
+  `FIDFAB_MODEL_*` in `[run.environment.env]`. Every Claude node passes `--model opus`: `fable`
+  is no alias of `fidfab-claude-acp` since its stages moved to opus (2026-12-22), so the check
+  fails on a node that names it, on one that names the wrapper's other alias (`sonnet`, kept
+  for a direct caller), and on one without `--model`, which would run the account's default
+  model (a wrapper takes no `--model` only where its aliases list `""`, as Codex's do). An
+  alias is resolved by the Claude Code the stage runs, which `claude-agent-acp` takes from its
+  own SDK unless `CLAUDE_CODE_EXECUTABLE` names one; that CLI lags the image's `claude`
+  (2.1.353 took `opus` for claude-opus-5-5, the image's 2.1.354 for claude-opus-5-6: requests
+  to a stub API, 2026-12-22), so `fidfab-claude-acp` hands the adapter the image's `claude`,
+  which `build.sh` keeps at the host's version or newer, and at 2.1.354 at least. Not one older
+  than the `minimumClaudeCodeVersion` of the adapter's `package.json` (2.1.327 in 0.119.0; an
+  image built with an old `CLAUDE_CODE_VERSION`), which fails every session at its start: the
+  adapter keeps its own CLI then, as for a `claude` whose version the wrapper cannot read, and
+  the wrapper warns. An adapter that names no minimum, or whose `package.json` the wrapper
+  cannot read, is held to 2.1.328: 0.114.0 to 0.118.1 name none and need 2.1.326 to 2.1.328 all
+  the same (their READMEs; 0.118.1 with a `claude` that says 2.1.325 failed `session/new`,
+  2026-12-22).
 - `tests/test-codex-model.sh` must pass after any change to `fidfab-codex-acp` or
   `docker/config/codex-config.toml`.
 - `tests/test-pr-steward.sh` must pass after any change to `fidfab-pr-status`,
@@ -252,9 +269,9 @@ a Docker sandbox image and tests. Keep the following in mind.
 - Node shapes: `Mdiamond` start, `Msquare` exit, `hexagon` human gate, `insulator` wait,
   `diamond` conditional, `script=` command node, `backend="acp"` + `acp.command=` for
   Claude Code / Codex. Use `output_schema="routing"` on nodes that pick the next edge.
-- Every node with labelled (conditional) edges needs one unlabelled fallback edge.
+- Every node with labeled (conditional) edges needs one unlabeled fallback edge.
   That edge is not preferred, though: a `preferred_next_label` that matches no edge falls back
-  to every edge without a `condition`, labelled or not, heaviest first, then by target name.
+  to every edge without a `condition`, labeled or not, heaviest first, then by target name.
   Give each label a script prints its own edge, and the edge that must be the fallback a
   `weight` (probe runs on 2026-12-02, Fabro 0.423: a loop whose exit label had no edge went
   back in until `max_node_visits`).
@@ -270,7 +287,7 @@ a Docker sandbox image and tests. Keep the following in mind.
   deadline (petri's command step at the revision Fabro 0.423 pins, read on 2026-12-03). The
   steward's wait is a script node, `fidfab-pr-wait`, so it sets a `timeout` above the three
   hours the helper listens and has an `outcome=failed` edge to the status check.
-- A run that emits no event for the graph's `stall_timeout` is cancelled, a quiet script node
+- A run that emits no event for the graph's `stall_timeout` is canceled, a quiet script node
   included; a command's output is such an event, a pending human question parks the clock
   (petri's watchdog and Fabro's `stall.rs` test, same revision). `fidfab-pr-wait` prints a line
   every half hour for that, and `tests/test-pr-steward.sh` holds that interval under every
@@ -288,7 +305,7 @@ a Docker sandbox image and tests. Keep the following in mind.
   been down for an hour; the messages are not documented, so a gh that words them otherwise
   gets the hour, not the three (probe with the real gh, same day).
 - `gh pr checks` lists only the latest run of a check (same name, workflow and event), while
-  `gh pr view --json statusCheckRollup` has every entry, a cancelled run beside its rerun
+  `gh pr view --json statusCheckRollup` has every entry, a canceled run beside its rerun
   included (`aggregate.go` and `export_pr.go` of gh 2.106.0, read on 2026-12-03).
   `fidfab-pr-status` and `fidfab-pr-wait` both count the rollup, with `checks.jq`: a wait that
   counted otherwise would go on where the status check has work for the steward.
@@ -352,7 +369,7 @@ a Docker sandbox image and tests. Keep the following in mind.
     reason.
   - Hooks see `FABRO_RUN_ID=petri`; the run id is the checkpoint's `Fabro-Run:` trailer.
   - Each hook writes a `.fabro-hook-context-*.json` into the workspace, which checkpoints commit
-    unless `[run.checkpoint] exclude_globs` lists it. The server honours `exclude_globs` even
+    unless `[run.checkpoint] exclude_globs` lists it. The server honors `exclude_globs` even
     though `fabro validate` calls it ignored, but an ignored path named there fails the
     checkpoint's `git add` ("paths are ignored"): `.fidfab/` is kept out by `.git/info/exclude`
     alone, and every helper that writes it restores first, which writes that exclusion.
@@ -525,11 +542,15 @@ a Docker sandbox image and tests. Keep the following in mind.
   the server, and `fabro run` ignores `[run.environment] id` (Fabro 0.396). The environment must
   be in the server catalog (`scripts/setup.sh environment`) and selected with
   `--environment fidfab`, else runs silently use `default` (`buildpack-deps:noble`).
-  `[run.environment.image]` is not honoured as a run-level override; `resources` and `lifecycle` are.
+  `[run.environment.image]` is not honored as a run-level override; `resources` and `lifecycle` are.
 
 ## Style
 
 - Commit messages: imperative subject under 72 characters, body explains why.
+- American English in everything the repository holds: code, comments, output, prompts,
+  documentation and the records in `docs/plans/` (behavior, canceled, labeled, summarize,
+  analyze, gray, afterward; November 10, 2026). What others spell stays as they spell it: a
+  quotation, or a name such as GitHub's `CANCELLED` and `aria-labelledby`.
 - No emojis outside the README's headings and feature list. Plain Markdown. Do not add
   dependencies to the image without a comment explaining what uses them.
 - Copyright Fideus Labs LLC, MIT licensed.

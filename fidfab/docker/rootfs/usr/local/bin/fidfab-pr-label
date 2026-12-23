@@ -54,11 +54,11 @@ for try in 1 2 3; do
 
   if [[ "$1" == add ]]; then
     [[ -z "$on" ]] || { echo "PR #$number already has the label $on"; exit 0; }
-    # A label GitHub creates on the fly, when one is added that the repository lacks, is grey
+    # A label GitHub creates on the fly, when one is added that the repository lacks, is gray
     # and has no description (what its REST API is known to do; not probed). Created here
     # first, it says what it means. Mostly it exists and this fails, which is fine. A create
     # that failed otherwise (a 502, a token that may not create labels) is tried again: the
-    # add would create the label grey, and no later run describes a label that is on.
+    # add would create the label gray, and no later run describes a label that is on.
     # Whether it exists is asked by its name, which GitHub answers without regard to case and
     # with a 404 when it does not (`gh label list --search` ranks any word of the query, in
     # names and descriptions, and returns 30).
@@ -69,11 +69,11 @@ for try in 1 2 3; do
         { echo "fidfab-pr-label: cannot create the label $label:" >&2; cat "$err" >&2; continue; }
     fi
     gh api --method POST "repos/{owner}/{repo}/issues/$number/labels" -f "labels[]=$label" >/dev/null || continue
-    echo "PR #$number labelled $label"
+    echo "PR #$number labeled $label"
   else
     [[ -n "$on" ]] || { echo "PR #$number does not have the label $label"; exit 0; }
     gh api --method DELETE "repos/{owner}/{repo}/issues/$number/labels/$on" >/dev/null || continue
-    echo "PR #$number no longer labelled $on"
+    echo "PR #$number no longer labeled $on"
   fi
   exit 0
 done

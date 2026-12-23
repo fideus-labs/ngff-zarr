@@ -7,7 +7,7 @@
   reviews were addressed first; listed the stages in the new order in `pull-request.md`; synced
   the vendored copies.
 - 2026-11-25: Added `tests/test-pipeline-order.sh` and called it from
-  `tests/validate-workflows.sh`. Mutation checks, each restored afterwards: the old chain in one
+  `tests/validate-workflows.sh`. Mutation checks, each restored afterward: the old chain in one
   workflow, the three graphs as on `main`, `coderabbit-review-fix.md` as on `main`, a later
   record named in `address-codex.md`, and `verify` without its coverage import all fail.
 - 2026-11-25: README, `docs/workflows.md`, `docs/testing.md` and AGENTS.md updated.

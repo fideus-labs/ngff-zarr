@@ -90,7 +90,7 @@ Each is met unless it says otherwise; the checks named are in `tests/test-pr-sum
 - [x] A documented dry run writes the reports locally and publishes nothing
       (`docs/pr-summary.md`, "A dry run").
 - [x] The documentation covers configuration, commands, output locations, permissions,
-      failure behaviour, provenance, freshness and limitations (`docs/pr-summary.md`).
+      failure behavior, provenance, freshness and limitations (`docs/pr-summary.md`).
 
 ## Not done here
 
@@ -100,7 +100,7 @@ Each is met unless it says otherwise; the checks named are in `tests/test-pr-sum
 - `docs/graphs/*.svg` are not rendered again: `fabro graph` needs a configured Fabro server,
   which the sandbox does not have. A person runs `scripts/render-graphs.sh`.
 - The HTML page and its drawing were checked by structure and geometry, not by eye: the
-  sandbox has no browser and nothing that rasterises SVG.
+  sandbox has no browser and nothing that rasterizes SVG.
 - `.github/workflows/` is untouched, as a run must leave it: the new test runs from
   `tests/validate-workflows.sh`, which CI calls. In CI's shallow clone its check of the
   example's reports is skipped with a note (the two commits are not there).

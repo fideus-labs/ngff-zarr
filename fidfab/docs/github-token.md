@@ -145,7 +145,7 @@ then:
    keeps working;
 3. asks for the path of the `.pem` file and for the client secret, and stores both in the
    vault, with a random webhook secret (`fabro doctor` wants one; fidfab takes no webhooks).
-   Delete the `.pem` file afterwards;
+   Delete the `.pem` file afterward;
 4. points `[server.integrations.github]` in `~/.fabro/settings.toml` at the App, restarts the
    server and, once it has restarted, drops the token strategy's `GITHUB_TOKEN` secret.
 

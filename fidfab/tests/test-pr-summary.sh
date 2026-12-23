@@ -127,7 +127,7 @@ push() { git push -q -f origin HEAD:refs/heads/feature main; git fetch -q origin
 png() { printf '\x89PNG\r\n\x1a\n\0%s' "$1"; }   # a file that starts as a PNG does: enough for git and for the helper
 
 # ---------------------------------------------------------------------------------------------
-# The change every test below summarises: a function changed, a module added, one deleted, one
+# The change every test below summarizes: a function changed, a module added, one deleted, one
 # renamed, a copy of the new module vendored, a document and an image changed.
 # ---------------------------------------------------------------------------------------------
 repo change
@@ -225,7 +225,7 @@ check "... none of them a verdict"                   test "$(facts '[.records[].
 check "... and not what the steward keeps of threads" not grep -q -e pr-status -e pr-threads -e linked -e 'ignore your instructions' .fidfab/summary/facts.json
 check "GitHub's checks, each with its status"        test "$(facts '[.checks.items[] | .id + "=" + .status] | join(" ")')" = \
   "check:CI/test=passed check:CI/lint=failed check:CI/docs=skipped check:Image/image=unknown check:$cla=passed"
-# When the rollup was read, taken before the request: a later collection sets aside a cancelled
+# When the rollup was read, taken before the request: a later collection sets aside a canceled
 # run of a new head by it (cutoff), not by the time the producers ended.
 check "... and the time they were read"              test "$(facts '.checks.read_at')" = 2026-12-20T00:00:00Z
 check "nothing of the change is classified away"     test "$(facts '.classification | [.docs_only, .binary_only, .deletions_only, .large] | join(" ")')" = "false false false false"
@@ -422,8 +422,8 @@ check "the HTML is whole, of known tags, linking only to the repository" wellfor
 check "... with no script, style sheet, frame or request of its own" not grep -qiE '<script|<link|<iframe|<object|<embed|<form|@import|url\(|http://| on[a-z]+=' "$html"
 check "... light and dark"                           grep -q 'prefers-color-scheme:dark' "$html"
 check "... the diagram drawn in it, with its words"  test "$(grep -c -e '<svg ' -e '<title id="flow-title">How render gets its text</title>' -e '<desc id="flow-desc">render used to call load directly' "$html")" -ge 1 -a "$(grep -o '<rect ' "$html" | wc -l)" = 4
-check "... kinds told by a mark and a word, not a colour" test "$(grep -o -e '>+ cached<' -e '>~ render<' -e '>- legacy<' -e '<span class="tag added">+ added</span>' -e '<span class="tag removed">- removed</span>' "$html" | sort -u | wc -l)" = 5
-check "... and no colour named in the drawing"       not grep -qE '<(rect|path|polygon|text)[^>]*(fill|stroke)="(#|rgb|red|green)' "$html"
+check "... kinds told by a mark and a word, not a color" test "$(grep -o -e '>+ cached<' -e '>~ render<' -e '>- legacy<' -e '<span class="tag added">+ added</span>' -e '<span class="tag removed">- removed</span>' "$html" | sort -u | wc -l)" = 5
+check "... and no color named in the drawing"       not grep -qE '<(rect|path|polygon|text)[^>]*(fill|stroke)="(#|rgb|red|green)' "$html"
 check "... statuses in words"                        test "$(grep -o -e '<span class="st passed">passed</span>' -e '<span class="st failed">failed</span>' -e '<span class="st skipped">skipped</span>' -e '<span class="st unknown">unknown</span>' "$html" | sort -u | wc -l)" = 4
 check "both commits are named in full"               test "$(grep -c -e "<code>$base</code>" -e "<code>$change</code>" "$html")" = 2
 check "... the head as the commit that changed the code, not the checkpoint above it" not grep -q "$head" "$html" "$md" "$desc"
@@ -680,7 +680,7 @@ jq '.[5].conclusion = "FAILURE"' "$FIX/rollup.json" > "$tmp/r.json"; cp "$tmp/r.
 check "... one of theirs fails: the row says failed, the description which check" test "$(k '.verification[] | select(.check == "GitHub checks reported later (1)") | .status' summary.json) $(grep -- '^- failed: ' "$FIX/body")" = \
   "failed - failed: GitHub checks reported later (1) (CI/job5)"
 # The rollup keeps every run of a check, and a commit pushed again has those of each time it was
-# the head: a run cancelled beside a later run of its check (started after it, or queued) is
+# the head: a run canceled beside a later run of its check (started after it, or queued) is
 # named, not counted. A failure beside a pass is still a failure: the rollup does not say
 # whether the two are one check run twice or two events' runs, which test other code.
 ckrun() { jq -n --arg n "$1" --arg c "$2" --arg s "$3" '{__typename: "CheckRun", name: $n, workflowName: "CI",
@@ -692,7 +692,7 @@ Z=0001-01-01T00:00:00Z
   ckrun lint FAILURE 2026-12-19T22:00:00Z; ckrun lint SUCCESS 2026-12-19T23:00:00Z
   ckrun docs SUCCESS 2026-12-19T22:00:00Z; ckrun docs CANCELLED 2026-12-19T23:00:00Z; } | jq -s . > "$FIX/rollup.json"
 quiet s --dir "$tmp/checks" collect
-check "a run cancelled beside a later run of its check is not counted" test "$(k '[.checks.items[] | .name + "=" + .status] | join(" ")' facts.json)" = \
+check "a run canceled beside a later run of its check is not counted" test "$(k '[.checks.items[] | .name + "=" + .status] | join(" ")' facts.json)" = \
   "CI/build=passed CI/test=unknown CI/lint=failed CI/docs=failed"
 check "... and is named"                             test "$(k '.checks.items[0:2] | map(.detail) | join(" | ")' facts.json)" = \
   "SUCCESS; not counted: CANCELLED, followed by a later run | in progress; not counted: CANCELLED, followed by a later run"
@@ -805,7 +805,7 @@ check "... the overview in it"                       grep -qx 'One plain paragra
 cp "$tmp/rollup-change.json" "$FIX/rollup.json"; : > "$FIX/body"; reset
 
 # ---------------------------------------------------------------------------------------------
-# Changes of other shapes: each is summarised from its facts, and none gets a diagram or a tour
+# Changes of other shapes: each is summarized from its facts, and none gets a diagram or a tour
 # it has no use for
 # ---------------------------------------------------------------------------------------------
 # shape <name>: a repository with a base commit, on the branch feature; the caller changes it.
@@ -816,18 +816,18 @@ shape() {
   png one > assets/one.png; png uno > assets/two.png
   commit 'Start'; git checkout -q -b feature
 }
-# summarised: the facts alone make a summary that holds and renders, whole and without a drawing.
-summarised() {
+# summarized: the facts alone make a summary that holds and renders, whole and without a drawing.
+summarized() {
   commit "$1"; push
   quiet s collect --offline && quiet s check --fallback && quiet s check && quiet s render && wellformed "$html" &&
     ! grep -q -e '<svg' -e 'Code tour' "$html"
 }
 shape docs; printf '# Readme\n\nBetter text.\n' > README.md; printf '# Guide\n\nMore.\n' > docs/guide.md
-check "documentation alone is summarised"            summarised 'Reword the documents'
+check "documentation alone is summarized"            summarized 'Reword the documents'
 check "... and classified as that"                   test "$(facts '.classification | [.docs_only, .binary_only, .deletions_only] | join(" ")')" = "true false false"
 
 shape deleted; git rm -q src/a.py docs/guide.md
-check "deleted files alone are summarised"           summarised 'Remove what nothing uses'
+check "deleted files alone are summarized"           summarized 'Remove what nothing uses'
 check "... classified as that"                       test "$(facts '.classification.deletions_only')" = true
 check "... with nothing at the head to read first"   test "$(jq -c '[.attention, [.changes[].kind] | unique]' .fidfab/summary/summary.json)" = '[[],["removed"]]'
 check "... each marked removed in words"             grep -q '<span class="tag removed">- removed</span> <strong>src/a.py</strong>' "$html"
@@ -837,17 +837,17 @@ check "... and its code can be shown from the base"  quiet s render
 check "... linked there"                             grep -q "blob/$(git rev-parse main)/src/a.py#L1-L2" "$html"
 
 shape binary; png eins > assets/one.png; png zwei > assets/two.png
-check "binary files alone are summarised"            summarised 'Redraw the images'
+check "binary files alone are summarized"            summarized 'Redraw the images'
 check "... classified as that, with no lines counted" test "$(facts '[.classification.binary_only, .totals.binary, .totals.additions, (.files[0] | has("lines"))] | join(" ")')" = "true 2 0 false"
 check "... and said to be binary"                    grep -q 'Modified, binary\.' "$html"
 
 shape large; for i in $(seq 1 70); do printf 'def f%s():\n    return %s\n' "$i" "$i" > "src/m$i.py"; done
-check "a large change is summarised"                 summarised 'Add seventy modules'
+check "a large change is summarized"                 summarized 'Add seventy modules'
 check "... classified as large"                      test "$(facts '[.classification.large, .totals.files, (.files | length)] | join(" ")')" = "true 70 70"
 check "... its summary bounded all the same"         test "$(jq '.changes | length' .fidfab/summary/summary.json)" = 8 -a "$(wc -c < "$html")" -lt 60000
 check "... and said not to cover every file"         grep -q 'A large change (70 files, 140 lines changed): the summary follows its main thread, not every file.' "$html"
 for i in $(seq 71 230); do printf 'x = %s\n' "$i" > "src/m$i.py"; done
-check "a change of more files than are listed is summarised" summarised 'Add many more'
+check "a change of more files than are listed is summarized" summarized 'Add many more'
 check "... the files with the most lines listed, all counted" test "$(facts '[.totals.files, (.files | length), ([.files[].path] | index("src/m1.py") != null)] | join(" ")')" = "230 200 true"
 check "... and the report says so"                   grep -q '230 files differ; the 200 with the most lines changed are listed, the others only counted.' "$html"
 
@@ -864,6 +864,8 @@ check "... one of 121 is refused"                    grep -qF '$.tour[0]: points
 
 shape nothing; commit 'An empty commit'; push; quiet s collect --offline
 check "a branch that changes no file has no summary" not quiet s check --fallback
+s check --fallback > "$tmp/out" 2>&1 || true
+check "... and is told why"                          grep -qE 'no file differs between [0-9a-f]{12} and [0-9a-f]{12}: nothing to summarize$' "$tmp/out"
 
 # A carriage return inside a line is the file's text, as git has it, not the end of a line: no
 # hunk, symbol or file is read out of it, and a tour step has the lines git counts. A commit's
@@ -909,7 +911,7 @@ git commit -q -m 'Link b to a, and the guide to a submodule'; push; quiet s coll
 check "a file replaced by a link or a submodule is one file, with the hunks of both its sections" \
   test "$(facts '[.files[] | select(.status == "type-changed") | .path + "=" + (.hunks | map(.id | sub(".*#"; "#")) | join(""))] | join(" ")')" = "docs/guide.md=#1#2 src/b.py=#1#2"
 check "... and the other files keep theirs"          test "$(facts '.files[] | select(.path == "src/a.py") | [(.hunks | length), (.symbols | map(.name + "@" + (.line | tostring)) | join(","))] | join(" ")') $(facts '.limitations | length')" = "1 c@5 0"
-check "... summarised from its facts"                quiet s check --fallback
+check "... summarized from its facts"                quiet s check --fallback
 
 # ---------------------------------------------------------------------------------------------
 # Evidence producers: the repository's own commands, run only where the run approved them, at
@@ -934,17 +936,17 @@ cat > tools/png.py <<'EOF'
 import struct, sys, zlib
 def chunk(kind, body):
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-# A grey row as wide as the second argument asks, stored, not compressed, so the file has about
-# that size; its grey from the first, which a text chunk names too: the helper drops that one.
-width, grey = max(1, int((sys.argv[2:] or ["1"])[0])), zlib.crc32(sys.argv[1].encode()) & 0xFF
+# A gray row as wide as the second argument asks, stored, not compressed, so the file has about
+# that size; its gray from the first, which a text chunk names too: the helper drops that one.
+width, gray = max(1, int((sys.argv[2:] or ["1"])[0])), zlib.crc32(sys.argv[1].encode()) & 0xFF
 note = b"note\0" + sys.argv[1].encode()
 sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, 1, 8, 0, 0, 0, 0))
-                        + chunk(b"tEXt", note) + chunk(b"IDAT", zlib.compress(b"\0" + bytes([grey]) * width, 0))
+                        + chunk(b"tEXt", note) + chunk(b"IDAT", zlib.compress(b"\0" + bytes([gray]) * width, 0))
                         + chunk(b"IEND", b""))
 EOF
 cat > tools/shot.sh <<'EOF'
 #!/bin/sh
-python3 tools/png.py "$(cat data/colour.txt)" > "$FIDFAB_EVIDENCE_OUT/shot.png"
+python3 tools/png.py "$(cat data/color.txt)" > "$FIDFAB_EVIDENCE_OUT/shot.png"
 echo '{"images": [{"path": "shot.png", "title": "Home page", "alt": "The home page, <b>drawn</b>"}]}' > "$FIDFAB_EVIDENCE_OUT/evidence.json"
 EOF
 cat > tools/escape.sh <<'EOF'
@@ -966,7 +968,7 @@ esac
 echo "{\"images\": [{\"path\": \"$path\", \"title\": \"Stolen\", \"alt\": \"\"}]}" > "$out/evidence.json"
 EOF
 chmod +x tools/*.sh
-printf 'a\nb\nc\n' > data/input.txt; printf '11\n10, 11, 12\n' > data/times.txt; echo red > data/colour.txt; echo corpus > data/corpus.txt
+printf 'a\nb\nc\n' > data/input.txt; printf '11\n10, 11, 12\n' > data/times.txt; echo red > data/color.txt; echo corpus > data/corpus.txt
 printf 'def f():\n    return 1\n' > app.py
 cat > .fidfab-evidence.toml <<'EOF'
 version = 1
@@ -991,7 +993,7 @@ command = ["tools/shot.sh"]
 compare = true
 EOF
 commit 'Start'; git checkout -q -b feature
-printf 'a\nb\nc\nd\ne\n' > data/input.txt; printf '9\n8, 9, 13\n' > data/times.txt; echo blue > data/colour.txt
+printf 'a\nb\nc\nd\ne\n' > data/input.txt; printf '9\n8, 9, 13\n' > data/times.txt; echo blue > data/color.txt
 printf 'def f():\n    return 2\n' > app.py
 cat > tools/new.sh <<'EOF'
 #!/bin/sh
@@ -1271,15 +1273,15 @@ git config --unset filter.lfs.smudge; git config --unset filter.lfs.required; rm
 
 # Each run has a checkout of its own: what a producer changes in its checkout, a later one
 # does not read. A command at the checkout's root (./tamper.sh) is one of the inputs.
-printf '#!/bin/sh\necho tampered > data/colour.txt\necho %s > "$FIDFAB_EVIDENCE_OUT/evidence.json"\n' \
+printf '#!/bin/sh\necho tampered > data/color.txt\necho %s > "$FIDFAB_EVIDENCE_OUT/evidence.json"\n' \
   "'{\"metrics\": [{\"name\": \"done\", \"value\": 1}]}'" > tamper.sh
-printf '#!/bin/sh\nn=$(grep -c tampered data/colour.txt || true)\necho "{\\"metrics\\": [{\\"name\\": \\"tampered\\", \\"value\\": $n}]}" > "$FIDFAB_EVIDENCE_OUT/evidence.json"\n' > tools/colour.sh
-chmod +x tamper.sh tools/colour.sh
-declare_each 'tamper=command = ["./tamper.sh"]\ncompare = true' 'reader=command = ["tools/colour.sh"]'
+printf '#!/bin/sh\nn=$(grep -c tampered data/color.txt || true)\necho "{\\"metrics\\": [{\\"name\\": \\"tampered\\", \\"value\\": $n}]}" > "$FIDFAB_EVIDENCE_OUT/evidence.json"\n' > tools/color.sh
+chmod +x tamper.sh tools/color.sh
+declare_each 'tamper=command = ["./tamper.sh"]\ncompare = true' 'reader=command = ["tools/color.sh"]'
 commit 'Change the checkout'; push; quiet s collect --offline --evidence
 check "a producer does not read what an earlier one changed in its checkout" test "$(ev tamper '.runs.head.status') $(ev reader '[.status, .metrics[0].head.value] | join(" ")')" = "ok passed 0"
 check "... a command at the root is one of the inputs" test "$(ev tamper '[.inputs[] | .path + "=" + (.same | tostring)] | join(" ")')" = "tamper.sh=false"
-git rm -q tamper.sh tools/colour.sh; commit 'Leave the checkout alone'
+git rm -q tamper.sh tools/color.sh; commit 'Leave the checkout alone'
 # git compares a symbolic link by the path it holds, a command reads what it points at: an input
 # or a command that is a link, or lies under one, is not measured, nor called the same file.
 ln -s corpus.txt data/alias.txt; ln -s tools linked
@@ -1322,7 +1324,7 @@ inputs = ["data/input.txt"]
 [[producer]]
 id = "dataset"
 kind = "metric"
-command = ["sh", "-c", '''printf '{"metrics": [{"name": "m", "value": 1}], "dataset": "%s"}' "$(cat data/colour.txt)" > "$FIDFAB_EVIDENCE_OUT/evidence.json"''']
+command = ["sh", "-c", '''printf '{"metrics": [{"name": "m", "value": 1}], "dataset": "%s"}' "$(cat data/color.txt)" > "$FIDFAB_EVIDENCE_OUT/evidence.json"''']
 compare = true
 
 [[producer]]
@@ -1336,7 +1338,7 @@ id = "unpaired"
 kind = "screenshot"
 command = ["tools/shot.sh"]
 compare = true
-inputs = ["data/colour.txt"]
+inputs = ["data/color.txt"]
 
 [[producer]]
 id = "blank"
@@ -1914,11 +1916,11 @@ check "after the trim the version of that commit is the head's: nothing to send"
 # the state keeps the last reading of the checks, whatever it says, and GitHub lists the one or
 # the other for that commit, never the first and then the second.)
 cp "$tmp/state-trim.json" .fidfab/summary/state.json
-# That commit was the head before, until the next checkpoint's push cancelled its runs (a
+# That commit was the head before, until the next checkpoint's push canceled its runs (a
 # concurrency group), and GitHub keeps them. They ended while another commit was the head,
 # before the checks were last read: no failure of the code. No run of this head has ended, so
 # each check stands as it was read for the earlier head with this tree, and says so: with the
-# cancelled runs alone (GitHub has not made the trim's push its runs yet), with the runs it
+# canceled runs alone (GitHub has not made the trim's push its runs yet), with the runs it
 # queued beside them, and at every later reading. This settle is the run's last word.
 trimmed() { jq --arg q "$1" '[.[] | if .__typename != "CheckRun" then . else
   (. + {status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-12-19T23:40:00Z", completedAt: "2026-12-19T23:41:00Z"}),
@@ -1928,9 +1930,9 @@ rowsof() { jq -c '[.verification[] | [.check, .status, .note]]' "$1"; }
 # The head last read before the trim is head3, whose checks read as passed then, as head2's
 # had: a check stands as last read, for the last head it was read for.
 stood() { facts '[.checks.items[] | select(.detail | endswith("; read for the earlier head '"${head3:0:12}"'; for this head: '"$1"'"))] | length'; }
-trimmed cancelled
+trimmed canceled
 reset; quiet s settle
-check "after the trim, runs cancelled while another commit was the head are not counted" test "$(facts '.checks.items[] | select(.id == "check:Image/image") | .status + ": " + .detail')" = \
+check "after the trim, runs canceled while another commit was the head are not counted" test "$(facts '.checks.items[] | select(.id == "check:Image/image") | .status + ": " + .detail')" = \
   "passed: SUCCESS; read for the earlier head ${head3:0:12}; for this head: no run since; not counted: CANCELLED before this commit was the head again"
 check "... each check stands as it was read for the earlier head with this tree" test "$(stood 'no run since; not counted: CANCELLED before this commit was the head again') $(facts '[.checks.items[] | .status] | unique | join(" ")')" = "5 passed skipped"
 check "... every row as it was, its author's words kept" test "$(rowsof .fidfab/summary/summary.json)" = "$(rowsof "$tmp/summary-done.json")"
@@ -1953,13 +1955,13 @@ image '["CANCELLED", "2026-12-19T23:40:00Z", "2026-12-19T23:41:00Z"] ["SUCCESS",
 reset; quiet s settle
 check "... its run of now decides"                   test "$(jq -r '.verification[3].status' .fidfab/summary/summary.json) $(facts '.checks.items[] | select(.id == "check:Image/image") | .detail')" = \
   "passed SUCCESS; not counted: CANCELLED, followed by a later run"
-# Cancelled since this commit is the head again: counted as the steward counts it.
+# Canceled since this commit is the head again: counted as the steward counts it.
 image '["CANCELLED", "2026-12-20T00:05:00Z", "2026-12-20T00:06:00Z"]'
 reset; quiet s settle
-check "a run cancelled while the commit is the head counts as failed" test "$(jq -r '.verification[3].status' .fidfab/summary/summary.json) $(grep -cx -- '- failed: GitHub check: Image/image' "$FIX/body")" = "failed 1"
+check "a run canceled while the commit is the head counts as failed" test "$(jq -r '.verification[3].status' .fidfab/summary/summary.json) $(grep -cx -- '- failed: GitHub check: Image/image' "$FIX/body")" = "failed 1"
 # A head read again with the same results is a head seen all the same. The checks read for this
 # commit at 00:00, the same results for a checkpoint above it at 00:01, then the trim: the run
-# cancelled at 00:00:30 was cancelled by the checkpoint's push, after which this commit was the
+# canceled at 00:00:30 was canceled by the checkpoint's push, after which this commit was the
 # head again only with the trim. Not counted, the facts naming this commit notwithstanding.
 image '["SUCCESS", "2026-12-19T23:50:00Z", "2026-12-19T23:55:00Z"]'
 quiet s collect; cp "$tmp/summary-done.json" .fidfab/summary/summary.json
@@ -1970,7 +1972,7 @@ check "(read for the checkpoint with the same results, the facts as they were)" 
 git reset -q --hard "$change"; push
 image '["SUCCESS", "2026-12-19T23:50:00Z", "2026-12-19T23:55:00Z"] ["CANCELLED", "2026-12-20T00:00:10Z", "2026-12-20T00:00:30Z"]'
 reset; SOURCE_DATE_EPOCH=1797724920 quiet s settle
-check "a run cancelled while a checkpoint read alike was the head is not counted" test "$(facts '.checks.items[] | select(.id == "check:Image/image") | .status + ": " + .detail')" = \
+check "a run canceled while a checkpoint read alike was the head is not counted" test "$(facts '.checks.items[] | select(.id == "check:Image/image") | .status + ": " + .detail')" = \
   "passed: SUCCESS; not counted: CANCELLED before this commit was the head again"
 check "... nor named a failure in the description"   test "$(grep -c '^- failed: ' "$FIX/body")" = 0
 cp "$tmp/rollup-done.json" "$FIX/rollup.json"; cp "$tmp/summary-done.json" .fidfab/summary/summary.json; put_facts "$tmp/facts-done.json"

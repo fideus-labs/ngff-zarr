@@ -27,7 +27,7 @@
 |---|---|
 | `tests/test-pr-summary.sh` | 328 checks, `pr summary: OK` |
 | `tests/validate-workflows.sh` (Fabro 0.447.0-nightly.0, the pinned release) | the four workflows `Validation: OK`; runs the summary test too |
-| A broken label in `pr-summary.fabro`, put back afterwards | `tests/validate-workflows.sh` fails, as it should |
+| A broken label in `pr-summary.fabro`, put back afterward | `tests/validate-workflows.sh` fails, as it should |
 | `scripts/sync-components.sh --check` | in sync |
 | `tests/test-pipeline-order.sh`, `test-logical-commits.sh`, `test-review-loop.sh`, `test-workflow-toml.sh`, `test-effort-levels.sh`, `test-fork-state.sh`, `test-model-aliases.sh`, `test-fabro-version.sh` | pass |
 | `tests/test-pr-steward.sh`, `test-build.sh`, `test-setup.sh`, `test-bootstrap.sh`, `test-review-wrappers.sh`, `test-codex-model.sh` | pass |

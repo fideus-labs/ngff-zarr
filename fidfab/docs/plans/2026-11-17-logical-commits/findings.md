@@ -9,7 +9,7 @@
   fixes); the descriptive commit written by the commit stage was empty, because the
   checkpoints had already committed everything.
 
-## Fabro behaviour the stage depends on
+## Fabro behavior the stage depends on
 
 - The checkpoint push does not update `origin/<branch>` in the sandbox: in this run GitHub
   had the run branch at `HEAD` while `git branch -r` listed only `origin/main`. The prompt

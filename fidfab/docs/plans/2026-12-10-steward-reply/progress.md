@@ -72,7 +72,7 @@
   runs it: a lost answer found at once, and on the retry when that read fails; a new reply to
   a thread ending with ours, the same text by someone else, ours without the marker, ours
   with other line ends, a thread GitHub does not know. 227 checks pass. Mutations: no text
-  compared, no normalising, no `viewerDidAuthor`, no read after the failure, and a failed read
+  compared, no normalizing, no `viewerDidAuthor`, no read after the failure, and a failed read
   taken as a find each fail their checks. AGENTS.md's paragraph rewrapped.
 - 2026-12-10: CodeRabbit review, pass 1 of the review loop. The ungated prompt handed a thread
   to its reviewer when its resolution had failed in an earlier round too, a 502 in two rounds
@@ -183,7 +183,7 @@
 - 2026-12-10: Claude review, pass 5 of the review loop. "Since the listing" went by `createdAt`,
   but a comment of a pending review keeps the time it was drafted as its `createdAt`, and
   nobody else sees it before the review is submitted (GitHub, read on 2026-12-10: of 39 review
-  comments of recent cli/cli pull requests, `createdAt` equalled `draftedAt` for all, and 13
+  comments of recent cli/cli pull requests, `createdAt` equaled `draftedAt` for all, and 13
   were published later, by up to 36 minutes). A comment drafted before the thread's last listed
   one and submitted after the listing read as old: the helper resolved and answered the thread
   over it. Both helpers now go by `publishedAt`: `fidfab-pr-status` orders each thread's

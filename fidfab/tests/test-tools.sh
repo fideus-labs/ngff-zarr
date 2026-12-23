@@ -284,7 +284,7 @@ check python3 -c 'import tomllib'
 # pixi can create an environment offline-free (uses the warm cache if present)
 tmp="$(mktemp -d)"; ( cd "$tmp" && pixi init -q . >/dev/null && pixi --version >/dev/null ) && echo "[tools] ok   pixi init" || { echo "[tools] FAIL pixi init"; fail=1; }
 rm -rf "$tmp"
-# A Rust checkout warmed by fidfab-warm-cache is served from sccache afterwards:
+# A Rust checkout warmed by fidfab-warm-cache is served from sccache afterward:
 # rebuilding into an empty target dir must hit the cache for the library crate.
 tmp="$(mktemp -d)"
 ( cd "$tmp" && export CARGO_TARGET_DIR="$tmp/target" \

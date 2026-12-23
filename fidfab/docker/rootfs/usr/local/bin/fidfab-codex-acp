@@ -11,7 +11,7 @@
 #
 # Credentials: fidfab-bootstrap writes $CODEX_HOME/auth.json from the
 # CODEX_AUTH_JSON_B64 secret (ChatGPT subscription or API key). OPENAI_API_KEY
-# is honoured as well. Approvals and the Codex OS sandbox are disabled because
+# is honored as well. Approvals and the Codex OS sandbox are disabled because
 # the stage already runs inside Fabro's Docker sandbox.
 set -euo pipefail
 

@@ -8,7 +8,7 @@
   the name of one of the six tools. `docs/testing.md` and `docs/setup.md` updated.
 - 2026-12-04: Replayed the changed `RUN`, read from the Dockerfile, under a scratch
   `CARGO_HOME` (cargo 1.100.1, 128 cores): exit 0 after 257 s. While it ran the target dir
-  reached 3.2 GB and the registry 843 MB. Afterwards `/tmp/cargo-install` and the registry
+  reached 3.2 GB and the registry 843 MB. Afterward `/tmp/cargo-install` and the registry
   were gone, the dir standing in for the shared target dir had never been created, and
   `CARGO_HOME` held 95 MB: the six binaries, all of which print their version. A later
   `cargo add` and `cargo build` under the same `CARGO_HOME` fetched and built as usual.

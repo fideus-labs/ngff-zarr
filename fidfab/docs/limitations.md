@@ -87,7 +87,7 @@
 - The `steward-in-progress` label has not been set or removed on GitHub yet: `fidfab-pr-label`
   is tested against a stubbed `gh`, and probe runs of the steward and the history rewrite
   (Fabro 0.423, the `local` environment, the same stub) set it, removed it and went on when
-  either stage failed. It stays on the pull request of a run that fails or is cancelled
+  either stage failed. It stays on the pull request of a run that fails or is canceled
   between the steward's start and the end of the history rewrite, also when a `fabro fork`
   of that run, a new run on a branch of its own, gets to the end, and when the stage that
   removes it fails ([The steward-in-progress label](workflows.md#the-steward-in-progress-label)).

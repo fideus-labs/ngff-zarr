@@ -1,7 +1,7 @@
 # Progress
 
 - 2026-11-18: Surveyed the steward, commit and pull request stages, the effort and alias
-  tests, and Fabro's checkpoint, push and preamble behaviour (see `findings.md`); plan written.
+  tests, and Fabro's checkpoint, push and preamble behavior (see `findings.md`); plan written.
 - 2026-11-18: Added `components/logical-commits.fabro` (node `rewrite`: Claude opus, medium,
   `fidelity="truncate"`) and `components/prompts/logical-commits.md`; imported it as `history`
   after `steward` in `small`, `medium`, `large` and `verify`; synced the vendored components.

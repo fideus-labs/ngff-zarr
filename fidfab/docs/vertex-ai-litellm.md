@@ -292,7 +292,7 @@ Model selection in the workflows:
   `scripts/litellm-proxy.sh logs`) and check that the preflight's Neon request carries
   `reasoning_effort: "medium"`. Debug logging records whole request bodies, that is the
   prompts with the target repository's diffs and source, in the proxy container's Docker log:
-  run the check against a repository without personal data, turn debug logging off afterwards,
+  run the check against a repository without personal data, turn debug logging off afterward,
   and recreate the proxy container to drop its logs. Replace this item with the result.
 
 The `base_url` uses `localhost` because the Fabro server runs on the host and makes the model

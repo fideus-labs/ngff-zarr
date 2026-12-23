@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fidfab-pr-status — summarise the open PR for this branch, list its unresolved review
+# fidfab-pr-status — summarize the open PR for this branch, list its unresolved review
 # threads, and emit a routing directive.
 #
 # Usage: [FIDFAB_STEWARD_GATE=true|false] [FIDFAB_STEWARD_AUTO="<login> ..."] fidfab-pr-status

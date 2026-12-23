@@ -1,6 +1,6 @@
 // fidfab: small development implementation
 //
-// One-shot prompt → Claude Code (fable) implements with a lightweight
+// One-shot prompt → Claude Code (opus) implements with a lightweight
 // planning-with-files record → verification pipeline → PR → change summary →
 // steward loop → history rewritten into logical commits → summary brought up to date.
 //
@@ -16,8 +16,8 @@ digraph FidfabSmall {
 
   bootstrap [import="components/bootstrap.fabro"]
   preflight [import="components/preflight.fabro"]
-  implement [label="Implement (Claude fable)", class="claude fable implement",
-             backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  implement [label="Implement (Claude opus)", class="claude opus implement",
+             backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
              prompt="@components/prompts/implement-small.md"]
 
   has_changes [label="Branch has changes?", script="fidfab-diff --has-changes", output_schema="routing"]

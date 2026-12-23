@@ -35,7 +35,7 @@ digraph ReviewLoop {
   start -> begin -> codex -> claude -> coderabbit -> next
   next -> begin [label="again"]
   // weight: where no label matches (and for a failed node, in a graph that routes failures
-  // on) Fabro takes the heaviest edge without a condition, labelled or not, then the first
+  // on) Fabro takes the heaviest edge without a condition, labeled or not, then the first
   // target by name, which is begin. The exit must win, or the loop has no end.
   next -> done  [label="done", weight=1]
   done -> exit

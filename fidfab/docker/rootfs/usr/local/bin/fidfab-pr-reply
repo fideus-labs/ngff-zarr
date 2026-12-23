@@ -102,7 +102,7 @@ problems() {
   if [[ -f "$out/steward-feedback.md" && "$out/steward-feedback.md" -nt "$replies" ]]; then
     echo "the replies were written before your last feedback, which no revision has answered yet (the revise stage failed or wrote none): type the feedback again for the steward to revise"
   elif [[ -f "$out/steward-unfinished" && ! "$replies" -nt "$out/steward-unfinished" ]]; then
-    echo "the stage that wrote the replies failed afterwards, so they may describe changes it did not finish: type what the steward is to finish or check, and it revises them"
+    echo "the stage that wrote the replies failed afterward, so they may describe changes it did not finish: type what the steward is to finish or check, and it revises them"
   fi
   [[ -f "$threads" ]] || { echo "no screened thread listing ($threads)"; return 0; }
   jq -r --slurpfile t "$threads" '
@@ -185,7 +185,7 @@ fi
 # before the thread is read again, so not only the last comment counts; an older reply of the
 # same text, from before the listing, does not. Fails when the thread cannot be read. Another
 # reply of ours to such a thread is posted. Line ends and surrounding white space do not count,
-# in case GitHub normalises them.
+# in case GitHub normalizes them.
 # shortcut: the latest 100 comments; with more than that since the listing, all it reads are newer,
 # which hold the reply back unless every one of them is ours.
 look() {

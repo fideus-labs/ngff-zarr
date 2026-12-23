@@ -326,7 +326,7 @@ FAIL: mine/workflow.toml lacks the blocking run_complete hook fidfab-history-tre
 status=0
 fail() { echo "FAIL: $*" >&2; status=1; }
 
-# Every workflow that stewards a pull request rewrites its history afterwards, and each
+# Every workflow that stewards a pull request rewrites its history afterward, and each
 # built-in workflow does both.
 workflows=0; seen=""
 while read -r line; do
