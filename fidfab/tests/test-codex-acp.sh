@@ -2,7 +2,7 @@
 # Verify the Codex ACP adapter inside the fidfab image.
 #
 # Without credentials only the protocol handshake is checked. With
-# CODEX_AUTH_JSON_B64 (materialised by fidfab-bootstrap) or OPENAI_API_KEY (written to
+# CODEX_AUTH_JSON_B64 (materialized by fidfab-bootstrap) or OPENAI_API_KEY (written to
 # auth.json below) a one-line prompt is sent to the configured "astra" alias and the answer checked.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

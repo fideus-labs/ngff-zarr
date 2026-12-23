@@ -26,7 +26,7 @@ Each workflow requests these in `[run.integrations.github.permissions]`:
 | Repository permission | Access | Used by |
 | --- | --- | --- |
 | Contents | Read and write | Cloning, checkpoint pushes, `fidfab-pr-reply`, the history rewrite's force-push |
-| Pull requests | Read and write | `gh pr create`, `gh pr edit`, `gh pr view`, review-thread replies and resolving |
+| Pull requests | Read and write | `gh pr create`, `gh pr edit`, `gh pr view`, the pull request artifacts with the review records and the change summary (`gh api`, [workflows.md](workflows.md#the-review-records), [pr-summary.md](pr-summary.md#publication)), review-thread replies and resolving |
 | Issues | Read and write | `gh pr comment` (pull request comments are issue comments), the `steward-in-progress` label (`fidfab-pr-label`: a pull request's labels are its issue's, and a repository without the label gets it) |
 | Checks | Read | Check runs in `fidfab-pr-status` and `gh pr checks` |
 | Commit statuses | Read | Commit statuses in `fidfab-pr-status` and `gh pr checks` |
@@ -120,10 +120,16 @@ and prints the addresses for steps 2 and 3; rerun it to see them again.
    Until then runs fail as described in step 2.
 
 4. **Check it.** `fabro doctor` should pass its GitHub App check. Then start a `verify` run on
-   a branch with an open pull request: a missing permission fails its first stage, and the
-   pull request comment it posts comes from `SLUG[bot]`. As with any token, a quiet pull
-   request (checks green, no open review threads) does not exercise review-thread replies or
-   failed CI logs; those are first used when a later run gets there.
+   a branch: a missing permission fails its first stage. The run opens a pull request of its
+   own, from `fabro/run/<id>`, whose URL its pull request stage prints (not one the branch
+   already had): there the `steward-in-progress` label in the timeline comes and goes from
+   `SLUG[bot]`, as does its `review-records` artifact (in the Artifacts tab, once you enabled
+   the feature preview: [workflows.md](workflows.md#the-review-records)), or, where GitHub
+   refuses the artifact (a repository without the preview), a comment of `SLUG[bot]` that
+   holds the records, which the description links: that is the stage working, not a
+   missing permission. As with any token, a
+   quiet pull request (checks green, no open review threads) does not exercise review-thread
+   replies or failed CI logs; those are first used when a later run gets there.
 
 ### An App that already exists
 
@@ -139,7 +145,7 @@ then:
    keeps working;
 3. asks for the path of the `.pem` file and for the client secret, and stores both in the
    vault, with a random webhook secret (`fabro doctor` wants one; fidfab takes no webhooks).
-   Delete the `.pem` file afterwards;
+   Delete the `.pem` file afterward;
 4. points `[server.integrations.github]` in `~/.fabro/settings.toml` at the App, restarts the
    server and, once it has restarted, drops the token strategy's `GITHUB_TOKEN` secret.
 
@@ -197,9 +203,10 @@ Steps 2 to 4 follow as for a new App. What differs:
 
 What changes under the App:
 
-- Pull requests, comments and review-thread replies come from `SLUG[bot]` instead of you, so
-  you can approve fidfab's pull requests yourself. Commits keep your name and email when
-  `[run.git.author]` is set (`scripts/setup.sh author`); otherwise the bot authors them too.
+- Pull requests, their artifacts, comments and review-thread replies come from `SLUG[bot]`
+  instead of you, so you can approve fidfab's pull requests yourself. Commits keep your name
+  and email when `[run.git.author]` is set (`scripts/setup.sh author`); otherwise the bot
+  authors them too.
 - A process keeps the `GITHUB_TOKEN` it started with, and Fabro hands out tokens with at least
   ten minutes left. Git reads the credential store Fabro renews every minute, and so does the
   image's `gh` (`docker/rootfs/usr/local/bin/gh`, a wrapper around `/usr/bin/gh`), so both keep
@@ -271,8 +278,11 @@ before you store it.
    unset t
    ```
 
-5. Run `fabro doctor`, then a `verify` run on a branch with an open pull request. It clones,
-   pushes, edits and comments on the pull request, and reads its checks. A run uses only the
+5. Run `fabro doctor`, then a `verify` run on a branch. It clones and pushes, opens a pull
+   request of its own from `fabro/run/<id>` (its pull request stage prints the URL; look
+   there, not at a pull request the branch already had), edits and labels it, publishes the
+   review records on it as an artifact (or, where GitHub refuses the artifact, as a comment,
+   which the description links: the stage working, not a missing permission), and reads its checks. A run uses only the
    permissions of the steps it takes, though: on a quiet pull request (checks green, no open
    review threads) the steward stops there, without answering review threads or reading
    failed CI logs (Actions read). Those are first used when a later run gets there; a

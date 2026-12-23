@@ -89,7 +89,7 @@ Run the repository checks listed in AGENTS.md.
 
 | Error | Attempt | Resolution |
 |-------|---------|------------|
-| Probe loop ran until `max_node_visits` (50): the label `done` had no edge and fell back to the labelled back edge | 1 | An edge per label, and `weight=1` on the exit edge |
+| Probe loop ran until `max_node_visits` (50): the label `done` had no edge and fell back to the labeled back edge | 1 | An edge per label, and `weight=1` on the exit edge |
 | Probe: a routing script node without output failed (`bad_output`) | 1 | The guard for an image without the helper prints `{"preferred_next_label":"done"}` |
 
 ## Notes on the acceptance criteria

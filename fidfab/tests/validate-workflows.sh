@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # validate-workflows.sh — offline validation of every fidfab workflow with `fabro validate`,
-# plus the model alias, pipeline order, review loop, history rewrite, Fabro pin and
-# workflow.toml drift checks and a check that the vendored component copies are in sync.
+# plus the model alias, pipeline order, review loop, history rewrite, Fabro pin,
+# workflow.toml drift and change summary checks and a check that the vendored component
+# copies are in sync.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$HOME/.fabro/bin:$PATH"
 
-# Model aliases first: offline, so it reports even where fabro is not installed.
-"$here/tests/check-model-aliases.sh"
+# Model aliases first: offline, so it reports even where fabro is not installed. The test, not
+# the bare lint: it runs the lint on this repository last, and its cases of the lint and of
+# fidfab-claude-acp's resolution reach CI only through this script.
+"$here/tests/test-model-aliases.sh" | { grep -v '^ok ' || true; }   # its failures and its last line
 # Offline as well: the verification pipeline runs its stages in one order, the review loop
 # reviews again only after a pass that changed the code and five times at most, and the
 # history rewrite follows the PR steward in every workflow.
@@ -19,6 +22,10 @@ export PATH="$HOME/.fabro/bin:$PATH"
 # And the workflow.toml files, which are one text but for each workflow's name, description
 # and plans_dir: the checks below read a few of their settings, this one compares all of them.
 "$here/tests/test-workflow-toml.sh"
+# And the change summary of a pull request: its helper against throwaway repositories and a
+# stub of gh, and its place in the graphs. Here, since CI calls this script and a run cannot
+# push a change to CI's own workflow files.
+"$here/tests/test-pr-summary.sh" | { grep -v '^ok ' || true; }   # its failures and its last line
 # A failed stage must end the run, not hand on to the next stage (Fabro's default).
 for wf in "$here"/.fabro/workflows/*/workflow.fabro; do
   grep -qE '^ *graph \[.*on_failure="exit"' "$wf" || { echo "$wf: graph [...] lacks on_failure=\"exit\"" >&2; exit 1; }

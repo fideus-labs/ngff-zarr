@@ -11,7 +11,7 @@
 #
 # Credentials: fidfab-bootstrap writes $CODEX_HOME/auth.json from the
 # CODEX_AUTH_JSON_B64 secret (ChatGPT subscription or API key). OPENAI_API_KEY
-# is honoured as well. Approvals and the Codex OS sandbox are disabled because
+# is honored as well. Approvals and the Codex OS sandbox are disabled because
 # the stage already runs inside Fabro's Docker sandbox.
 set -euo pipefail
 
@@ -73,7 +73,7 @@ config="{\"model\":\"$model\",\"approval_policy\":\"never\",\"sandbox_mode\":\"d
 config="$config}"
 export CODEX_CONFIG="$config"
 
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 [[ -f .fidfab/run.env ]] && set -a && . .fidfab/run.env && set +a
 
 # Fabro authenticates an agent that advertises a sign-in method, and only by API key. codex-acp always advertises one,

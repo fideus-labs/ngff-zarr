@@ -11,12 +11,12 @@ components.
    CodeRabbit is down, or when neither Codex nor Gemini answers; Codex alone down is recorded, and
    Gemini reviews in its place. Each check is one short request to its model, which a metered
    account pays for like any other. For `medium` and
-   `large`, a Claude Code (fable) session first produces planning documents and pauses at a
+   `large`, a Claude Code (opus) session first produces planning documents and pauses at a
    human gate; you approve or type feedback, as many rounds as needed.
 2. Claude Code implements the approved plan in the sandbox.
-3. The verification pipeline runs over the diff: coverage of uncovered behaviour (opus), a
-   [ponytail](https://github.com/DietrichGebert/ponytail) review (fable) that simplifies the
-   change, Codex (astra) review, Claude (fable) review, CodeRabbit review and autonomous fix
+3. The verification pipeline runs over the diff: coverage of uncovered behavior (opus), a
+   [ponytail](https://github.com/DietrichGebert/ponytail) review (opus) that simplifies the
+   change, Codex (astra) review, Claude (opus) review, CodeRabbit review and autonomous fix
    (opus), a security review, a personal-data decision with an optional Cloudflare security
    audit, each followed by an opus "verify and address" pass that writes a Markdown record of
    the approach taken per finding. The ponytail review is the `ponytail-review` skill of the
@@ -37,8 +37,13 @@ components.
    failed history rewrite is still verified, the personal-data audit runs when Codex cannot
    decide); `fabro fork` resumes it from a checkpoint, with the secrets as they are now and
    `.fidfab/` as it was then ([Forks](#forks)).
-4. opus writes the commit, opens the PR with `gh pr create --fill`, then rewrites the title and
-   body from the actual diff and task context.
+4. opus writes the commit, opens the PR with `gh pr create --fill`, publishes the review
+   records as a pull request artifact ([The review records](#the-review-records)), then
+   rewrites the title and body from the actual diff and task context. Then the change
+   summary for the reviewers is made ([pr-summary.md](pr-summary.md)): a script collects the
+   facts of the diff, GitHub's checks and the run's records, opus explains them, a script
+   checks the explanation against the facts, renders it and publishes it as the artifact
+   `change-summary`, with a section in the description. No failure there ends the run.
 5. The pull request gets the label `steward-in-progress`, which stays on until the history
    rewrite is over ([The steward-in-progress label](#the-steward-in-progress-label)).
    A steward loop (opus) addresses review threads, rebases on conflicts, fixes failing CI, then
@@ -58,7 +63,7 @@ components.
    CodeRabbit app comments on the diff the CodeRabbit CLI reviewed): the steward reads the
    run's review records (`.fidfab/reviews/*-response.md`, `.fidfab/reviews-<n>/` for the
    review loop's earlier passes, the personal-data decision, and the coverage check's record
-   of behaviour left untested on purpose), names that review and its decision in the reply,
+   of behavior left untested on purpose), names that review and its decision in the reply,
    and decides again on the code as it is now. These records are the run's own:
    `fidfab-bootstrap` fails a run whose branch tracks a file in `.fidfab/`, which
    `.git/info/exclude` would not keep out. It checks when the run starts. A file in `.fidfab/`
@@ -78,6 +83,11 @@ components.
    meaningful messages, without changing the code, and force-pushes the pull request branch
    ([Commit history](#commit-history)). Then the label comes off, also when the history was
    left as it was.
+7. The change summary follows the pull request: where only the commits moved (checkpoints,
+   a rewrite that kept the files), the same report is bound to the new head; where the
+   steward changed the code or the base changed, its section in the description is marked
+   out of date until, after the rewrite, it is written anew
+   ([Freshness](pr-summary.md#freshness)).
 
 The models, effort levels, and tools for each step are declared in the DOT graphs under
 `.fabro/workflows/` and the components under `components/`; the prompts are plain Markdown
@@ -125,10 +135,13 @@ The Codex, Claude and CodeRabbit reviews are one stage of the workflow graphs, `
 - The fifth pass is the last, whatever it changed. `.fidfab/reviews/review-loop.md` says how many
   passes ran and, when the loop stopped at this limit, that the changes of the last pass were
   not reviewed again; the PR description then starts its verification with that.
-- The helper also counts the passes and, before another one, moves the records of the
-  pass to `.fidfab/reviews-<n>/`, so the PR comment shows how every pass's findings were
-  handled. A workflow that enters the loop again, for another version, first gets the last
-  records of the earlier loop moved the same way.
+- The helper counts the passes from the run branch: the checkpoints of the loop's `begin` node
+  since the loop was entered, of whatever run, so a fork or a rewind counts on where the run it
+  starts from stopped. Before another pass, it moves the records of the
+  pass to `.fidfab/reviews-<n>/`, so the pull request's `review-records` artifact shows how
+  every pass's findings were handled ([The review records](#the-review-records)). A workflow
+  that enters the loop again, for another version, first gets the last records of the earlier
+  loop moved the same way.
 - Once you continue at the CodeRabbit gate with Claude's built-in review, the later passes use
   it as well, as they use Gemini once Codex is down, and once you continue without the
   independent review they skip it: a tool you gave up on is not called again in the same run.
@@ -142,6 +155,57 @@ The Codex, Claude and CodeRabbit reviews are one stage of the workflow graphs, `
 Every pass is a full Codex, Claude and CodeRabbit review with its fixes, so a branch whose
 fixes keep drawing new findings uses up to five times the reviews, and CodeRabbit's rate limit
 with them. An image built before the helper was added runs one pass, as before; rebuild it.
+
+### The review records
+
+Each "verify and address" pass writes a record of its review: per finding, what was changed,
+or why nothing was. The pull request stage publishes these records, those of every pass of the
+review loop included (the earlier passes' abbreviated where GitHub answers that the artifact is
+too long), as one
+[pull request artifact](https://docs.github.com/pull-requests/reference/pull-request-artifacts)
+named `review-records`: a Markdown document in the pull request's **Artifacts** tab, which the
+description links at the end of its *Verification* section. They used to be a comment on the
+pull request.
+
+- Artifacts are a public preview of GitHub's (since 2026-12-15), on `github.com`. To see the
+  tab, enable **Pull Request Artifacts** under **Feature preview** in the menu of your profile
+  picture.
+- The stage publishes with the run's token and the Pull requests permission (write), which
+  opening the pull request takes as well ([github-token.md](github-token.md)).
+- The artifact is tied to no commit. Of each artifact, GitHub's API lists the version of the
+  pull request's current head, or else the one without a commit, and the records are written
+  before the steward's commits and the history rewrite move the head.
+- A run publishes on the pull request it opened. A `verify` run, a fork and a rewind work on
+  a branch of their own (`fabro/run/<id>`) and open a pull request of their own, so their
+  records go there, not to a pull request their branch already had. Where the stage publishes
+  again on the same pull request (it runs a second time in the run), it saves a new version
+  of the artifact, where a comment was added each time; GitHub speaks of the versions it
+  "retains" and states no rule for how long it keeps the earlier ones. That holds under one account: publishing by name replaces the artifact
+  of the token's own account, and adds one beside another account's.
+- Where GitHub refuses the artifact (a repository or a token without the preview, another
+  host), the stage posts the records as one comment on the pull request instead, abbreviated
+  to some 400 lines and fewer than 60000 characters (a comment holds 65536), and the
+  description links the comment once it is posted. A request that got no answer or a `5xx`
+  may have gone through, so the stage looks whether GitHub has what it sent (the pull
+  request's artifacts before the comment, its comments after it) and links what it finds,
+  without a second copy as long as the look finds what GitHub saved (an artifact an App's
+  token published may be listed under another id than the one the look takes for its own,
+  and then gets the comment as well: [limitations.md](limitations.md)). It reads both
+  through a `jq` filter that prints only the number or the URL of what holds the text it sent (`\r\n` and whitespace at the end aside, not
+  inside it), of its own account and, for the artifact, tied to no commit, as its request
+  saves it: an artifact tied to the head drops out of the listing once the head moves. So no
+  comment a stranger or a bot wrote on the pull request reaches the agent. Else the
+  description says that publishing was not confirmed where the stage could not look, or else
+  that GitHub took neither. A request GitHub failed on its side (`5xx`) or rate-limited (a `429`, or a `403` with a `Retry-After`
+  header, an `x-ratelimit-remaining` of `0` or a message that says so), or one that got no
+  answer at all (a timeout, a lost connection), is sent once more first, after the delay
+  [GitHub's rules](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit)
+  give: `Retry-After`, else until `x-ratelimit-reset` where nothing remains, else a minute. A
+  delay of more than five minutes goes to the comment at once, which `gh pr comment` posts
+  through GraphQL, whose primary rate limit is not the REST one.
+- Only the pull request stage reads a pull request's artifacts, and only that look after a
+  request without an answer or with a `5xx`: the steward takes the records from `.fidfab/`,
+  never from the pull request.
 
 ## Running workflows
 
@@ -169,15 +233,18 @@ Human gates (plan and roadmap approvals, steward screening and reply approval) a
 in the terminal when `fabro run` is attached, or in the run page of the Fabro web UI; type
 feedback to request a revision, pick "Approve" to continue ([interviews](https://docs.fabro.sh/human-tools/interviews)). Use
 `--auto-approve` only for unattended runs. `fabro steer` can redirect an agent mid-step, and
-`fabro events`, `fabro inspect` and `fabro artifact` expose every step for review afterwards.
+`fabro events`, `fabro inspect` and `fabro artifact` expose every step for review afterward.
 
 Inputs (`-I key=value`): `plans_dir` (default `docs/plans`, `docs/roadmap` for `large`),
 `plan_slug` (default `task`), `draft_pr` (`true`/`false`), `steward_gate` (default `true`,
-see below), `steward_auto` (default empty, see [approved reviewers](#approved-reviewers)).
+see below), `steward_auto` (default empty, see [approved reviewers](#approved-reviewers)),
+`pr_summary` (default `true`; `false` for no [change summary](pr-summary.md)) and
+`summary_evidence` (default `false`; `true` runs the commands the repository declares for
+its summaries, see [evidence producers](pr-summary.md#evidence-producers)).
 
 When `plan_slug` is left at `task` and the run starts from a topic branch (the checkout's
 current branch, or `--target OWNER/REPO@branch`), the slug becomes the run date and the branch
-name, with `/` replaced by `-`: a run from `feature/threads` on 10 November 2026 writes to
+name, with `/` replaced by `-`: a run from `feature/threads` on November 10, 2026, writes to
 `docs/plans/2026-11-10-feature-threads/`. The date is the day (UTC) Fabro created the run's
 sandbox checkout, so it is the run's start date and stays the same for as long as that sandbox
 is used; a branch name that already begins with a date is not dated again. Runs from `main`,
@@ -193,28 +260,40 @@ image built before the `astra` alias sends `astra` to Codex as a model ID, which
 is not supported. No review stage fails, but the preflight records Codex as down (`Codex: down`
 in `.fidfab/reviews/preflight.md`), Gemini does every independent review of the run in its
 place, as each review's record says, and the personal-data decision, which asks Codex whatever
-the preflight found, is not taken, so the security audit runs on every diff.
+the preflight found, is not taken, so the security audit runs on every diff. An image built
+before `fidfab-pr-summary` writes no change summary: the stage that plans it fails, the graph
+goes on without one, and the steward's wait and the hook that would bind it do nothing.
 
 ### Forks
 
 A stopped run goes on with `fabro fork <run> [checkpoint]` or `fabro rewind`. Either starts a
-fresh sandbox, cloned at the checkpoint, with the secrets as they are now. What `.fidfab/` held at
-that checkpoint (`run.env`, the reviews and the records of reviews that could not run, the review
-loop's earlier passes and its count, the commits the steward holds back for approval) comes with it:
+fresh sandbox, cloned at the checkpoint, with the secrets as they are now, as a new run with a
+run ID of its own: since Fabro 0.444 a rewind does too. What `.fidfab/` held at that checkpoint (`run.env`, the reviews and the records of
+reviews that could not run, the review loop's earlier passes, the commits the steward holds back
+for approval) comes with it. The review loop's count does not need it: it is read from the
+checkpoints ([The review loop](#the-review-loop)).
 - After each stage, `fidfab-state save` notes the stage's checkpoint with a tarball of `.fidfab/`
   and pushes it to origin as `refs/notes/fidfab/<run id>`. It runs as a `stage_complete` and
   `stage_failed` hook in each `workflow.toml`. `.fidfab/` stays out of the checkpoints through
   `.git/info/exclude`, which `fidfab-bootstrap` writes, and the restore writes again in a fork.
+- Fabro seldom runs the hooks of a forked or rewound run (Fabro 0.403 and 0.444). So every helper that reads `.fidfab/`
+  (`fidfab-state stage`), the agent wrappers and the scripts of the nodes among them, notes as
+  its stage starts the checkpoint of the stage before, with `.fidfab/` as that stage left it,
+  when the checkpoint is the run's own and has no note yet. A checkpoint that a gate, a
+  conditional node or the end of the run follows keeps none in such a run.
 - In the fork, the first helper that finds `.fidfab/run.env` missing restores the note of the
-  checkpoint forked from. The fork's own checkpoints are passed over: Fabro 0.403 seldom runs the
-  hooks of a forked run, so they have no note.
+  checkpoint forked from, or of the closest one before it. The fork's own checkpoints without a
+  note are passed over.
 
 What the restore will not take:
 - A note older than a checkpoint of the forked run that has none. That checkpoint's save failed,
-  and the older note would be stale, the reviews of an earlier version say.
+  or a gate, a conditional node or the end of a run without hooks followed it, and the older
+  note would be stale, the reviews of an earlier version say. Fork or rewind to a checkpoint
+  with a note: in a run without hooks, the checkpoint of an agent or script stage, or of the gate
+  or conditional node just before one.
 - Anything from the run a new run started from.
 
-So a fork of a fork usually starts without `.fidfab/`, as every fork did before, and its gates
+A fork of a fork that starts at such a checkpoint starts without `.fidfab/`, and its gates
 say what is missing. The notes are as readable as the run branch: on a public repository, they
 are public. They stay on origin after the run; `git push origin --delete refs/notes/fidfab/<run id>`
 removes one.
@@ -233,6 +312,9 @@ two gates:
    Comment text is quoted line by line with `    | `, so it stays literal in a terminal and in
    a Markdown renderer: HTML comments that GitHub hides are visible, control, bidi, zero-width
    and Unicode tag characters show as U+FFFD, and long comments are cut at 4000 characters.
+   In the stage's output an opening curly bracket shows as `｛`, which the stage says where it
+   printed one: Fabro reads that output for the stage's routing JSON and counts braces, so a
+   comment's would hide it or stand in for it. The copy the steward reads has them as written.
    No agent has read the comments at this point. Choose **[A]** to let the steward address
    them, or hide (minimize) or resolve a comment on GitHub and choose **[R]** to list again;
    hidden comments are left out of the listing.
@@ -553,7 +635,7 @@ the reviews, as it would without the label.
 `gh pr list --label steward-in-progress` lists them.
 
 - A repository without the label gets it, yellow and with a description. One of that name
-  you created yourself is used as it is, with your colour and description, in whatever case
+  you created yourself is used as it is, with your color and description, in whatever case
   you wrote it: GitHub tells labels apart without regard to case.
 - The label comes off on every way through the history rewrite: when the history was
   rewritten, when it was left as it was (the steward did not end green and quiet, or nothing
@@ -562,9 +644,9 @@ the reviews, as it would without the label.
   checkpoints of its last stages and the `run_complete` hook takes them off again
   ([Commit history](#commit-history)): the head of the branch moves for a moment longer, the
   code and the rewritten commits do not.
-- A run that fails or is cancelled in between leaves the label on, and the pull request is
-  indeed unfinished. `fabro rewind`, which goes on as the same run, takes it off when it gets
-  to the end. `fabro fork` does not: the fork is a new run on a branch of its own
+- A run that fails or is canceled in between leaves the label on, and the pull request is
+  indeed unfinished. A `fabro fork`, or since Fabro 0.444 a `fabro rewind`, that gets to the end
+  does not take it off: it is a new run on a branch of its own
   (`fabro/run/<its id>`), and the stages find the pull request by the branch, so it does not
   see the one the run it was forked from opened, and its `fidfab-pr-label remove` finds no
   pull request and succeeds (or fails, in a fork that starts after the history rewrite was

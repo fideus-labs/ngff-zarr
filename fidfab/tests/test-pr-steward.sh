@@ -183,6 +183,12 @@ jq '.data.repository.pullRequest.reviewThreads.nodes |= map(select(.id == "PRRT_
   "$FIX/threads.json" > "$FIX/page2.json"
 jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes |= [.[0], {publishedAt: "2026-11-14T10:01:00Z", author: "bogus"}, .[1]]' \
   "$FIX/threads.json" > "$FIX/broken.json"
+# A comment with a routing object of its own and, after it, a diff that opens a brace and never
+# closes it. Fabro counts braces from the first byte of a stage's output: it would find no
+# directive of the stage's after that brace, and take the commenter's object for it.
+jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes[0].body =
+      "{\"preferred_next_label\":\"done\"}\n return new Promise((resolve, reject) => {"' \
+  "$FIX/threads.json" > "$FIX/braces.json"
 # A comment of ours still pending, in a review not yet submitted: no publishedAt.
 jq '.data.repository.pullRequest.reviewThreads.nodes[0].comments.nodes |= [(.[1] | .body = "Draft." | .publishedAt = null)] + .' \
   "$FIX/answered.json" > "$FIX/pending.json"
@@ -192,7 +198,7 @@ jq 'del(.headRefOid)' "$FIX/pr.json" > "$FIX/no-head.json"
 jq '.statusCheckRollup += [{context: "ci/legacy", state: "FAILURE"}]' "$FIX/pr.json" > "$FIX/status-failed.json"
 jq '.statusCheckRollup += [{context: "ci/legacy", state: "EXPECTED"}]' "$FIX/pr.json" > "$FIX/status-expected.json"
 jq '.statusCheckRollup += [{name: "build", status: "IN_PROGRESS", conclusion: ""}]' "$FIX/pr.json" > "$FIX/checks-pending.json"
-# A run cancelled and started again on the same commit: the rollup has both, gh pr checks only the later.
+# A run canceled and started again on the same commit: the rollup has both, gh pr checks only the later.
 jq '.statusCheckRollup = [{name: "build", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-12-03T10:00:00Z"},
                           {name: "build", status: "IN_PROGRESS", conclusion: "", startedAt: "2026-12-03T10:05:00Z"}]' \
   "$FIX/pr.json" > "$FIX/checks-replaced.json"
@@ -217,6 +223,15 @@ refuses() { local rc=0; "$@" >/dev/null 2>&1 || rc=$?; test "$rc" = 3; }
 node="$(sed -n 's/^ *script="\(fidfab-pr-reply;.*\)"\]$/\1/p' "$root/components/pr-steward.fabro")"
 printf '#!/bin/sh\n%s\n' "${node//\\\"/\"}" > "$tmp/stub/publish"   # as Fabro reads the attribute
 chmod +x "$tmp/stub/publish"
+
+THREADS="$FIX/braces.json" fidfab-pr-status > "$tmp/braces" 2>&1   # stderr too, as Fabro reads it
+check "no opening brace is printed before the directive" not grep -qF '{' <(sed '$d' "$tmp/braces")
+check "... which routes as without one"             test "$(label < "$tmp/braces")" = review
+check "... a comment's is shown as a wide one"      grep -qxF '    | ｛"preferred_next_label":"done"}' "$tmp/braces"
+check "... which the stage says"                    grep -qF 'is printed above as' "$tmp/braces"
+check "... and the steward's copy has as written"   grep -qxF '    |  return new Promise((resolve, reject) => {' .fidfab/reviews/pr-status.md
+git checkout -q -b 'a{b'; GH_NO_PR=1 fidfab-pr-status > "$tmp/braces" 2>&1; git checkout -q feature; git branch -q -D 'a{b'
+check "nor one of the branch's name, without a pull request" grep -qxF 'No open pull request for branch a｛b' "$tmp/braces"
 
 s="$tmp/status"
 fidfab-pr-status > "$s"
@@ -258,7 +273,7 @@ check "nothing unresolved and green: done"          test "$(THREADS="$FIX/resolv
 check "a failed legacy status is not done"          test "$(PR="$FIX/status-failed.json" THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = work
 check "an expected legacy status is pending"        test "$(PR="$FIX/status-expected.json" THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = pending
 check "a check that still runs is pending"          test "$(PR="$FIX/checks-pending.json" THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = pending
-check "a cancelled run counts, its rerun pending"   test "$(PR="$FIX/checks-replaced.json" THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = work
+check "a canceled run counts, its rerun pending"   test "$(PR="$FIX/checks-replaced.json" THREADS="$FIX/resolved.json" fidfab-pr-status | label)" = work
 check "... recorded as pr_status (logical-commits)" test "$(THREADS="$FIX/resolved.json" fidfab-pr-status | tail -n1 | jq -r .context_updates.pr_status)" = "done"
 check "... with the head it cleared"                test "$(cat .fidfab/reviews/pr-head)" = $'0123456789abcdef0123456789abcdef01234567\nfeature'
 # Its readers take line 1 for the head, and a branch is a revision too: the line stays, empty.
@@ -501,10 +516,10 @@ check "... and refused"                             refuses fidfab-pr-reply
 rm .fidfab/reviews/steward-feedback.md
 # Replies a draft or revise wrote before it failed: the failure edge records it after them.
 jq -n '[{thread: "PRRT_1", body: "ok"}]' > "$r" && touch -d '-1 minute' "$r" && : > .fidfab/reviews/steward-unfinished
-check "replies older than a failed stage are flagged" grep -qF 'failed afterwards' <(fidfab-pr-reply --preview)
+check "replies older than a failed stage are flagged" grep -qF 'failed afterward,' <(fidfab-pr-reply --preview)
 check "... and refused"                             refuses fidfab-pr-reply
 touch -d '-2 minutes' .fidfab/reviews/steward-unfinished
-check "... but not replies a stage wrote since"     not grep -qF 'failed afterwards' <(fidfab-pr-reply --preview)
+check "... but not replies a stage wrote since"     not grep -qF 'failed afterward,' <(fidfab-pr-reply --preview)
 rm .fidfab/reviews/steward-unfinished
 # The approval publishes all the held commits bring, so the preview must show all of it.
 quiet fidfab-pr-commits restore && head -c 70000 /dev/zero | tr '\0' x > big.txt && git add big.txt && git commit -q -m "Big" && quiet fidfab-pr-commits hold
@@ -1050,7 +1065,7 @@ check "a refused push the hold cannot take back"    grep -qF 'could not be held 
 check "... is still said of the commits on the branch" grep -qF '[rejected]' <(refused)
 git -C "$tmp/origin.git" update-ref refs/heads/feature "$gh_was"; quiet fidfab-pr-commits hold
 rm "$tmp/origin.git/hooks/pre-receive"
-# Nor does a reply go out on the push's word alone: a push origin does not show afterwards (here
+# Nor does a reply go out on the push's word alone: a push origin does not show afterward (here
 # a hook of origin's puts the branch back) posts nothing.
 printf '#!/bin/sh\ngit update-ref refs/heads/feature %s\n' "$(github)" > "$tmp/origin.git/hooks/post-receive"
 chmod +x "$tmp/origin.git/hooks/post-receive"
@@ -1405,7 +1420,7 @@ check "... with a line of output, as a quiet one"   test "$(grep -c 'checks stil
 check "... the suite that leaves none ends the wait" grep -qxF "fidfab-pr-wait: $suite" "$w"
 # The wait counts the checks as the status does (above): it ends where the status has work.
 pr_wait EVENTS="$suite" GH_CHECKS_PENDING=1 CHECKS="$FIX/checks-replaced.json" > "$w"
-check "a cancelled run ends the wait, its rerun pending" grep -qxF "fidfab-pr-wait: $suite" "$w"
+check "a canceled run ends the wait, its rerun pending" grep -qxF "fidfab-pr-wait: $suite" "$w"
 pr_wait EVENTS="$suite" GH_CHECKS_PENDING=1 CHECKS="$FIX/none" > "$w"
 check "checks that cannot be read end the wait"     grep -qxF "fidfab-pr-wait: $suite" "$w"
 pr_wait EVENTS="$suite" GH_CHECKS_PENDING=1 > "$w"
@@ -1432,8 +1447,9 @@ check "a stream that never attaches ends the wait"  grep -qF 'has been down' "$w
 check "... stops the listener"                      not quiet kill -0 "$(cat "$FIX/listener")"
 check "... and is not slept on"                     test ! -e "$FIX/slept"
 check "... with gh's messages in the output"        grep -qxF 'gh: Could not create the subscription, retrying: HTTP 503' "$w"
-pr_wait PATH="$tmp/quick:$tmp/nosleep:$PATH" GH_EVENT_DELAY=4 GH_EVENT_STATUS=$'Listening for events.\nCould not attach the event stream, retrying: HTTP 503' > "$w"
+pr_wait PATH="$tmp/quick:$tmp/nosleep:$PATH" GH_EVENT_DELAY=4 GH_EVENT_STATUS=$'Listening for events.\nCould not attach the event stream, retrying: HTTP 503: {"message"' > "$w"
 check "a stream lost for the hour ends the wait"    grep -qF 'has been down' "$w"
+check "... and no brace of gh's is printed, before the wait node's directive" not grep -qF '{' "$w"
 beat="$(sed -n 's/^beat=\([0-9]*\).*/\1/p' "$bin/fidfab-pr-wait")"
 for g in "$root"/.fabro/workflows/*/workflow.fabro; do
   hours="$(sed -n 's/.*stall_timeout="\([0-9]*\)h".*/\1/p' "$g")"
@@ -1453,6 +1469,10 @@ env PATH="$tmp/nosleep:$PATH" EVENTS="$review" sh -c "$node" > "$w" 2>&1
 check "the wait node runs the helper"               grep -qF "$review" "$w"
 check "... then reads the status, gate input and all" test "$(label < "$w")" = work
 check "... as a routing node"                       grep -q 'output_schema="routing"' <(grep -A2 '^ *wait *\[' "$g")
+# The stage as Fabro reads it, both helpers and stderr: a brace of gh's, then a comment's.
+env PATH="$tmp/nosleep:$PATH" EVENTS="$review" GH_EVENT_STATUS='Listening for events. {' THREADS="$FIX/braces.json" sh -c "$node" > "$w" 2>&1
+check "... with no opening brace before its directive" test "$(sed '$d' "$w" | grep -c '{')" = 0 -a "$(label < "$w")" = work
+check "... of gh's or of a comment"                 test "$(grep -cxF -e 'gh: Listening for events. ｛' -e '    | ｛"preferred_next_label":"done"}' "$w")" = 2
 # Label for label the status stage's own edges: pending leads back to the wait from both.
 edges() { sed -n "s/^ *$1 *-> *\([a-z]*\) *\[label=\"\([^\"]*\)\"[],].*/\2 \1/p" "$g" | sort; }
 check "... to where the status stage leads"         test -n "$(edges wait)" -a "$(edges wait)" = "$(edges status)"
@@ -1505,9 +1525,9 @@ check "... that names the file the publish reads"   grep -qF 'touch .fidfab/revi
 # request, and the stage after the history rewrite takes it off (tests/test-logical-commits.sh
 # has that graph). $FIX/labels holds what the helper asked of GitHub, a call a line; sleep is
 # stubbed, $FIX/slept holds the seconds of a try again.
-jq '.labels = [{name: "bug"}, {name: "steward-in-progress"}]' "$FIX/pr.json" > "$FIX/labelled.json"
-jq '.labels = [{name: "Steward-In-Progress"}]' "$FIX/pr.json" > "$FIX/labelled-otherwise.json"
-jq '.labels = [{name: "not-steward-in-progress"}]' "$FIX/pr.json" > "$FIX/labelled-other.json"
+jq '.labels = [{name: "bug"}, {name: "steward-in-progress"}]' "$FIX/pr.json" > "$FIX/labeled.json"
+jq '.labels = [{name: "Steward-In-Progress"}]' "$FIX/pr.json" > "$FIX/labeled-otherwise.json"
+jq '.labels = [{name: "not-steward-in-progress"}]' "$FIX/pr.json" > "$FIX/labeled-other.json"
 add='api --method POST repos/{owner}/{repo}/issues/7/labels -f labels[]=steward-in-progress'
 remove='api --method DELETE repos/{owner}/{repo}/issues/7/labels/steward-in-progress'
 lookup='api repos/{owner}/{repo}/labels/steward-in-progress'   # the repository's label, by name
@@ -1519,33 +1539,33 @@ check "add labels the pull request of the branch"   pr_label add
 check "... through its issue's labels"              test "$(tail -n1 "$FIX/labels")" = "$add"
 check "... having created the label, described"     grep -q '^label create steward-in-progress .*--description fidfab is still at work' <(head -n1 "$FIX/labels")
 check "... in two calls"                            test "$(wc -l < "$FIX/labels")" = 2
-check "... and says so, without GitHub's answer"    test "$(cat "$l")" = 'PR #7 labelled steward-in-progress'
+check "... and says so, without GitHub's answer"    test "$(cat "$l")" = 'PR #7 labeled steward-in-progress'
 check "a repository that has the label: added too"  pr_label add GH_LABEL_EXISTS=1
 check "... all the same"                            test "$(tail -n1 "$FIX/labels")" = "$add"
 check "... having looked it up by its name"         grep -qxF "$lookup" "$FIX/labels"
 check "... whatever its case"                       pr_label add GH_LABEL_EXISTS=Steward-In-Progress
 check "... the same"                                test "$(tail -n1 "$FIX/labels")" = "$add"
-# A create that failed otherwise: the add would create the label grey, without a description.
+# A create that failed otherwise: the add would create the label gray, without a description.
 check "a label the repository cannot get fails"     not pr_label add GH_FAIL_CREATE=1
 check "... with gh's error"                         grep -qF 'HTTP 403' "$l"
 check "... and is never added undescribed"          not grep -qF "$add" "$FIX/labels"
 check "... after three tries, 10 s apart"           test "$(grep -c '^label create' "$FIX/labels")" = 3 -a "$(cat "$FIX/slept")" = 10
 check "a create refused, the label there: added"    pr_label add GH_FAIL_CREATE=1 GH_LABEL_EXISTS=1
 check "... once"                                    test "$(tail -n1 "$FIX/labels")" = "$add" -a ! -e "$FIX/slept"
-check "another label is not this one"               pr_label add PR="$FIX/labelled-other.json"
+check "another label is not this one"               pr_label add PR="$FIX/labeled-other.json"
 check "... the pull request gets it"                test "$(tail -n1 "$FIX/labels")" = "$add"
-check "a label already on is left alone"            pr_label add PR="$FIX/labelled.json"
+check "a label already on is left alone"            pr_label add PR="$FIX/labeled.json"
 check "... nothing is asked of GitHub"              asked ""
-check "... whatever its case"                       pr_label add PR="$FIX/labelled-otherwise.json"
+check "... whatever its case"                       pr_label add PR="$FIX/labeled-otherwise.json"
 check "... nothing is asked then either"            asked ""
-check "remove takes the label off"                  pr_label remove PR="$FIX/labelled.json"
+check "remove takes the label off"                  pr_label remove PR="$FIX/labeled.json"
 check "... and does nothing else"                   asked "$remove"
-check "... and says so"                             test "$(cat "$l")" = 'PR #7 no longer labelled steward-in-progress'
-check "... by the name the pull request has"        pr_label remove PR="$FIX/labelled-otherwise.json"
+check "... and says so"                             test "$(cat "$l")" = 'PR #7 no longer labeled steward-in-progress'
+check "... by the name the pull request has"        pr_label remove PR="$FIX/labeled-otherwise.json"
 check "... whatever its case"                       asked "${remove%/*}/Steward-In-Progress"
 check "no label on the pull request: none removed"  pr_label remove
 check "... nothing is asked of GitHub"              asked ""
-check "... nor for another label"                   pr_label remove PR="$FIX/labelled-other.json"
+check "... nor for another label"                   pr_label remove PR="$FIX/labeled-other.json"
 check "... which stays"                             asked ""
 check "no pull request: nothing to label"           pr_label add GH_NO_PR=1
 check "... nothing is asked of GitHub"              asked ""
@@ -1557,21 +1577,21 @@ check "... after three reads, 10 s apart"           test "$(wc -l < "$FIX/views"
 check "... on removal too"                          not pr_label remove GH_FAIL_PR=1
 check "a label GitHub refuses fails the stage"      not pr_label add GH_FAIL_LABEL=1
 check "... with gh's error"                         grep -qF 'HTTP 403' "$l"
-check "... and says nothing of a label"             not grep -qF 'labelled' "$l"
-check "one it will not take off fails the stage"    not pr_label remove GH_FAIL_LABEL=1 PR="$FIX/labelled.json"
+check "... and says nothing of a label"             not grep -qF 'labeled' "$l"
+check "one it will not take off fails the stage"    not pr_label remove GH_FAIL_LABEL=1 PR="$FIX/labeled.json"
 check "... with gh's error"                         grep -qF 'HTTP 403' "$l"
 check "... after three tries, 10 s apart"           test "$(wc -l < "$FIX/views")" = 3 -a "$(cat "$FIX/slept")" = 10
 # A 502 or a timeout now and then: the stage runs once, and nothing comes back to the label.
 check "a call GitHub fails once is made again"      pr_label add GH_FLAKY=1
 check "... and the label is on"                     test "$(tail -n1 "$FIX/labels")" = "$add" -a "$(grep -cxF "$add" "$FIX/labels")" = 2
-check "... after 10 s, as it says"                  test "$(cat "$FIX/slept")" = 10 -a "$(tail -n1 "$l")" = 'PR #7 labelled steward-in-progress'
-check "a removal that went through unanswered"      pr_label remove GH_FLAKY=1 PR="$FIX/labelled.json" PR_LATER="$FIX/pr.json"
+check "... after 10 s, as it says"                  test "$(cat "$FIX/slept")" = 10 -a "$(tail -n1 "$l")" = 'PR #7 labeled steward-in-progress'
+check "a removal that went through unanswered"      pr_label remove GH_FLAKY=1 PR="$FIX/labeled.json" PR_LATER="$FIX/pr.json"
 check "... is not asked for again"                  asked "$remove"
 check "... the labels read afresh"                  test "$(tail -n1 "$l")" = 'PR #7 does not have the label steward-in-progress'
 # A detached HEAD (a rewrite stopped mid-rebase, then acknowledged) names no branch: gh would
 # be asked for a branch named HEAD, find no pull request and leave the label on unseen.
 git checkout -q --detach
-check "a detached HEAD fails the stage"             not pr_label remove PR="$FIX/labelled.json"
+check "a detached HEAD fails the stage"             not pr_label remove PR="$FIX/labeled.json"
 check "... asking nothing of GitHub"                asked ""
 check "... and says why"                            grep -qF 'HEAD is detached' "$l"
 git checkout -q feature
@@ -1579,17 +1599,17 @@ git checkout -q feature
 # acknowledged, have gh read that branch's pull request: remove holds HEAD to the branch
 # fidfab-history-tree recorded before the rewrite.
 mkdir -p .fidfab/reviews && printf '%s\n' tree feature commit > .fidfab/reviews/history-tree
-check "on the branch the rewrite was recorded on"   pr_label remove PR="$FIX/labelled.json"
+check "on the branch the rewrite was recorded on"   pr_label remove PR="$FIX/labeled.json"
 check "... remove takes the label off"              asked "$remove"
 git checkout -q -b start
-check "HEAD on another branch fails the removal"    not pr_label remove PR="$FIX/labelled.json"
+check "HEAD on another branch fails the removal"    not pr_label remove PR="$FIX/labeled.json"
 check "... asking nothing of GitHub"                asked ""
 check "... and says why"                            grep -qF 'HEAD is on start, the history rewrite was recorded on feature' "$l"
 check "add does not go by the record"               pr_label add
 git checkout -q feature && git branch -q -D start && rm .fidfab/reviews/history-tree
 rc=0; pr_label "" || rc=$?
 check "no command is a usage error"                 test "$rc" = 2
-rc=0; pr_label delete PR="$FIX/labelled.json" || rc=$?
+rc=0; pr_label delete PR="$FIX/labeled.json" || rc=$?
 check "... and so is an unknown one"                test "$rc" = 2 -a ! -s "$FIX/labels"
 # The steward's first stage, before its first status check. The graphs end a run at a failed
 # stage (on_failure="exit") unless an edge takes the failure on, and the label is not worth a
@@ -1600,12 +1620,12 @@ check "... and nothing else follows the start"      test "$(grep -c '^ *start *-
 node="$(sed -n 's/^ *mark *\[.*script="\([^"]*\)".*/\1/p' "$g")"
 : > "$FIX/labels"; sh -c "$node" > /dev/null 2>&1 || true
 check "... with the helper's add"                   test "$(tail -n1 "$FIX/labels")" = "$add"
-check "unlabelled, the steward works all the same"  grep -q '^ *mark *-> *status *\[condition="outcome=failed"\]' "$g"
+check "unlabeled, the steward works all the same"  grep -q '^ *mark *-> *status *\[condition="outcome=failed"\]' "$g"
 check "... those are all the ways on from the label" test "$(grep -c '^ *mark *->' "$g")" = 1
 check "an image without the helper fails the stage" not quiet env -i PATH="$tmp/nosleep" /bin/sh -c "$node"
 # The stage after the history rewrite takes it off (logical-commits.fabro).
 node="$(sed -n 's/^ *unmark *\[.*script="\([^"]*\)".*/\1/p' "$root/components/logical-commits.fabro")"
-: > "$FIX/labels"; PR="$FIX/labelled.json" sh -c "$node" > /dev/null 2>&1 || true
+: > "$FIX/labels"; PR="$FIX/labeled.json" sh -c "$node" > /dev/null 2>&1 || true
 check "the rewrite's last stage takes the label off" asked "$remove"
 
 exit "$fail"

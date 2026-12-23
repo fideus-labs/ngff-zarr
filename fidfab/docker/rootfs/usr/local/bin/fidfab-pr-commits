@@ -33,7 +33,7 @@ lib="$(dirname "$(readlink -f "$0")")/../lib/fidfab"
 # An agent runs this from wherever its shell is; .fidfab/ lies at the top of the checkout.
 top="$(git rev-parse --show-toplevel)"
 cd "$top"
-[[ -f .fidfab/run.env ]] || fidfab-state restore || true   # a fork starts without .fidfab/
+fidfab-state stage || true   # a fork starts without .fidfab/, and its stages run no hook that saves it
 held=.fidfab/reviews/steward-commits.bundle
 # Beside a bundle the hold wrote without GitHub's answer (its fetch failed): the commits above the
 # newest checkpoint may be on GitHub already, where an approval pushed them and lost the answer

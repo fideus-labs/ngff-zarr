@@ -48,6 +48,12 @@ if [[ -n "$url" ]]; then
     rc=0; read -r -t "$beat" event <&3 || rc=$?
     if (( rc > 128 )); then echo "fidfab-pr-wait: listening, $((SECONDS / 60)) minutes so far"; continue; fi
     (( rc == 0 )) || break   # the listener ended
+    # The wait node prints its routing JSON after these lines, and Fabro counts braces from the
+    # first byte of the stage's output to find it (see fidfab-pr-status): gh's are not printed.
+    # shortcut: what gh says of the read of the URL above still is, as it says it. The status
+    # stage, which a wait that failed leads to, captures its own; filter that read too if a
+    # wait fails for it.
+    event="${event//\{/｛}"
     if [[ "$event" != com.github.* ]]; then
       echo "gh: $event"
       case "$event" in
@@ -59,7 +65,7 @@ if [[ -n "$url" ]]; then
     if [[ "$event" == *check_suite* ]]; then
       # Other checks still run and none has failed: the status check would only send the steward
       # back here. Read and counted as fidfab-pr-status does (checks.jq), not with gh pr checks,
-      # which leaves out a cancelled run once a later one has its name. Checks that cannot be
+      # which leaves out a canceled run once a later one has its name. Checks that cannot be
       # read end the wait. The line is output too: events that keep coming would otherwise keep
       # the stage quiet.
       checks="$(timeout 60 gh pr view "$url" --json statusCheckRollup 2>/dev/null)"

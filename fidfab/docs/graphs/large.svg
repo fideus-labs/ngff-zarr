@@ -63,10 +63,10 @@
 <polygon fill="#666666" stroke="#666666" points="263.23,-1127.35 259.73,-1117.35 256.23,-1127.35 263.23,-1127.35"/>
 </g>
 <!-- draft -->
-<g id="node5" class="node claude fable plan">
+<g id="node5" class="node claude opus plan">
 <title>draft</title>
 <ellipse fill="none" stroke="#357f9e" cx="259.73" cy="-1024.8" rx="150.38" ry="18"/>
-<text xml:space="preserve" text-anchor="middle" x="259.73" y="-1021.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Research &amp; draft roadmap (Claude fable)</text>
+<text xml:space="preserve" text-anchor="middle" x="259.73" y="-1021.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Research &amp; draft roadmap (Claude opus)</text>
 </g>
 <!-- preflight&#45;&gt;draft -->
 <g id="edge3" class="edge">
@@ -87,10 +87,10 @@
 <polygon fill="#666666" stroke="#666666" points="263.23,-981.35 259.73,-971.35 256.23,-981.35 263.23,-981.35"/>
 </g>
 <!-- revise -->
-<g id="node7" class="node claude fable plan">
+<g id="node7" class="node claude opus plan">
 <title>revise</title>
 <ellipse fill="none" stroke="#357f9e" cx="259.73" cy="-334.8" rx="116.3" ry="18"/>
-<text xml:space="preserve" text-anchor="middle" x="259.73" y="-331.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Revise roadmap (Claude fable)</text>
+<text xml:space="preserve" text-anchor="middle" x="259.73" y="-331.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Revise roadmap (Claude opus)</text>
 </g>
 <!-- gate&#45;&gt;revise -->
 <g id="edge6" class="edge">
@@ -136,10 +136,10 @@
 <polygon fill="#666666" stroke="#666666" points="918.23,-751.35 914.73,-741.35 911.23,-751.35 918.23,-751.35"/>
 </g>
 <!-- address -->
-<g id="node14" class="node claude fable plan">
+<g id="node14" class="node claude opus plan">
 <title>address</title>
 <ellipse fill="none" stroke="#357f9e" cx="411.73" cy="-575.8" rx="115.44" ry="18"/>
-<text xml:space="preserve" text-anchor="middle" x="411.73" y="-572.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Address critique (Claude fable)</text>
+<text xml:space="preserve" text-anchor="middle" x="411.73" y="-572.2" font-family="Helvetica,sans-Serif" font-size="12.00" fill="#1a1a1a">Address critique (Claude opus)</text>
 </g>
 <!-- critique&#45;&gt;address -->
 <g id="edge12" class="edge">

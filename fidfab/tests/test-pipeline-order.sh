@@ -3,19 +3,24 @@
 #
 # Policy: a workflow that verifies a diff (small, medium, verify) runs coverage, the ponytail
 # review (simplify), the Codex review, the Claude review, the CodeRabbit review, the security
-# review, the personal-data audit, commit and PR, the PR steward and the history rewrite, in
+# review, the personal-data audit, commit and PR, the change summary, the PR steward, the
+# history rewrite and the change summary once more (pr-summary.fabro, the one component a
+# workflow imports twice: it describes the pull request as it is opened, and again as the
+# steward and the rewrite leave it), in
 # that order. The Codex, Claude and CodeRabbit reviews are one stage of the workflow graph,
 # the review loop (review-loop.fabro), which runs the three in that order; what the loop
 # adds to them (the record of the diff, the limit, the way back) is tests/test-review-loop.sh's.
 # The prompts that name the reviews addressed before theirs agree with the order, and the
 # steward's, which answer review threads after every review, name the records of all of them.
+# The pull request stage publishes those records as a pull request artifact, not as a comment,
+# and where a request got no answer, finds only its own artifact or comment that holds them.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$here"
 
 # The stages, as the names of their components (components/<name>.fabro), and the reviews
 # the review loop runs.
-want="coverage simplify review-loop security-review personal-data-audit commit-and-pr pr-steward logical-commits"
+want="coverage simplify review-loop security-review personal-data-audit commit-and-pr pr-summary pr-steward logical-commits pr-summary"
 want_loop="codex-review claude-review coderabbit-review"
 
 # pipeline <first> <dot files...>: prints "<file>:<components>" for every file, the components
@@ -27,7 +32,8 @@ want_loop="codex-review claude-review coderabbit-review"
 # reviews without exactly one <first>, a stage with several edges out, a loop, an edge
 # from off the chain into a stage after the first (it skips the stages before; the review
 # loop's way back enters its first), a stage
-# imported a second time (the copy off the chain runs out of order), and an edge the scanner
+# imported a second time (the copy off the chain runs out of order; the change summary alone
+# may come twice, on the chain, and where it does is in the order checked), and an edge the scanner
 # cannot read (a quoted id, a {group}, a chain continued on the next line).
 # shortcut: statements are read line by line, like tests/test-effort-levels.sh; an import
 # attribute wrapped onto the line after its node id is not seen.
@@ -45,7 +51,7 @@ pipeline() {
       return s
     }
     function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
-    function finish(   id, n, reviews, at, out, m, next_ids, visited, first, src, j, imports, again) {
+    function finish(   id, n, reviews, at, out, m, next_ids, visited, first, src, j, imports, again, chained) {
       n = 0; reviews = 0; again = 0
       for (id in comp) {
         if (comp[id] == first_component) { at = id; n++ }
@@ -59,7 +65,8 @@ pipeline() {
         while (1) {
           out = out (out == "" ? "" : " ") comp[at]
           visited[at] = 1
-          if (imports[comp[at]] > 1) again = 1
+          if (imports[comp[at]] > 1 && comp[at] != "pr-summary") again = 1
+          chained[comp[at]]++
           m = split(trim(succ[at]), next_ids, " ")
           if (m > 1) { out = out " ?"; break }
           if (m == 0 || !(next_ids[1] in comp)) break
@@ -71,6 +78,8 @@ pipeline() {
           m = split(trim(succ[src]), next_ids, " ")
           for (j = 1; j <= m; j++) if (next_ids[j] in visited && next_ids[j] != first) entered = 1
         }
+        # The change summary twice is allowed on the chain alone: a copy off it runs out of order.
+        if (imports["pr-summary"] > chained["pr-summary"]) again = 1
         if (unread || entered || again) out = out " ?"
       }
       print file ":" out
@@ -153,6 +162,22 @@ fixture again '  early    [import="components/claude-review.fabro"]
   codex    [import="components/codex-review.fabro"]
   claude   [import="components/claude-review.fabro"]
   start -> early -> coverage -> codex -> claude -> done'
+# The change summary alone may come twice: where, the order says.
+fixture summaries '  coverage [import="components/coverage.fabro"]
+  ship     [import="components/commit-and-pr.fabro"]
+  first    [import="components/pr-summary.fabro"]
+  steward  [import="components/pr-steward.fabro"]
+  second   [import="components/pr-summary.fabro"]
+  start -> coverage -> ship -> first -> steward -> second -> done'
+# A third copy of the change summary, off the chain.
+fixture extra '  coverage [import="components/coverage.fabro"]
+  ship     [import="components/commit-and-pr.fabro"]
+  first    [import="components/pr-summary.fabro"]
+  steward  [import="components/pr-steward.fabro"]
+  second   [import="components/pr-summary.fabro"]
+  third    [import="components/pr-summary.fabro"]
+  start -> coverage -> ship -> first -> steward -> second -> done
+  start -> third -> done'
 fixture wrapped '  coverage [import="components/coverage.fabro"]
   codex    [import="components/codex-review.fabro"]
   claude   [import="components/claude-review.fabro"]
@@ -166,7 +191,7 @@ fixture withloop '  coverage [import="components/coverage.fabro"]
   security [import="components/security-review.fabro"]
   start -> coverage -> reviews -> security -> done'
 got="$(cd "$fix" && pipeline coverage ok.fabro old.fabro none.fabro nocoverage.fabro simplifyonly.fabro twice.fabro \
-  fork.fabro loop.fabro quoted.fabro grouped.fabro entry.fabro again.fabro wrapped.fabro looponly.fabro withloop.fabro)"
+  fork.fabro loop.fabro quoted.fabro grouped.fabro entry.fabro again.fabro summaries.fabro extra.fabro wrapped.fabro looponly.fabro withloop.fabro)"
 expected="ok.fabro:coverage codex-review claude-review
 old.fabro:coverage coderabbit-review codex-review claude-review
 none.fabro:
@@ -179,6 +204,8 @@ quoted.fabro:coverage codex-review ?
 grouped.fabro:coverage ?
 entry.fabro:coverage codex-review claude-review ?
 again.fabro:coverage codex-review claude-review ?
+summaries.fabro:coverage commit-and-pr pr-summary pr-steward pr-summary
+extra.fabro:coverage commit-and-pr pr-summary pr-steward pr-summary ?
 wrapped.fabro:coverage ?
 looponly.fabro:?
 withloop.fabro:coverage review-loop security-review"
@@ -258,7 +285,7 @@ grep -qF -- '.fidfab/reviews-<n>/' components/prompts/partials/earlier-passes.md
 # reviewed. So the two texts that show the steward a thread name the records of all of them,
 # by the pattern of their names, the folders of the loop's earlier passes and the two records
 # of a decision the pattern does not take, each by the name its prompt writes: the
-# personal-data decision, and the coverage check's record, which has the behaviour it left
+# personal-data decision, and the coverage check's record, which has the behavior it left
 # untested on purpose and why ("add a test for X" is a common thread). The two texts are the
 # partial of the gated steward's draft and revise prompts, and the branch of pr-steward.md
 # without the gate (the other is shown no thread).
@@ -334,7 +361,7 @@ done
 # its graph, the helpers that read the pull request or write for it and their jq name none,
 # but in that paragraph of the two texts that name the records.
 # steward_names: prints each name in its input that the steward would read as such a record,
-# in any case. A name is read whole, without the full stop of a sentence it ends: one that
+# in any case. A name is read whole, without the period of a sentence it ends: one that
 # ends in response.md; personal-data-decision.md or coverage.md itself, not a name that ends
 # in it (pr-coverage.md); and a folder reviews-<n>: reviews- followed by a number, or by
 # anything but a letter or a digit, the end of the name included (<n>, a glob such as * or
@@ -467,7 +494,7 @@ done < <(with_includes components/pr-steward.fabro "${steward_prompts[@]}" \
 # texts name by themselves, are such records): AGENTS.md states the rule for people.
 # off_pattern <files or directories...>: prints each such record the files name that the
 # pattern does not take. A name is read whole, dots inside it included (a .bak after .md is
-# part of it), and without the full stop of a sentence it ends.
+# part of it), and without the period of a sentence it ends.
 off_pattern() {
   { grep -rhoiE '\.fidfab/reviews/[A-Za-z0-9_.-]*response[A-Za-z0-9_.-]*' "$@" || true; } \
     | sed 's/\.*$//' | LC_ALL=C sort -u | { grep -v -- '-response\.md$' || true; }
@@ -485,6 +512,303 @@ expected=".fidfab/reviews/codex.response.md
 while IFS= read -r r; do
   fail "$r: a response record that .fidfab/reviews/*-response.md, which the steward's prompts name, does not take"
 done < <(off_pattern components)
+
+# The pull request stage publishes the records of the run's reviews where a reviewer of the
+# pull request looks for them: as a pull request artifact (GitHub's preview of 2026-12-15), no
+# longer as a comment in the conversation. Its prompt names the records the steward's prompts
+# name by their pattern, of every pass, and one request: a PUT by name, which replaces the
+# artifact the stage published under it before on the pull request, where a comment was added
+# each time. It sends no commit: GitHub's listing leaves out an artifact tied to a commit that
+# is no longer the pull request's head, and the steward and the history rewrite move the head
+# after this stage. It takes -i, as gh prints GitHub's headers only then and the retry waits
+# for the rate-limit ones, and --jq .number, so that a success prints the number and not the
+# records.
+# A comment is the way out where GitHub refuses the artifact (a preview, and on github.com
+# alone), so the prompt names it once, after the request, in the sentence of that refusal:
+# read from the last period before the command, it begins with the condition the prompt
+# words, up to its parenthesis, which the main clause follows. A text check reads words, not
+# meaning: a condition added inside the parenthesis is not seen. The description is written
+# after both, and says where the records are. The request is pinned whole: its closing
+# backtick follows `--jq .number`, so a commit added to it fails in whatever form gh takes it
+# (`-f=commit_oid=…`, bundled after `-i` as `-if commit_oid=…`). In another command a commit is
+# looked for as gh takes a field (`-f`, `-F`, `-f=`, `--field`, `--raw-field`, the field
+# quoted or not), so a jq filter's `.commit_oid==null` is not one.
+# published <prompt>: a line for each of these that the prompt does not hold to, "<rule>: <why>".
+sent="(-[fF][ =]?|--(raw-)?field[ =])[\"']?commit_oid="
+publish='gh api -X PUT "repos/{owner}/{repo}/pulls/<number>/artifacts/review-records" -f type=generic -F body=@<file> -i --jq .number'
+refused='If it refuses the artifact otherwise, or again ('
+published() {
+  local text before said
+  text="$(tr -s ' \n' '  ' < "$1")"
+  before="${text%%"$publish"*}"
+  said="${text#*"$publish"}"
+  said="${said%%'gh pr comment'*}"
+  said="${said##*. }"
+  [[ "$text" == *'`*-response.md`'*'`.fidfab/reviews-<n>/`'*'`.fidfab/reviews/`'*"$publish"* ]] \
+    || echo "artifact: does not publish the records of every pass as one pull request artifact (\`*-response.md\`, \`.fidfab/reviews-<n>/\` and \`.fidfab/reviews/\`, then \`$publish\`)"
+  [[ ! "$text" =~ $sent && "$text" != *"$publish"[!\`]* && "$text" == *'Add no `commit_oid` field'* ]] \
+    || echo "commit: sends a commit with the artifact (\`-f commit_oid=\`), adds to the request after \`--jq .number\` (where gh takes a commit in many forms), or does not say \"Add no \`commit_oid\` field\": GitHub's listing leaves out an artifact tied to a commit once the pull request's head moves"
+  [[ "$before" != *'gh pr comment'* && "$(grep -oF 'gh pr comment' <<<"$text" | wc -l)" -eq 1 && "$said" == "$refused"*'), post '* ]] \
+    || echo "comment: does not name \`gh pr comment\` once, after the request for the artifact, in a sentence that begins \"$refused…), post\": a comment is the way out where GitHub refuses the artifact, and nothing else"
+  [[ "$text" == *"$publish"*'a link to the artifact'*'gh pr edit'* && "${text#*'gh pr edit'}" != *"$refused"* ]] \
+    || echo "description: does not write the description after the artifact is published, or the comment posted where GitHub refuses it, with \"a link to the artifact\" (then \`gh pr edit\`, after the refusal's comment)"
+}
+prompt() { printf '%s\n' "$2" > "$fix/$1.md"; }
+taken='concatenate the `*-response.md` files from any `.fidfab/reviews-<n>/` in order, then `.fidfab/reviews/`'
+uncommitted='Add no `commit_oid` field.'
+fallback="$refused"'a preview), post the records as a PR comment (`gh pr comment <number> --body-file <file>`).'
+describe='4. Write the description, which ends with a link to the artifact of step 3.
+5. Update the PR with `gh pr edit <number> --title ... --body-file <file>`.'
+prompt good "3. Publish the review records: $taken, and
+   \`$publish\`. $uncommitted $fallback
+$describe"
+# The prompt before this check existed: the records in a comment, after the description.
+prompt comment "4. Update the PR with \`gh pr edit <number> --title ... --body-file <file>\`.
+5. Post the review records as one PR comment: $taken, and
+   \`gh pr comment <number> --body-file <file>\`."
+# A look that reads the field, as jq does, sends none.
+prompt unspaced "3. $taken, and \`$publish\`. $uncommitted Look with \`jq 'select(.commit_oid==null)'\`. $fallback
+$describe"
+prompt tied "3. $taken, and \`$publish -f commit_oid=<head>\`. $uncommitted $fallback
+$describe"
+# The field quoted, which the shell takes off before gh sees it.
+prompt quoted "3. $taken, and \`$publish -f 'commit_oid=<head>'\`. $uncommitted $fallback
+$describe"
+prompt dquoted "3. $taken, and \`$publish --field=\"commit_oid=<head>\"\`. $uncommitted $fallback
+$describe"
+# The field after an equals sign, or bundled after -i, which gh 2.106.1 sends as well.
+prompt equals "3. $taken, and \`$publish -F=commit_oid=<head>\`. $uncommitted $fallback
+$describe"
+prompt bundled "3. $taken, and \`$publish -if commit_oid=<head>\`. $uncommitted $fallback
+$describe"
+# The request whole, and a second one that ties the artifact to the head.
+prompt apart "3. $taken, and \`$publish\`. Then tie it to the head:
+   \`gh api -X PUT \"repos/{owner}/{repo}/pulls/<number>/artifacts/review-records\" -f=commit_oid=<head>\`.
+   $uncommitted $fallback
+$describe"
+prompt unsaid "3. $taken, and \`$publish\`. $fallback
+$describe"
+prompt first "2. Say so with \`gh pr comment <number>\`.
+3. $taken, and \`$publish\`. $uncommitted $fallback
+$describe"
+prompt lost "3. $taken, and \`$publish\`. $uncommitted
+$describe"
+# A comment as well as the artifact, or on another condition than GitHub's refusal.
+prompt always "3. $taken, and \`$publish\`. $uncommitted Always post the same records as a PR comment
+   as well (\`gh pr comment <number> --body-file <file>\`).
+$describe"
+prompt long "3. $taken, and \`$publish\`. $uncommitted If the records are longer than 400 lines,
+   post them as a PR comment (\`gh pr comment <number> --body-file <file>\`).
+$describe"
+# A comment on another condition as well as the refusal, before it or after it.
+prompt either "3. $taken, and \`$publish\`. $uncommitted If the artifact is there or it refuses the
+   artifact otherwise, or again (a preview), post the records as a PR comment
+   (\`gh pr comment <number> --body-file <file>\`).
+$describe"
+prompt besides "3. $taken, and \`$publish\`. $uncommitted $refused""a preview), or if the records are
+   longer than 400 lines, post them as a PR comment (\`gh pr comment <number> --body-file <file>\`).
+$describe"
+# The refusal's comment kept, and a comment posted after it as well.
+prompt twice "3. $taken, and \`$publish\`. $uncommitted $fallback
+   Then post a summary with \`gh pr comment <number>\` as well.
+$describe"
+# Without the headers that hold the retry's delay, or printing the whole artifact.
+prompt headless "3. $taken, and \`${publish% -i --jq .number} --jq .number\`. $uncommitted $fallback
+$describe"
+prompt verbose "3. $taken, and \`${publish% --jq .number}\`. $uncommitted $fallback
+$describe"
+prompt elsewhere "3. $taken, and \`${publish/artifacts\/review-records/comments}\`. $uncommitted $fallback
+$describe"
+# The records of the last pass alone.
+prompt latest "3. concatenate the \`*-response.md\` files from \`.fidfab/reviews/\`, and \`$publish\`. $uncommitted $fallback
+$describe"
+prompt late "$describe
+6. $taken, and \`$publish\`. $uncommitted $fallback"
+# The description edited between the request and the refusal's comment, whose URL it lacks then.
+prompt early "3. $taken, and \`$publish\`. $uncommitted
+$describe
+6. $fallback"
+got="$(for p in good unspaced comment tied quoted dquoted equals bundled apart unsaid first lost always long either besides twice headless verbose elsewhere latest late early; do
+  echo "$p:$(published "$fix/$p.md" | cut -d: -f1 | paste -sd' ' -)"; done)"
+expected="good:
+unspaced:
+comment:artifact commit comment description
+tied:commit
+quoted:commit
+dquoted:commit
+equals:commit
+bundled:commit
+apart:commit
+unsaid:commit
+first:comment
+lost:comment
+always:comment
+long:comment
+either:comment
+besides:comment
+twice:comment
+headless:artifact comment description
+verbose:artifact comment description
+elsewhere:artifact comment description
+latest:artifact
+late:description
+early:description"
+[[ "$got" == "$expected" ]] || { echo "FAIL: pull request artifact self-test; got:" >&2; echo "$got" >&2; exit 1; }
+while IFS= read -r why; do
+  fail "components/prompts/pull-request.md: ${why#*: }"
+done < <(published components/prompts/pull-request.md)
+
+# A request that got no answer or a 5xx may have gone through, so the stage looks whether
+# GitHub has what it sent, with the two commands its prompt gives; they alone show it the pull
+# request's artifacts and comments, and print a number or a URL, none of their text. Run here
+# as the prompt words them, against a stub of gh: the look for the artifact prints the number
+# of the run's own review-records alone (its account's, by the id GraphQL's viewer has, tied
+# to no commit, the file's text with \r\n and whitespace at its end aside), not another
+# account's, nor one tied to the head, its own included, which drops out of the listing once
+# the head moves, nor one whose text differs inside (`foobar` for `foo bar`); the look for
+# the comment the URL of the stage's own comment with that text alone. Each wrong one comes
+# before the right one, so a looser filter prints it. Where gh fails, as a request without an
+# answer may again, each look prints gh's error on stderr, so that it does not read as
+# "none", and nothing on stdout (read apart from stderr, so a number or a URL printed beside the
+# error fails): both print nothing on stdout then, and the look for the comment exits 0, as does the look for
+# the artifact where only the listing fails (gh 2.106.1, through a proxy that refuses the
+# connection, 2026-12-17).
+look="$fix/look"
+mkdir -p "$look/bin"
+printf '# Records\n\n| 1 | `foo bar` | fixed |\n' > "$look/records.md"
+jq -n --rawfile s "$look/records.md" '($s | gsub("\n"; "\r\n") | rtrimstr("\r\n")) as $stored
+  | ($s | sub("foo bar"; "foobar")) as $joined | "0123456789abcdef0123456789abcdef01234567" as $head
+  | [{number: 1, name: "review-records", creator: {id: 8}, commit_oid: $head, body: $s},
+     {number: 2, name: "review-records", creator: {id: 7}, commit_oid: null, body: $joined},
+     {number: 3, name: "other", creator: {id: 7}, commit_oid: null, body: $s},
+     {number: 4, name: "review-records", creator: {id: 8}, commit_oid: null, body: $s},
+     {number: 5, name: "review-records", creator: {id: 7}, commit_oid: $head, body: $s},
+     {number: 6, name: "review-records", creator: {id: 7}, commit_oid: null, body: $stored}],
+    {comments: [{viewerDidAuthor: false, body: $s, url: "stranger"},
+                {viewerDidAuthor: true, body: $joined, url: "joined"},
+                {viewerDidAuthor: true, body: $stored, url: "ours"}]}' > "$look/gh.json"
+# gh prints a listing it paginates as one array, the pages merged (gh 2.106.1: three pages of
+# labels gave one array of ten); a --jq the command gives is applied. A request that the
+# pattern $LOOK_DOWN matches fails as one without an answer does: an error on stderr, exit 1.
+cat > "$look/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+q=.; for ((i = 1; i < $#; i++)); do [[ "${!i}" == --jq ]] && { j=$((i + 1)); q="${!j}"; }; done
+[[ -n "${LOOK_DOWN-}" && "$*" == $LOOK_DOWN ]] && { echo "gh stub: gh $*: connection refused" >&2; exit 1; }
+case "$*" in
+  'api graphql '*) jq -r "$q" <<<'{"data": {"viewer": {"databaseId": 7}}}' ;;
+  'api --paginate repos/{owner}/{repo}/pulls/7/artifacts') jq -c 'select(type == "array")' "$LOOK/gh.json" ;;
+  'pr view 7 --json comments') jq -r "$q" <(jq 'select(type == "object")' "$LOOK/gh.json") ;;
+  *) echo "gh stub: unexpected: gh $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$look/bin/gh"
+# look <prompt> <the command's start>: what the command of the prompt that begins so prints on
+# stdout; its stderr goes to $look/err. The file is named through $LOOK, which the command's
+# shell expands quoted, so a path with a space stays one argument. It never fails: a look that
+# exits non-zero (a filter that does not compile, an empty --argjson) would end, under set -e,
+# the process substitution looks runs in, unseen.
+look() {
+  local c
+  : > "$look/err"
+  c="$(grep -o "\`$2[^\`]*\`" "$1" | tr -d '`')" || return 0
+  c="${c//<number>/7}"; c="${c//<file>/\"\$LOOK/records.md\"}"
+  { PATH="$look/bin:$PATH" LOOK="$look" bash -c "$c" 2> "$look/err" || true; } | paste -sd' ' -
+}
+# down: whether the last look printed the stub's error on stderr.
+down() { grep -q 'gh stub: .*connection refused' "$look/err"; }
+# looks <prompt>: a line for each look of the prompt that finds what it should not, or
+# nothing, or that prints nothing where gh fails, the listing or the identity read.
+looks() {
+  local got
+  got="$(look "$1" 'gh api --paginate')"
+  [[ "$got" == 6 ]] \
+    || echo "artifact: the look for the artifact prints \"$got\", not 6, the number of the run's own review-records alone (the account's, tied to no commit, with the file's text)"
+  got="$(LOOK_DOWN='api --paginate *' look "$1" 'gh api --paginate')"
+  [[ -z "$got" ]] && down \
+    || echo "silent: the look for the artifact prints \"$got\", or not gh's error on stderr, where the listing fails: gh's error is to be read, and no number"
+  got="$(LOOK_DOWN='api graphql *' look "$1" 'gh api --paginate')"
+  [[ -z "$got" ]] && down \
+    || echo "identity: the look for the artifact prints \"$got\", or not gh's error on stderr, where the read of the account (GraphQL's viewer) fails: gh's error is to be read, not nothing, which reads as none, nor a number"
+  got="$(look "$1" 'gh pr view <number> --json comments')"
+  [[ "$got" == ours ]] \
+    || echo "comment: the look for the comment prints \"$got\", not the URL of the stage's own comment with the file's text alone"
+  got="$(LOOK_DOWN='pr view *' look "$1" 'gh pr view <number> --json comments')"
+  [[ -z "$got" ]] && down \
+    || echo "silent: the look for the comment prints \"$got\", or not gh's error on stderr, where gh fails: gh's error is to be read, and no URL"
+}
+# The looks as the prompt words them. Then the same with the identity read's error thrown away
+# for an account that has nothing, and with filters that do not compile. Then the looks as
+# pass 3 of the review loop wrote them: all whitespace aside, no account or commit for the
+# artifact; and the same with gh's errors thrown away.
+cat > "$fix/exact.md" <<'EOF'
+`gh api --paginate "repos/{owner}/{repo}/pulls/<number>/artifacts" | jq -nr --rawfile b <file> --argjson me "$(gh api graphql -f query='{ viewer { databaseId } }' --jq .data.viewer.databaseId)" 'def t: gsub("\r\n"; "\n") | sub("\\s+$"; ""); first(inputs[] | select(.name == "review-records" and .creator.id == $me and .commit_oid == null and (.body | t) == ($b | t))) | .number'`
+`gh pr view <number> --json comments | jq -r --rawfile b <file> 'def t: gsub("\r\n"; "\n") | sub("\\s+$"; ""); first(.comments[] | select(.viewerDidAuthor and (.body | t) == ($b | t))) | .url'`
+EOF
+sed 's/databaseId)"/databaseId 2>\/dev\/null || echo 0)"/' "$fix/exact.md" > "$fix/anonymous.md"
+sed 's/select(/select((/' "$fix/exact.md" > "$fix/broken.md"
+loose='def t: gsub("\\s"; ""); '
+cat > "$fix/loose.md" <<EOF
+\`gh api --paginate "repos/{owner}/{repo}/pulls/<number>/artifacts" | jq -r --rawfile b <file> '${loose}.[] | select(.name == "review-records" and (.body | t) == (\$b | t)) | .number'\`
+\`gh pr view <number> --json comments | jq -r --rawfile b <file> '${loose}.comments[] | select(.viewerDidAuthor and (.body | t) == (\$b | t)) | .url'\`
+EOF
+sed 's/ | jq / 2>\/dev\/null | jq /' "$fix/loose.md" > "$fix/quiet.md"
+# Each is read as the real prompt is below, through a process substitution, where set -e
+# holds (bash clears it in a command substitution).
+got=""
+for p in exact anonymous broken loose quiet; do
+  rules=""
+  while IFS= read -r why; do rules+=" ${why%%:*}"; done < <(looks "$fix/$p.md")
+  got+="$p:${rules# }"$'\n'
+done
+expected="exact:
+anonymous:identity
+broken:artifact comment
+loose:artifact identity comment
+quiet:artifact silent identity comment silent
+"
+[[ "$got" == "$expected" ]] || { echo "FAIL: look self-test; got:" >&2; echo "$got" >&2; exit 1; }
+while IFS= read -r why; do
+  fail "components/prompts/pull-request.md: ${why#*: }"
+done < <(looks components/prompts/pull-request.md)
+
+# The two looks are the stage's only reads of the pull request's artifacts and comments, which
+# anyone may write, and the prompt tells the agent so: it holds the push token, and no gate
+# follows it. So the prompt names `gh pr view` once, in the look for the comment, and the
+# listing of the artifacts once, in the look for the artifact, each piped into jq. A text
+# check reads words: a read by another command (`gh api …/issues/<number>/comments`) is not
+# seen.
+# reads <prompt>: a line for each of these that the prompt does not hold to, "<rule>: <why>".
+only="Read the pull request's artifacts and comments only through these two filters"
+reads() {
+  local text
+  text="$(tr -s ' \n' '  ' < "$1")"
+  [[ "$text" == *"$only"* ]] \
+    || echo "only: does not say \"$only\": anyone may comment on a pull request"
+  [[ "$(grep -oF 'gh pr view' <<<"$text" | wc -l)" -eq 1 && "$text" == *'gh pr view <number> --json comments | jq '* ]] \
+    || echo "comments: does not name \`gh pr view\` once, in \`gh pr view <number> --json comments | jq …\`: a comment's text is anyone's"
+  [[ "$(grep -oE 'pulls/<number>/artifacts([^/]|$)' <<<"$text" | wc -l)" -eq 1 && "$text" == *'pulls/<number>/artifacts" | jq '* ]] \
+    || echo "artifacts: does not list the pull request's artifacts once, in \`…/pulls/<number>/artifacts\" | jq …\`: an artifact's text is its author's"
+}
+listing='`gh api --paginate "repos/{owner}/{repo}/pulls/<number>/artifacts" | jq -nr F`'
+thread='`gh pr view <number> --json comments | jq -r F`'
+prompt filtered "Look: $listing. Then: $thread. $only, which print a number or a URL."
+prompt trusted "Look: $listing. Then: $thread."
+prompt conversation "Look: $listing. Then: $thread. $only. Read the thread with \`gh pr view <number> --comments\`."
+prompt plain "Look: $listing. Then: \`gh pr view <number> --json comments\`. $only."
+prompt listed "Look: $listing. Then: $thread. $only. List them with \`gh api \"repos/{owner}/{repo}/pulls/<number>/artifacts\"\`."
+prompt raw "Look: \`gh api --paginate \"repos/{owner}/{repo}/pulls/<number>/artifacts\"\`. Then: $thread. $only."
+got="$(for p in filtered trusted conversation plain listed raw; do
+  echo "$p:$(reads "$fix/$p.md" | cut -d: -f1 | paste -sd' ' -)"; done)"
+expected="filtered:
+trusted:only
+conversation:comments
+plain:comments
+listed:artifacts
+raw:artifacts"
+[[ "$got" == "$expected" ]] || { echo "FAIL: reads self-test; got:" >&2; echo "$got" >&2; exit 1; }
+while IFS= read -r why; do
+  fail "components/prompts/pull-request.md: ${why#*: }"
+done < <(reads components/prompts/pull-request.md)
 
 [[ $status -eq 0 ]] && echo "pipeline order: $workflows workflows OK"
 exit $status
