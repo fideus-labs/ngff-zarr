@@ -14,6 +14,7 @@ NGFF-Zarr provides a TypeScript implementation for working with OME-Zarr data st
 - 🏗️ **Mirrors Python API**: Familiar interfaces for Python users
 - 📖 **Lazy loading**: Efficient handling of large datasets
 - 🌐 **Web ready**: No filesystem dependencies, works with remote stores
+- 🤗 **Hugging Face Hub**: Reads stores in model, dataset and Space repositories and Storage Buckets, from `hf://` URIs or Hub URLs
 
 ## 📦 Installation
 
@@ -61,6 +62,11 @@ const multiscales = await fromOmeZarr("path/to/image.ome.zarr");
 // Read from a remote URL (works in all environments)
 const remoteMultiscales = await fromOmeZarr(
   "https://example.com/data.ome.zarr"
+);
+
+// Read from the Hugging Face Hub (works in all environments)
+const hubMultiscales = await fromOmeZarr(
+  "hf://datasets/my-org/my-dataset/image.ome.zarr"
 );
 
 // Access the image data
@@ -376,14 +382,18 @@ async function fromOmeZarr(
   options?: {
     validate?: boolean;
     version?: "0.4" | "0.5" | "0.6" | "0.9.dev1";
+    hf?: HfStoreOptions;
   }
 ): Promise<NgffMultiscales>
 ```
 
 **Parameters:**
-- `store`: Path to OME-Zarr (string), URL (string), or Zarr store object
+- `store`: Path to OME-Zarr (string), URL (string), Hugging Face location
+  (`hf://` URI or Hub URL), or Zarr store object
 - `options.validate`: Enable metadata validation (default: false)
 - `options.version`: Expected OME-Zarr version
+- `options.hf`: Token, revision and retry options for a Hugging Face location;
+  see [Reading from Hugging Face](#reading-from-hugging-face)
 
 **Returns:** `NgffMultiscales` object with all scale levels
 
@@ -863,6 +873,181 @@ const fsStore = new FileSystemStore("/path/to/data.ome.zarr");
 const ms3 = await fromOmeZarr(fsStore);
 ```
 
+### Reading from Hugging Face
+
+`fromOmeZarr` reads OME-Zarr stores kept on the [Hugging Face Hub]: in model,
+dataset and Space repositories and in [Storage Buckets], from browsers and from
+Node.js. Pass an `hf://` URI, or the URL of the store as the Hub shows it:
+
+```typescript
+import { fromOmeZarr, zarrGet } from "@fideus-labs/ngff-zarr";
+
+// An hf:// URI
+const multiscales = await fromOmeZarr(
+  "hf://fideus-labs/ome-zarr-rfc4-data/ome-zarr/mouse_allen_quadruped.ome.zarr",
+);
+
+// The address of the same store, pasted from the browser
+const pasted = await fromOmeZarr(
+  "https://huggingface.co/fideus-labs/ome-zarr-rfc4-data/tree/main/ome-zarr/mouse_allen_quadruped.ome.zarr",
+);
+
+const image = multiscales.images[0];
+console.log(image.data.shape, image.data.dtype); // [132, 80, 114] "uint16"
+const pixels = await zarrGet(image.data);
+```
+
+Hugging Face locations are read-only: `toOmeZarr` and an in-place
+`upgradeOmeZarr` refuse them. To convert a store from the Hub, read it and
+write it elsewhere, or pass `output` to `upgradeOmeZarr`. `upgradeOmeZarr` has
+no `hf` option: for a private or gated repository, open the store with
+`createHfStore(location, { token })` and pass that store as its input.
+
+#### Locations
+
+| Location | Reads |
+|----------|-------|
+| `hf://<namespace>/<name>/<path>` | A model repository, at `main` |
+| `hf://datasets/<namespace>/<name>/<path>` | A dataset |
+| `hf://spaces/<namespace>/<name>/<path>` | A Space |
+| `hf://datasets/<namespace>/<name>@<revision>/<path>` | A branch, tag or commit of a repository of any type |
+| `hf://buckets/<namespace>/<name>/<path>` | A Storage Bucket, which has no revisions |
+| `https://huggingface.co/[datasets/\|spaces/]<namespace>/<name>/tree/<revision>/<path>` | A repository; `resolve`, `blob` and `raw` URLs are read alike |
+| `https://huggingface.co/buckets/<namespace>/<name>/tree/<path>` | A bucket; `resolve` URLs are read alike |
+
+The `<path>` is that of the store inside the repository, and is left out when
+the store is the repository itself (`hf://datasets/my-org/my-dataset`). A
+revision with a slash in it is percent-encoded (`@feature%2Fregistration`),
+except `refs/pr/<number>` and `refs/convert/<name>`. A location that is not
+valid, like a repository without a namespace, is refused before any request
+is made. `isHfLocation()` tells whether a string is one, and
+`parseHfLocation()` returns its parts.
+
+An `https://huggingface.co/.../resolve/...` URL was read as a plain URL before
+and still reads, now with what follows. Short `hf.co` links and addresses
+without a scheme are not Hugging Face locations.
+
+#### Options
+
+The `hf` option of `fromOmeZarr`, and of `HCSPlate` and `HCSWell`, takes:
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `token` | none | An access token, or a function that returns one, for a private or gated repository |
+| `revision` | `"main"` | The branch, tag or commit to read; overrides the one in the location |
+| `pinRevision` | `true` | Resolve a branch or tag to its commit once, and read every file at that commit; when the Hub cannot answer, warn and read unpinned |
+| `endpoint` | `https://huggingface.co` | The Hub to read from, an `http(s)` URL, for a mirror or a private Hub; URLs below it are then Hugging Face locations too |
+| `maxRetries` | `3` | How often a request answered with 429 or 5xx is sent again |
+| `maxSignedUrls` | `10000` | How many files are remembered with their signed download URL, or as served by the Hub without one |
+| `onRateLimit` | none | Called with `{ resetSeconds, attempt }` before each wait for a rate limit to reset |
+| `fetch` | global `fetch` | The `fetch` to send requests with; it must drop `Authorization` on a redirect to another origin (see [Tokens](#tokens)) |
+
+`createHfStore()` takes the same options and returns the store itself: a
+zarrita `FetchStore` to pass to `fromOmeZarr` or to zarrita, with the commit
+that is read as `hfCommit`.
+
+```typescript
+import { createHfStore, fromOmeZarr } from "@fideus-labs/ngff-zarr";
+
+const store = await createHfStore("hf://datasets/my-org/my-dataset", {
+  token: () => sessionStorage.getItem("hf-token") ?? undefined,
+  onRateLimit: ({ resetSeconds }) =>
+    console.log(`Rate limited: reading on in ${resetSeconds} s`),
+});
+console.log(store.hfCommit); // the commit `main` was at when the store opened
+const multiscales = await fromOmeZarr(store);
+```
+
+#### Tokens
+
+A public repository needs no token. For a private or gated one, pass a token
+that may read it as `hf.token`. The token is sent to the Hub alone: the Hub
+answers most reads with a redirect to a signed URL on its CDN, and no request
+to the CDN carries the token. The store sends the CDN no token itself, but the
+first read of a file is redirected there by `fetch`, which must drop the
+token on the way, as the Fetch standard asks. Browsers do (Chrome, Firefox
+111 and Safari 16.1 or later), and so does the `fetch` of Node.js; a `fetch`
+passed as `hf.fetch` must too. Cookies are never sent. A store reads only the
+files below its location: a path in its metadata that would lead elsewhere on
+the Hub (such as an encoded `%2e%2e`) throws, and is not sent.
+
+In a browser, whatever the page holds its user can read. Use a
+[fine-grained token] with read access to the repositories the page shows and
+nothing else, never a token that can write, and prefer one the user enters over
+one shipped with the page.
+
+A store remembers the signed URLs of the files it has read until they expire,
+about an hour, and reads those files again without asking the Hub: after the
+user logs out or the token changes, open a new store. With an `http:`
+`endpoint` the token travels in clear text; use one only on loopback or a
+trusted network.
+
+Leave the token out for public repositories. A request with a token is one the
+browser asks permission for first, with a preflight request, for every file
+that is read through the Hub.
+
+#### Request counts and rate limits
+
+The Hub [limits the requests] a client makes in a five-minute window, with a
+higher limit for requests that carry a token. Reading a file takes one request
+to the Hub. For a file stored with Xet or LFS, such as a chunk or a shard, the
+Hub answers with a signed CDN URL that stays valid for about an hour. The store
+remembers it, so further reads of the same file, like the index and the other
+chunks of a shard, go to the CDN and do not count. A small file kept in git,
+such as `zarr.json`, has no signed URL: each read of it is a request to the Hub.
+
+- **Shard the store.** A read costs one request to the Hub per chunk file: per
+  shard of a sharded store, per chunk of one that is not. Write stores for the
+  Hub with `chunksPerShard` (`chunks_per_shard` in Python).
+- **Pin a commit.** With `@<commit>` in the location, the read is reproducible
+  and the request that resolves the branch is saved. Without it, a branch or
+  tag is resolved once when the store opens, so a push during a read cannot mix
+  two versions of the store. If that request is rate-limited or fails, the
+  store warns and reads the branch as it moves: `store.hfCommit` is then
+  `undefined`. Name the commit where the read must be reproducible.
+
+When the limit is reached, the store waits for as long as the Hub says, calls
+`onRateLimit`, and sends the request again, `maxRetries` times at most. A
+`signal` passed to the read, as in `zarrGet(image.data, null, { signal })`,
+ends the wait. A limit that resets more than 15 minutes later is not waited
+for: the read throws `HfRateLimitError` at once, with the `resetSeconds` to
+wait before reading again.
+
+#### Errors
+
+A chunk the repository does not hold reads as the fill value, as in any Zarr
+store. A read that is refused never does: it throws an `HfHubError` with the
+`status`, the Hub's error `code` and the `url` that was asked for.
+
+| Error | When |
+|-------|------|
+| `HfHubError`, status 401 | The repository is private or gated and the token is missing or may not read it, or the repository does not exist |
+| `HfHubError`, status 403 | The token may not read the repository |
+| `HfHubError`, status 404, code `RevisionNotFound` | No such branch, tag or commit |
+| `HfRateLimitError` (an `HfHubError`, status 429) | The rate limit was still exceeded after `maxRetries` waits, or resets more than 15 minutes later |
+
+```typescript
+import { fromOmeZarr, HfHubError } from "@fideus-labs/ngff-zarr";
+
+try {
+  await fromOmeZarr("hf://datasets/my-org/private-dataset", { hf: { token } });
+} catch (error) {
+  if (error instanceof HfHubError && error.status === 401) {
+    // Ask for a token that may read the repository
+  }
+}
+```
+
+#### Storage Buckets
+
+Reads from buckets go through the same store, without a revision to pin: a
+store rewritten while it is read can be read partly old and partly new, as
+from any mutable store, since an array keeps the shard indexes it has read. They
+were checked in Chrome, Firefox and WebKit against a file of a public bucket:
+ranges, the signed URLs and a missing file. A whole OME-Zarr store in a bucket
+and a private bucket were not, for want of one: treat bucket reads as
+experimental, and [report] what does not work.
+
 ### Converting Between OME-Zarr Versions
 
 ```typescript
@@ -1049,3 +1234,9 @@ Contributions are welcome! See the [development documentation](./development.md)
 - Running tests
 - Building the npm package
 - Browser testing with Playwright
+
+[Hugging Face Hub]: https://huggingface.co
+[Storage Buckets]: https://huggingface.co/docs/hub/storage-buckets
+[fine-grained token]: https://huggingface.co/docs/hub/security-tokens
+[limits the requests]: https://huggingface.co/docs/hub/rate-limits
+[report]: https://github.com/fideus-labs/ngff-zarr/issues

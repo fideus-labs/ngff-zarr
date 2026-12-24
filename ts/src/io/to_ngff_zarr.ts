@@ -15,6 +15,7 @@ import type { ZarrCodec } from "../utils/codecs.ts";
 import type { ChunksPerShard } from "../utils/sharding.ts";
 import { writableStoreBelow } from "../utils/store_below.ts";
 import type { MemoryStore } from "./from_ngff_zarr.ts";
+import { isHfLocation } from "./hf_store.ts";
 import { isOzxPath, memoryStoreToZip } from "./rfc9_zip.ts";
 import { arrayWriter } from "./array_writer.ts";
 import { writeToStore } from "./to_ngff_zarr_common.ts";
@@ -176,6 +177,11 @@ export async function toOmeZarr(
   if (store instanceof zarr.FetchStore) {
     throw new Error(
       "FetchStore is read-only and cannot be used for writing. Use a local file path or MemoryStore instead.",
+    );
+  }
+  if (isHfLocation(store)) {
+    throw new Error(
+      "Hugging Face locations are read-only and cannot be used for writing. Use a local file path or MemoryStore instead.",
     );
   }
   if (

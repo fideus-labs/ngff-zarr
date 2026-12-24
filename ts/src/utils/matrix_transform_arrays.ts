@@ -17,6 +17,7 @@
  */
 
 import * as zarr from "zarrita";
+import { HfHubError } from "../io/hf_store.ts";
 import { bytesOnlyCodecs } from "./codecs.ts";
 import { isPathBelowRoot } from "./store_below.ts";
 import { ValidationError } from "./validate.ts";
@@ -483,7 +484,10 @@ export async function resolveMatrixTransforms(
       }
       chunk = await zarr.get(array);
     } catch (error) {
-      if (error instanceof ValidationError) throw error;
+      // A refusal by the Hub is not a store without its matrix.
+      if (error instanceof ValidationError || error instanceof HfHubError) {
+        throw error;
+      }
       throw matrixError(
         MISSING_CODES[kind],
         `${describe(transform)} stores its matrix in the array at '${path}', ` +
