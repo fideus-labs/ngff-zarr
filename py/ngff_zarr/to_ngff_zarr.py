@@ -17,6 +17,7 @@ from itkwasm import array_like_to_numpy_array
 from ._matrix_transform_arrays import (
     check_matrix_destinations,
     externalize_matrix_transforms,
+    iter_transforms,
     stored_matrix_paths,
     write_matrix_arrays,
 )
@@ -102,6 +103,10 @@ def _multiscales_entry(metadata, version: str) -> dict:
     a rule of ``version``, so what is written is what the validated reader
     accepts. The rules read the matrices inline, before they move to arrays."""
     entry = _pop_metadata_optionals(asdict(metadata))
+    # The systems a standalone transformation carries are not the image's.
+    for holder in [entry, *entry["datasets"]]:
+        for transform in iter_transforms(holder.get("coordinateTransformations")):
+            transform.pop("coordinateSystems", None)
     entry["@type"] = "ngff:Image"
     check_rules(_root_ome_attrs(copy.deepcopy(entry), version), version)
     return entry

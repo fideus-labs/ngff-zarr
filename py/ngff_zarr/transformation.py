@@ -14,6 +14,7 @@ below the store, written first, that the transformation references by
 from __future__ import annotations
 
 import posixpath
+from dataclasses import asdict
 from typing import Any
 
 from ._matrix_transform_arrays import (
@@ -50,9 +51,10 @@ def _write_transformation(
     """Write ``transform`` as the only transformation of a store; see ``to_ome_zarr``.
 
     The transformation lands in the root group's
-    ``ome.coordinateTransformations``, and a rotation or affine matrix in a
-    float64 array below the store, at ``coordinateTransformations/<name>``
-    unless the transform names a ``path`` (see
+    ``ome.coordinateTransformations``, the ``coordinateSystems`` it carries
+    beside it, and a rotation or affine matrix in a float64 array below the
+    store, at ``coordinateTransformations/<name>`` unless the transform names
+    a ``path`` (see
     :mod:`~ngff_zarr._matrix_transform_arrays`). A node it references by
     ``path`` has to be in the store already, written first, and the store
     written with ``overwrite=False``, which also keeps the root group's other
@@ -78,6 +80,13 @@ def _write_transformation(
     # Read back first, so a transform changed after it was built meets its own
     # constraints again (a mapAxis that is a permutation), then the rules.
     validate_transform(transform, None, version)
+    systems: dict[str, Any] = {}
+    if transform.coordinateSystems is not None:
+        systems["coordinateSystems"] = [
+            _remove_none_values(asdict(system))
+            for system in transform.coordinateSystems
+        ]
+    check_rules({**systems, "coordinateTransformations": serialized}, version)
     matrix_arrays, fields = _externalize_matrices([transform], serialized)
     for path in [*fields, *matrix_arrays]:
         _check_image_path(path)
@@ -98,7 +107,8 @@ def _write_transformation(
         # A matrix named by path is read from the store, as a validated read
         # reads it.
         stored = {
-            "coordinateTransformations": [_remove_none_values(transform.to_dict())]
+            **systems,
+            "coordinateTransformations": [_remove_none_values(transform.to_dict())],
         }
         check_rules(_resolve_matrices(stored, store_path), version)
     if not overwrite:
@@ -112,6 +122,7 @@ def _write_transformation(
     ondisk = V06_ONDISK_VERSION.value if version == "0.6" else version
     document: dict[str, Any] = {
         "version": ondisk,
+        **systems,
         "coordinateTransformations": serialized,
     }
     # The arrays land before the root names them, so a failed write leaves a
@@ -132,7 +143,8 @@ def _write_transformation(
 def _read_transformation(
     root_attrs: dict[str, Any], validate: bool, version: str | None, store: Any
 ) -> Transform:
-    """The transformation ``root_attrs`` declares; see ``from_ome_zarr``.
+    """The transformation ``root_attrs`` declares, with the document's
+    ``coordinateSystems``; see ``from_ome_zarr``.
 
     ``store`` is the opened store the document came from; a matrix stored in
     an array below it is loaded inline. ``validate`` checks the document
@@ -156,13 +168,14 @@ def _read_transformation(
     if validate:
         if problems := rule_problems({**root_attrs, "ome": ome}, version):
             raise ValidationError(problems)
-    _, transforms = _scene_from_dict(ome, version)
+    systems, transforms = _scene_from_dict(ome, version)
     if len(transforms) != 1:
         raise ValueError(
             "A transformation store holds one coordinateTransformations entry; "
             f"got {len(transforms)}."
         )
     (transform,) = transforms
+    transform.coordinateSystems = systems
     if validate:
         for path in _field_paths([transform]):
             _check_image_path(path)

@@ -31,8 +31,9 @@ import {
 } from "../src/mod.ts";
 import type { MemoryStore } from "../src/io/from_ngff_zarr.ts";
 import { fromOmeZarr as fromOmeZarrBrowser } from "../src/io/from_ngff_zarr-browser.ts";
-import type { Rotation } from "../src/types/zarr_metadata.ts";
+import type { CoordinateSystem, Rotation } from "../src/types/zarr_metadata.ts";
 import { writeMatrixArrays } from "../src/utils/matrix_transform_arrays.ts";
+import { serializeV06Transform } from "../src/utils/v06_metadata.ts";
 import { ValidationError } from "../src/utils/validate.ts";
 import {
   storeToZip as storeToZipBrowser,
@@ -121,6 +122,44 @@ test("transformation round trip", async () => {
     assertEquals(
       await fromOmeZarr(memory, { kind: "transformation" }),
       stored(),
+    );
+  });
+});
+
+test("a transformation keeps its coordinate systems", async () => {
+  const micrometers = (name: string): CoordinateSystem => ({
+    name,
+    axes: (["y", "x"] as const).map((axis) => ({
+      name: axis,
+      type: "space",
+      unit: "micrometer",
+    })),
+  });
+  const coordinateSystems = [micrometers("ji"), micrometers("yx")];
+  await withTempDir(async (dir) => {
+    const store = `${dir}/affine.ome.zarr`;
+    await toOmeZarr(store, { ...affine(), coordinateSystems });
+    assertEquals((await rootOme(store)).coordinateSystems, coordinateSystems);
+
+    const read = await fromOmeZarr(store, {
+      kind: "transformation",
+      validate: true,
+    });
+    assertEquals(read, { ...stored(), coordinateSystems });
+    const copy = `${dir}/copy.ome.zarr`;
+    await toOmeZarr(copy, read);
+    assertEquals(await rootOme(copy), await rootOme(store));
+
+    // The systems belong to the document, not to the transformation.
+    assertEquals("coordinateSystems" in serializeV06Transform(read), false);
+    await assertRejects(
+      () =>
+        toOmeZarr(copy, {
+          ...read,
+          coordinateSystems: [micrometers("ji"), micrometers("ji")],
+        }),
+      ValidationError,
+      "is repeated",
     );
   });
 });

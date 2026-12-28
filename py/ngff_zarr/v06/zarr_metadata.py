@@ -106,9 +106,19 @@ class BaseTransform(ABC):  # noqa: B024
     output: CoordinateSystemIdentifier | None = None
     name: str | None = None
     type: str | None = None
+    #: The systems ``input`` and ``output`` name, for a transformation stored
+    #: on its own. They belong to its document, not to the transformation, so
+    #: an image or a scene that holds the transformation does not write them.
+    coordinateSystems: list[CoordinateSystem] | None = None
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """The transformation as stored, without its ``coordinateSystems``."""
+        return asdict(
+            self,
+            dict_factory=lambda items: {
+                key: value for key, value in items if key != "coordinateSystems"
+            },
+        )
 
     @classmethod
     def from_dict(cls, data: dict) -> "BaseTransform":
