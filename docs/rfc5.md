@@ -522,6 +522,11 @@ stored as an array, such as a `displacements` field, points to it by `path`.
 Write the field first, below the store, then the transformation with
 `overwrite=False`, as for a scene.
 
+The document can also declare the coordinate systems the transformation names,
+with their axes and units. The transformation carries them in
+`coordinateSystems`, which is read and written with it. An image or a scene
+that holds the transformation has systems of its own, and does not write these.
+
 ## TypeScript
 
 The TypeScript package (`@fideus-labs/ngff-zarr`) mirrors the Python API. Field

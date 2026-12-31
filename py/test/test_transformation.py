@@ -19,6 +19,8 @@ from ngff_zarr import (
 from ngff_zarr._matrix_transform_arrays import write_matrix_arrays
 from ngff_zarr.v06.zarr_metadata import (
     Affine,
+    Axis,
+    CoordinateSystem,
     Displacements,
     Rotation,
     Scale,
@@ -98,6 +100,58 @@ def test_nested_transformation_round_trips(tmp_path):
     assert _root_ome(store)["version"] == "0.9.dev1"
     read = from_ome_zarr(store, kind="transformation", validate=True)
     assert read == sequence
+
+
+def _micrometers(name: str) -> CoordinateSystem:
+    axes = [Axis(name=axis, type="space", unit="micrometer") for axis in "yx"]
+    return CoordinateSystem(name=name, axes=axes)
+
+
+def test_transformation_keeps_its_coordinate_systems(tmp_path):
+    systems = [_micrometers("ji"), _micrometers("yx")]
+    store = tmp_path / "affine.ome.zarr"
+    to_ome_zarr(store, replace(_affine(), coordinateSystems=systems))
+    stored = _root_ome(store)["coordinateSystems"]
+    assert stored == [
+        {
+            "name": name,
+            "axes": [{**_space(axis), "unit": "micrometer"} for axis in "yx"],
+        }
+        for name in ("ji", "yx")
+    ]
+
+    read = from_ome_zarr(store, kind="transformation", validate=True)
+    assert read.coordinateSystems == systems
+    copy = tmp_path / "copy.ome.zarr"
+    to_ome_zarr(copy, read)
+    assert _root_ome(copy) == _root_ome(store)
+
+    read.coordinateSystems = [_micrometers("ji"), _micrometers("ji")]
+    with pytest.raises(ValidationError, match="NGFF-CS-003"):
+        to_ome_zarr(copy, read)
+
+
+def test_an_image_does_not_write_the_systems_of_a_transformation(tmp_path):
+    image = to_multiscales(np.zeros((8, 8), dtype=np.uint8), scale_factors=[])
+    metadata = image.metadata.to_version("0.6")
+    intrinsic = metadata.coordinateSystems[0].name
+    metadata.coordinateSystems.append(_micrometers("world"))
+    scale = Scale(scale=[2.0, 3.0], coordinateSystems=[_micrometers("other")])
+    metadata.coordinateTransformations = [
+        TransformSequence(
+            transformations=[scale],
+            input=CoordinateSystemIdentifier(name=intrinsic),
+            output=CoordinateSystemIdentifier(name="world"),
+            coordinateSystems=[_micrometers("other")],
+        )
+    ]
+    assert "coordinateSystems" not in str(
+        metadata.coordinateTransformations[0].to_dict()
+    )
+    store = tmp_path / "image.ome.zarr"
+    to_ome_zarr(store, replace(image, metadata=metadata), version="0.6")
+    (entry,) = _root_ome(store)["multiscales"]
+    assert "coordinateSystems" not in str(entry["coordinateTransformations"])
 
 
 def test_the_kind_option_selects_what_a_store_holds(tmp_path):

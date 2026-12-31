@@ -95,9 +95,9 @@ export interface WriteTransformationOptions {
 /**
  * Write `transform` as the only transformation of `store`; `toOmeZarr`
  * calls this. The transformation lands in the root group's
- * `ome.coordinateTransformations`, and a rotation or affine matrix in a
- * float64 array below the store, at `coordinateTransformations/<name>`
- * unless the transform names a `path`.
+ * `ome.coordinateTransformations`, the `coordinateSystems` it carries beside
+ * it, and a rotation or affine matrix in a float64 array below the store, at
+ * `coordinateTransformations/<name>` unless the transform names a `path`.
  */
 export async function writeTransformation(
   store: zarr.Mutable,
@@ -112,7 +112,10 @@ export async function writeTransformation(
     );
   }
   const serialized = [serializeV06Transform(transform)];
-  checkRules({ coordinateTransformations: serialized }, version);
+  const systems = transform.coordinateSystems && {
+    coordinateSystems: transform.coordinateSystems,
+  };
+  checkRules({ ...systems, coordinateTransformations: serialized }, version);
   const { matrixArrays, fields } = externalizeMatrices([transform], serialized);
   for (const path of [...fields, ...matrixArrays.keys()]) {
     checkImagePath(path);
@@ -138,6 +141,7 @@ export async function writeTransformation(
     // A matrix named by path is read from the store, as a validated read
     // reads it.
     const stored = {
+      ...systems,
       coordinateTransformations: [serializeV06Transform(transform)],
     };
     checkRules(await resolveMatrices(stored, store), version);
@@ -166,6 +170,7 @@ export async function writeTransformation(
   }
   attributes.ome = {
     version: version === "0.6" ? V06_ONDISK_VERSION : version,
+    ...systems,
     coordinateTransformations: serialized,
   };
   // The arrays land before the root names them, so a failed write leaves a
@@ -210,10 +215,11 @@ export async function transformationToOzx(
 }
 
 /**
- * The transformation `rootAttrs` declares; `fromOmeZarr` calls this. `store`
- * is the store object the document was read from; a matrix stored in an
- * array below it is loaded inline. `validate` checks the document against
- * the schema and the rules of its version.
+ * The transformation `rootAttrs` declares, with the document's
+ * `coordinateSystems`; `fromOmeZarr` calls this. `store` is the store object
+ * the document was read from; a matrix stored in an array below it is loaded
+ * inline. `validate` checks the document against the schema and the rules of
+ * its version.
  */
 export async function readTransformation(
   store: zarr.Readable,
@@ -243,7 +249,8 @@ export async function readTransformation(
       throw new ValidationError(problems);
     }
   }
-  const { coordinateTransformations } = sceneFromOmeValue(ome);
+  const { coordinateTransformations, coordinateSystems } =
+    sceneFromOmeValue(ome);
   if (coordinateTransformations.length !== 1) {
     throw new Error(
       "A transformation store holds one coordinateTransformations entry; " +
@@ -251,6 +258,9 @@ export async function readTransformation(
     );
   }
   const transform = coordinateTransformations[0];
+  if (coordinateSystems !== undefined) {
+    transform.coordinateSystems = coordinateSystems;
+  }
   if (options.validate ?? false) {
     for (const path of fieldPaths([transform])) {
       checkImagePath(path);

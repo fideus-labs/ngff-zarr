@@ -200,8 +200,13 @@ export type Transform = Scale | Translation;
 /**
  * Full RFC 5 / v0.6 transformation union. Used for top-level multiscale
  * `coordinateTransformations` and the per-dataset `sequence` on the wire.
+ *
+ * `coordinateSystems` holds the systems `input` and `output` name, for a
+ * transformation stored on its own. They belong to its document, not to the
+ * transformation, so an image or a scene that holds the transformation does
+ * not write them.
  */
-export type V06Transform =
+export type V06Transform = (
   | Identity
   | Scale
   | Translation
@@ -213,7 +218,8 @@ export type V06Transform =
   | ProjectAxis
   | ByDimension
   | Bijection
-  | TransformSequence;
+  | TransformSequence
+) & { coordinateSystems?: CoordinateSystem[] };
 
 export interface Dataset {
   path: string;
