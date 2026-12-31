@@ -14,7 +14,7 @@ scripts/setup.sh litellm    # or one step at a time
 
 The script does not create or start the LiteLLM proxy, which needs your Google Cloud project
 and service-account key. Run the `scripts/litellm-proxy.sh` commands from step 2 below before
-the guided setup (or rerun `scripts/setup.sh litellm` afterwards); otherwise the `litellm` step
+the guided setup (or rerun `scripts/setup.sh litellm` afterward); otherwise the `litellm` step
 only reports the proxy as missing and its model tests fail.
 
 The steps below are what the script does, if you prefer to run them yourself.
@@ -131,15 +131,16 @@ Cloudflare security-audit skills for both agents, and the
 [ponytail](https://github.com/DietrichGebert/ponytail) plugin for Claude Code. The `gh` and
 `docker` CLIs are present for the PR stages.
 
-Of these the image pins the Ubuntu release, Node's major version, the commit of each skill
-and of the ponytail plugin, and the release of the skills CLI that installs the skills (1.10.1).
-Everything else is the latest when its layer is built: the apt packages, pixi, uv, the stable
+Of these the image pins the Ubuntu release, Node's major version, the pixi release
+(`PIXI_VERSION` in the Dockerfile), the commit of each skill and of the ponytail plugin, and
+the release of the skills CLI that installs the skills (1.10.1).
+Everything else is the latest when its layer is built: the apt packages, uv, the stable
 Rust toolchain and the cargo tools, Vite+, npm, the agents and their ACP adapters, the
 CodeRabbit CLI, Serena and cocoindex-code. Of those,
 `build.sh` passes on a version for the Rust toolchain, the agents, the adapters and the skills
 CLI (`RUST_TOOLCHAIN`, `CLAUDE_CODE_VERSION`, `CODEX_VERSION`, `CLAUDE_AGENT_ACP_VERSION`,
-`CODEX_ACP_VERSION`, `SKILLS_CLI_VERSION`), and another Ubuntu release or Node major with
-`UBUNTU_VERSION` and `NODE_MAJOR`; the rest have no override.
+`CODEX_ACP_VERSION`, `SKILLS_CLI_VERSION`), and another Ubuntu, Node major or pixi release with
+`UBUNTU_VERSION`, `NODE_MAJOR` and `PIXI_VERSION`; the rest have no override.
 
 A skill is more than Markdown. planning-with-files registers hooks, in its `SKILL.md`, that
 run its `scripts/skill-hook.sh` in a session that has loaded the skill, and security-audit
@@ -178,8 +179,11 @@ below. `build.sh` picks the one this host calls for unless `--nvidia` or `--cpu`
 
 Claude Code and Codex default to `latest`, which Docker's layer cache freezes at whatever was
 latest when the layer was built. So `build.sh` passes the version of `claude` and `codex` on
-your machine as a floor (`>=2.1.325`): the layer is rebuilt whenever your version changes, and
-the image gets `latest`, never anything older than what you run locally. Setting
+your machine as a floor (`>=2.1.400`): the layer is rebuilt whenever your version changes, and
+the image gets `latest`, never anything older than what you run locally. `claude` has a floor
+of its own as well, 2.1.354, the first that takes `opus` for Opus 5.6: where yours is older or
+missing, the build passes that one, so a layer cached with an older `claude` is rebuilt once
+(see [Claude Code ACP](#5-agent-credentials-fabro-vault)). Setting
 `CLAUDE_CODE_VERSION` or `CODEX_VERSION` yourself turns this off for that agent. The layers
 after the agents are rebuilt with them: the skills, the ponytail plugin, and the clone and
 warm build of a baked-in repository. The toolchains, the CodeRabbit CLI, Serena and
@@ -306,10 +310,28 @@ claude setup-token                       # on the host, logs in with your Claude
 fabro secret set CLAUDE_CODE_OAUTH_TOKEN # paste the sk-ant-oat… token
 ```
 
-`claude-agent-acp` honours Claude Code's environment, so the token and `ANTHROPIC_MODEL`
-select the account and model. Set `FIDFAB_MODEL_OPUS` / `FIDFAB_MODEL_FABLE` in
-`[run.environment.env]` to pin exact model IDs (defaults pass `opus` / `fable` through).
-Workflows name aliases only (`tests/check-model-aliases.sh` rejects literal IDs); the
+`claude-agent-acp` honors Claude Code's environment, so the token and `ANTHROPIC_MODEL`
+select the account and model. Every Claude stage passes the `opus` alias, which Claude Code
+takes for the latest Opus it knows; set `FIDFAB_MODEL_OPUS` in `[run.environment.env]` to pin an exact
+model ID. The Claude Code that resolves it is the image's `claude`, which `fidfab-claude-acp`
+hands the adapter in place of the CLI the adapter brings: that one lags, and on 2026-12-22 took
+`opus` for Opus 5.5 where the image's took it for Opus 5.6. So the stages follow the floor of
+the build step above. A `claude` older than the adapter takes (its `minimumClaudeCodeVersion`,
+2.1.327 for adapter 0.119.0; 2.1.328 for one that names none, such as a `CLAUDE_AGENT_ACP_VERSION`
+of 0.118.1 or older), which only a `CLAUDE_CODE_VERSION` set by hand puts in the image, is not
+handed over: the adapter runs its own, and the wrapper says so on stderr. An image built
+before 2026-12-22, whose wrapper lets the adapter run its own CLI, or with a `claude` older than
+2.1.354 (the first that knows Opus 5.6) runs them on an older Opus until it is built again
+(`tests/test-image.sh fidfab:latest claude-acp` prints the Opus the session's `claude` takes
+`opus` for, and fails when the session does not run the image's `claude`; `docker/build.sh`
+holds the image's `claude` at 2.1.354 or newer unless `CLAUDE_CODE_VERSION` is set), or until
+`FIDFAB_MODEL_OPUS` pins the ID. That Opus is the one asked, not always the one that answers:
+where the API refuses it (an account without it), Claude Code goes on to an older Opus and the
+stage succeeds. With `CLAUDE_CODE_OAUTH_TOKEN` set, the same test prints the model that answered
+and fails when another Opus did.
+The planning, implementation and review stages that ran on `fable` moved to `opus`
+on 2026-12-22: `fable` is no alias of the wrapper any more, and `FIDFAB_MODEL_FABLE` is ignored
+with a warning. Workflows name aliases only (`tests/check-model-aliases.sh` rejects literal IDs); the
 Codex `astra` alias is pinned the same way with `FIDFAB_MODEL_ASTRA` (default
 `gpt-6.3-astra`). The former `luna` and `terra` aliases were replaced by `astra`: `--model luna`
 and `--model terra` now fail with exit 64, and `FIDFAB_MODEL_LUNA` and `FIDFAB_MODEL_TERRA` are
@@ -400,3 +422,14 @@ fabro doctor
 
 Expect green for the local server, LLM provider (litellm), GitHub token, Docker sandbox, and
 Web Search (`brave: configured and reachable`).
+
+## 8. Read what a run publishes on its pull request
+
+A run publishes two pull request artifacts: the review records
+([workflows.md](workflows.md#the-review-records)) and the change summary for the reviewers
+([pr-summary.md](pr-summary.md)). They are a public preview of GitHub's: to see a pull
+request's **Artifacts** tab, enable **Pull Request Artifacts** under **Feature preview** in
+the menu of your profile picture. The change summary needs nothing else set up. Its helper is
+part of the image, so rebuild the image after updating fidfab (step 4), and it runs a
+repository's own measurements only in a run started with `-I summary_evidence=true`
+([evidence producers](pr-summary.md#evidence-producers)).

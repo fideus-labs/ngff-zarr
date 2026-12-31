@@ -19,7 +19,7 @@
 // reach an agent that holds this run's credentials through the preamble.
 //
 // record and verify hold the rewrite to the reviewed code without trusting the agent:
-// record writes the tree of HEAD before it, verify fetches afterwards and fails unless
+// record writes the tree of HEAD before it, verify fetches afterward and fails unless
 // HEAD and origin/<branch> still have that tree (fidfab-history-tree). verify runs
 // whether rewrite succeeded or not, so a rewrite that failed or timed out mid-way is
 // checked too. A failed verify stops at the alarm gate, so a human finds out before the

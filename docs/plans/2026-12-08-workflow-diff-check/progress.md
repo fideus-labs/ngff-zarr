@@ -87,7 +87,7 @@
   replaced in every `fabro run` of the header, so a third example the same in every file
   failed in the workflow it named (now only the header's first `fabro run` without a
   repository and its first with `fideus-labs/fidfab:` are the examples), and `plans_dir` was
-  recognised only in double quotes, so single quotes in all four files failed (now either,
+  recognized only in double quotes, so single quotes in all four files failed (now either,
   and the quotes are compared). Fixture cases `placeholder`, `written`, `third` and `quoted`
   cover them; eleven mutations of the new rules each fail the self-test.
 - 2026-12-08: Claude review, fourth pass: no findings. Its notes named three rules of

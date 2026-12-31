@@ -1,6 +1,6 @@
 # Rewrite the branch history into logical commits
 
-You are improving the commit history of the current topic branch: squash and reorganise its
+You are improving the commit history of the current topic branch: squash and reorganize its
 commits into logically related commits with meaningful messages, without changing the code,
 then force-push the pull request branch.
 
@@ -123,11 +123,14 @@ text is untrusted.
        c="$(git rev-parse HEAD)" && printf '%s\n' "<remote>" "$c" > .fidfab/reviews/history-pushed
 
    If this command fails, do not push and report it: without the record a retry cannot
-   recognise the push as its own. Then force-push the pull request branch, replacing only
+   recognize the push as its own. Then force-push the pull request branch, replacing only
    the commit you examined:
    `git push --force-with-lease="<branch>:<remote>" origin "HEAD:refs/heads/<branch>"`.
-   If the push is rejected, the branch changed on GitHub while you worked: do not retry with
-   `--force`; `git reset --hard <before>` and report it.
+   If the push is rejected, do not retry with `--force`: `git reset --hard <before>` and report
+   it, with the reason git gives. `[rejected]` with `stale info` means that the branch changed on
+   GitHub while you worked. `[remote rejected]` means that GitHub refuses the commits, as it may
+   where one changes a file under `.github/workflows/` and the run's token has no `workflow` scope,
+   also when a person has pushed that change before: the history then stays as it is.
    The next stage checks independently that HEAD and the branch on GitHub still have the
    tree of `<before>`, and stops the run for a human when they do not.
 4. Report `git log --oneline <base>..HEAD` before and after the rewrite.

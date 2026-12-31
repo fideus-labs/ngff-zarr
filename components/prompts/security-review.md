@@ -4,13 +4,13 @@ Perform a focused security review of the branch diff (`fidfab-diff`). Use Claude
 built-in `/security-review` command when available; in addition, examine the changed
 code yourself for:
 
-- injection (command, SQL, path, template), unsafe deserialisation and parsing of
+- injection (command, SQL, path, template), unsafe deserialization and parsing of
   untrusted input (including scientific file formats: headers, chunk sizes, offsets);
 - path traversal and unsafe file handling; TOCTOU; temp files;
 - secret handling and logging of sensitive values;
 - memory safety (`unsafe` blocks, FFI boundaries, integer overflow in size arithmetic,
   unbounded allocations driven by input);
-- authentication/authorisation and network exposure of any new endpoints;
+- authentication/authorization and network exposure of any new endpoints;
 - dependency changes (new crates/packages, version bumps) and their advisories
   (`cargo audit`, `cargo deny`, `npm audit`, `pip-audit` when applicable).
 

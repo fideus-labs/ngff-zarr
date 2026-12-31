@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# fidfab-pr-unpushable — list the commits of this branch that GitHub does not have and that
+# change a workflow file.
+#
+# Usage: fidfab-pr-unpushable
+#
+# Prints their hashes, newest first, and nothing where there are none. GitHub rejects a push with
+# such a commit from a token without the Workflows permission, which a run's token lacks
+# (docs/github-token.md), and with it every later push of the branch, Fabro's checkpoints
+# included. Fabro pushes after every stage, so what a stage finds here was refused, or that push
+# failed for another reason (the network, for a moment). A commit GitHub took is not listed: a
+# token with the permission pushed it, or another branch has it (the base branch's own, brought
+# in by a rebase).
+#
+# Exits 1 where origin cannot be fetched: which commits it lacks is then not known. git's message
+# is not printed: the routing stages that call this may print no brace (see fidfab-pr-status).
+set -euo pipefail
+branch="$(git branch --show-current)"
+[[ -n "$branch" ]] || { echo "fidfab-pr-unpushable: HEAD is detached, no branch to compare with GitHub" >&2; exit 1; }
+# Fabro's pushes do not move origin/<branch> in the sandbox. Every branch, pruned, since what any of
+# them has is left out below: one deleted or moved on GitHub since the last fetch would hide a
+# commit GitHub refuses, at each check again. This one by name too, so that the fetch fails where
+# GitHub does not have it.
+timeout 60 git fetch -q --prune origin "+refs/heads/$branch:refs/remotes/origin/$branch" \
+  "+refs/heads/*:refs/remotes/origin/*" 2>/dev/null ||
+  { echo "fidfab-pr-unpushable: cannot fetch the branch from origin, so whether GitHub refused a workflow file is not known" >&2; exit 1; }
+# With a path, rev-list follows only the side of a merge that has the merge's version of it, so a
+# merge resolved to the base's workflow file hides what it overruled, a commit or an earlier merge,
+# which the push still sends. Hence --full-history for the commits, and every merge without a path:
+# one counts where a workflow file is as none of its parents has it (diff-tree -c, which prints a
+# merge's hash and then such files), not where it only brings in the base's changes.
+lacks=(HEAD --not --remotes=origin)
+workflows=(-- ':(top).github/workflows')
+# --no-walk prints each commit of the two lists once, newest first.
+{ git rev-list --full-history --no-merges "${lacks[@]}" "${workflows[@]}"
+  git rev-list --merges "${lacks[@]}" | git diff-tree --stdin -c -r --name-only "${workflows[@]}" |
+    awk '/\.github\/workflows/ { print merge; next } { merge = $0 }'; } | git rev-list --no-walk --stdin

@@ -117,6 +117,54 @@ mkdir -p .fidfab/reviews && echo 'rerun' > .fidfab/reviews/codex-review.md
 fidfab-state restore 2>/dev/null || fail "the note before the fork's checkpoints was not restored"
 [[ -f .fidfab/run.env && "$(cat .fidfab/reviews/codex-review.md)" == rerun ]] || fail "the restore lost or overwrote state"
 
+# So every helper that reads .fidfab/ notes, as its stage starts, the checkpoint before it with
+# what that stage left (fidfab-state stage), and a fork of the fork (two rewinds in a row, each a
+# new run in Fabro 0.444) restores the records of the stages before it.
+notes_of() { git notes --ref="refs/notes/fidfab/$1" list "${@:2}" 2>/dev/null; }
+fresh 01GEN1 "$noted"
+out="$(fidfab-state stage 2>/dev/null)"   # the fork's first stage: HEAD is the checkpoint of the run forked from
+[[ -z "$out" ]] || fail "stage printed on stdout, an ACP wrapper's protocol channel: $out"
+[[ -f .fidfab/run.env ]] || fail "stage did not restore .fidfab/ in a fork"
+[[ -z "$(notes_of 01GEN1)" && -z "$(git ls-remote origin refs/notes/fidfab/01GEN1)" ]] ||
+  fail "stage noted a checkpoint of the run forked from as the fork's"
+mkdir -p .fidfab/reviews-1 && echo 'pass 1' > .fidfab/reviews-1/codex-review.md
+checkpoint 01GEN1 review_loop.codex.review
+gen1="$(git rev-parse HEAD)"
+out="$(fidfab-diff --stat 2>/dev/null)"   # a helper as a stage starts
+[[ -n "$(notes_of 01GEN1 "$gen1")" && -n "$(git ls-remote origin refs/notes/fidfab/01GEN1)" ]] ||
+  fail "a helper did not note the fork's checkpoint before its stage, or did not push the note"
+# In the middle of a stage (an agent runs a helper) the note stays the one taken as the stage began.
+echo 'partial' > .fidfab/reviews/claude-review.md
+fidfab-state stage 2>/dev/null
+git notes --ref=refs/notes/fidfab/01GEN1 show "$gen1" | tar tzf - | grep -q claude-review &&
+  fail "stage noted a checkpoint again, with what the stage after it wrote"
+# An agent's commit, and one of the history rewrite (the trailer kept, its own subject), are no
+# checkpoint.
+git commit -q --allow-empty -m "an agent's commit"
+fidfab-state stage 2>/dev/null
+git commit -q --allow-empty -m "Rewritten" -m "Fabro-Run: 01GEN1"
+fidfab-state stage 2>/dev/null
+[[ "$(notes_of 01GEN1 | wc -l)" -eq 1 ]] || fail "stage noted a commit that is not a checkpoint"
+# A note the stage's start could not write (a locked notes ref) is not written later in the stage,
+# with what the stage wrote since: the checkpoint stays without one.
+checkpoint 01GEN1 review_loop.codex.address
+: > .git/refs/notes/fidfab/01GEN1.lock
+fidfab-state stage 2>/dev/null
+rm .git/refs/notes/fidfab/01GEN1.lock
+[[ -z "$(notes_of 01GEN1 HEAD)" ]] || fail "a note was written through a locked ref"
+echo 'later' > .fidfab/reviews/codex-review-response.md
+fidfab-state stage 2>/dev/null
+[[ -z "$(notes_of 01GEN1 HEAD)" ]] || fail "stage noted a checkpoint after its first save failed, with what the stage wrote since"
+checkpoint 01GEN1 review_loop.claude.review   # the run stops here: no stage after it notes it
+git update-ref -d refs/notes/fidfab/01GEN1    # the second fork has only what origin has
+fresh 01GEN2 "$gen1"
+fidfab-state restore 2>/dev/null || fail "a fork of a fork restored nothing"
+[[ "$(cat .fidfab/reviews-1/codex-review.md 2>/dev/null)" == 'pass 1' ]] || fail "a fork of a fork lost the records of the passes before it"
+grep -qx 'FIDFAB_BASE_BRANCH=main' .fidfab/run.env || fail "a fork of a fork lost run.env"
+# The checkpoint the first fork stopped at has no note: the restore from it still ends there.
+fresh 01GEN2 "fabro/run/01GEN1"
+fidfab-state restore 2>/dev/null && fail "restore went past a checkpoint of the run before that has no note"
+
 # A checkpoint of the run forked from without a note is a failed save: the older note is stale.
 git checkout -q "$noted" && checkpoint 01RUN base
 fresh 01FORK HEAD

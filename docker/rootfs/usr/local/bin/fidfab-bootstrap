@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fidfab-bootstrap — first stage of every fidfab workflow.
 #
-# 1. Materialises agent credentials from the environment that Fabro injected
+# 1. Materializes agent credentials from the environment that Fabro injected
 #    from its vault ({{ secrets.* }} in workflow.toml) into the places the
 #    agent CLIs expect.
 # 2. Makes sure /workspace holds a checkout of the target branch. Fabro
@@ -80,7 +80,7 @@ else
 fi
 
 if [[ "$CREDENTIALS_ONLY" == 1 ]]; then
-  log "credentials materialised; skipping workspace setup"
+  log "credentials materialized; skipping workspace setup"
   exit 0
 fi
 
