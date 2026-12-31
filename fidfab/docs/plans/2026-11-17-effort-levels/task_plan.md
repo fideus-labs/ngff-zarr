@@ -53,4 +53,4 @@ Run the repository checks listed in AGENTS.md.
 
 All met. `fabro validate` was run with Fabro 0.415.0-nightly.0 installed into `~/.fabro` of the
 sandbox (the image does not ship it). Not verified here: a live Gemini call, so that the proxy
-and Vertex AI honour `reasoning_effort`; see `findings.md`.
+and Vertex AI honor `reasoning_effort`; see `findings.md`.

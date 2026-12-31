@@ -1,17 +1,17 @@
 // Component: plan-with-files
-// Claude (fable) drafts task_plan.md / findings.md / progress.md with the
+// Claude (opus) drafts task_plan.md / findings.md / progress.md with the
 // planning-with-files skill, then iterates with the human until approved.
 digraph PlanWithFiles {
   start [shape=Mdiamond, label="Start"]
   exit  [shape=Msquare,  label="Exit"]
 
-  plan   [label="Plan with files (Claude fable)", class="claude fable plan",
-          backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  plan   [label="Plan with files (Claude opus)", class="claude opus plan",
+          backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
           prompt="@prompts/plan-medium.md"]
   gate   [shape=hexagon, label="Review task_plan.md. Approve, or type feedback to revise.",
           max_visits=25]
-  revise [label="Revise plan (Claude fable)", class="claude fable plan",
-          backend="acp", acp.command="fidfab-claude-acp --model fable --effort xhigh",
+  revise [label="Revise plan (Claude opus)", class="claude opus plan",
+          backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",
           prompt="@prompts/plan-revise.md", max_visits=25]
   done   [shape=diamond, label="Plan approved"]
 

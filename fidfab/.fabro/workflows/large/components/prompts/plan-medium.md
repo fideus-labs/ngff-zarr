@@ -10,7 +10,7 @@ Write the artifacts to `{{ inputs.plans_dir }}/$FIDFAB_PLAN_SLUG/`:
   questions, and explicit **acceptance criteria** (observable, testable statements).
 - `findings.md` — what you learned about the code base while planning: relevant modules,
   existing tests, conventions, prior art, external references.
-- `progress.md` — initialised with the phase list; later stages update it.
+- `progress.md` — initialized with the phase list; later stages update it.
 
 Research before you plan: use Serena to map the relevant code, read tests and docs, and
 consult the web when the task touches external specifications or libraries. Prefer

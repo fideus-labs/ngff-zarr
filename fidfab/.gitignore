@@ -7,3 +7,6 @@
 docs/graphs/*.tmp.svg
 
 .serena/
+# Python bytecode (a run of a helper or a test that imports it); never commit it
+__pycache__/
+*.pyc

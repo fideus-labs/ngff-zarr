@@ -25,6 +25,9 @@ Fabro.
   Keep the human-facing instructions (gates, plan reviews) short and specific.
 - Re-render `docs/graphs/*.svg` with `scripts/render-graphs.sh` when a
   workflow graph changes.
+- Render the reports of `docs/examples/pr-summary/` again when what
+  `fidfab-pr-summary` renders changes (its README has the command;
+  `tests/test-pr-summary.sh` compares them).
 
 ## Development loop
 

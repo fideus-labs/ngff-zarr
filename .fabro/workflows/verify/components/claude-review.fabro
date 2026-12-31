@@ -1,12 +1,12 @@
 // Component: claude-review
-// The same review priorities run by Claude (fable), then Claude (opus) verifies
+// The same review priorities run by Claude (opus); a second opus session then verifies
 // and addresses each finding and records the approach.
 digraph ClaudeReview {
   start [shape=Mdiamond, label="Start"]
   exit  [shape=Msquare,  label="Exit"]
 
-  review  [label="Review (Claude fable)", class="claude fable review",
-           backend="acp", acp.command="fidfab-claude-acp --model fable --effort high",
+  review  [label="Review (Claude opus)", class="claude opus review",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort high",
            prompt="@prompts/review-claude.md"]
   address [label="Verify & address (Claude opus)", class="claude opus verify",
            backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",

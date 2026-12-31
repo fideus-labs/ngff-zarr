@@ -12,7 +12,7 @@
   baked-in repository after this layer, and the devcontainer mounts a volume over the target
   dir (a new volume is filled from the image, so it took the 3.2 GB as well).
 - cargo 1.100 lays a target dir out as `release/build/<package>/<hash>/{fingerprint,out,run}`
-  with the final artefacts' `.d` and `.rlib` files in `release/`; earlier versions used
+  with the final artifacts' `.d` and `.rlib` files in `release/`; earlier versions used
   `release/{.fingerprint,deps,build}/<package>-<hash>`. `cargo install` moves the binaries out
   and leaves the rest. A check that names a path inside the target dir must hold for both.
 - Prebuilt binaries (not done here). All six tools publish Linux binaries for x86_64 and

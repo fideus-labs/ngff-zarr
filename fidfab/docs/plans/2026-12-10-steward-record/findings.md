@@ -13,7 +13,7 @@
   with reason". When the personal-data answer is no, no audit runs and that file is the run's
   only record on the question, which a thread can repeat ("this logs e-mail addresses"); the
   pull request's description reports it. "Add a test for X" is as common a thread, and the
-  reason a behaviour was left untested is only in `coverage.md` (the first pass of the review
+  reason a behavior was left untested is only in `coverage.md` (the first pass of the review
   loop counted it a status; the Claude review of the second showed it is not). Every other
   file in `.fidfab/reviews/` is a review's findings, a status or the steward's own.
 - The three reviews of the loop leave the records of their earlier passes in
@@ -81,6 +81,6 @@
   is not true there for a boolean; Fabro's engine is the one AGENTS.md describes (`-I
   key=false` arrives as a boolean and the comparison holds). The local render is a stand-in
   for the string case only.
-- `grep -o` of a record's name must not take the full stop that ends a sentence: the check
+- `grep -o` of a record's name must not take the period that ends a sentence: the check
   (`off_pattern`) reads a name whole, dots inside it included, so that `….md.bak` is not
-  read as `….md`, and strips the full stops it ends with.
+  read as `….md`, and strips the periods it ends with.

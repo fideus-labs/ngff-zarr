@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # test-build.sh — host-side check that docker/build.sh passes the host's claude / codex
-# version to the build as a floor (">=<version>") unless the version is set by hand, and
+# version to the build as a floor (">=<version>"), claude's own 2.1.354 where the host's
+# claude is older or missing, unless the version is set by hand, and
 # that the Dockerfile quotes the specs that receive it, that PONYTAIL_REF, the skills' refs and
-# SKILLS_CLI_VERSION reach the build when set, that the Dockerfile pins each ref to a full
-# commit and the skills CLI to a release, that its skills step runs the release
+# SKILLS_CLI_VERSION and PIXI_VERSION reach the build when set, that the Dockerfile pins each
+# ref to a full commit and the skills CLI and pixi to a release, that its skills step runs the release
 # SKILLS_CLI_VERSION names and fails unless
 # the CLI installed each skill from the directory and the commit its ref names, that a host
 # git URL rewrite reaches the build only when it is safe to, and that
@@ -47,7 +48,7 @@ echo "${HOST_nvidia:?}"
 STUB
 chmod +x "$tmp/bin/"*
 export PATH="$tmp/bin:$PATH" FIDFAB_TEST_LOG="$tmp/calls"
-unset CLAUDE_CODE_VERSION CODEX_VERSION SKILLS_CLI_VERSION PONYTAIL_REF PLANNING_WITH_FILES_REF CODERABBIT_SKILLS_REF CLOUDFLARE_SECURITY_AUDIT_REF HOST_nvidia HOST_runtime HOST_runtimes HOST_gpus IMAGE_target
+unset CLAUDE_CODE_VERSION CODEX_VERSION PIXI_VERSION SKILLS_CLI_VERSION PONYTAIL_REF PLANNING_WITH_FILES_REF CODERABBIT_SKILLS_REF CLOUDFLARE_SECURITY_AUDIT_REF HOST_nvidia HOST_runtime HOST_runtimes HOST_gpus IMAGE_target
 export HOST_claude="2.1.325 (Claude Code)" HOST_codex="codex-cli 0.154.0"
 
 fail=0
@@ -55,14 +56,28 @@ check() { # name, expected version build args
   if [[ "$(cat "$FIDFAB_TEST_LOG")" == "$2" ]]; then echo "ok   $1"; else echo "FAIL $1: $(cat "$FIDFAB_TEST_LOG")"; fail=1; fi
 }
 
+HOST_claude="2.1.400 (Claude Code)" docker/build.sh >/dev/null
+check "host versions -> passed as floors" "CLAUDE_CODE_VERSION=>=2.1.400 CODEX_VERSION=>=0.154.0 "
+
+# claude has a floor of its own, the first that takes opus for Opus 5.6: a cached agents' layer
+# from before it is rebuilt once, wherever the host's claude stands below it or is missing.
 docker/build.sh >/dev/null
-check "host versions -> passed as floors" "CLAUDE_CODE_VERSION=>=2.1.325 CODEX_VERSION=>=0.154.0 "
+check "host claude below the image's own floor -> that floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
+
+HOST_claude="2.1.354 (Claude Code)" docker/build.sh >/dev/null
+check "host claude at the image's own floor -> that floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
 
 CLAUDE_CODE_VERSION=latest docker/build.sh >/dev/null
 check "explicit CLAUDE_CODE_VERSION wins" "CLAUDE_CODE_VERSION=latest CODEX_VERSION=>=0.154.0 "
 
+CLAUDE_CODE_VERSION=2.1.325 docker/build.sh >/dev/null
+check "explicit CLAUDE_CODE_VERSION wins over the floor" "CLAUDE_CODE_VERSION=2.1.325 CODEX_VERSION=>=0.154.0 "
+
 HOST_claude="" docker/build.sh >/dev/null
-check "host claude prints no version -> no floor for it" "CODEX_VERSION=>=0.154.0 "
+check "host claude prints no version -> the image's own floor" "CLAUDE_CODE_VERSION=>=2.1.354 CODEX_VERSION=>=0.154.0 "
+
+HOST_codex="" docker/build.sh >/dev/null
+check "host codex prints no version -> no floor for it" "CLAUDE_CODE_VERSION=>=2.1.354 "
 
 # The refs of the ponytail plugin and of the three skills are pinned in the Dockerfile, and
 # the skills CLI is its default; an override reaches the build.
@@ -76,6 +91,9 @@ for var in PONYTAIL_REF "${skill_refs[@]}"; do ref_check "no $var -> the Dockerf
 ref_check "no SKILLS_CLI_VERSION -> the Dockerfile's" SKILLS_CLI_VERSION ""
 SKILLS_CLI_VERSION=1.10.1 docker/build.sh >/dev/null
 ref_check "SKILLS_CLI_VERSION -> passed to the build" SKILLS_CLI_VERSION "SKILLS_CLI_VERSION=1.10.1"
+ref_check "no PIXI_VERSION -> the Dockerfile's" PIXI_VERSION ""
+PIXI_VERSION=0.86.0 docker/build.sh >/dev/null
+ref_check "PIXI_VERSION -> passed to the build" PIXI_VERSION "PIXI_VERSION=0.86.0"
 PONYTAIL_REF='DietrichGebert/ponytail#v5.3.3' docker/build.sh >/dev/null
 ref_check "PONYTAIL_REF -> passed to the build" PONYTAIL_REF "PONYTAIL_REF=DietrichGebert/ponytail#v5.3.3"
 other_commit=cccccccccccccccccccccccccccccccccccccccc
@@ -271,6 +289,11 @@ done
 # the Dockerfile pins it to a release too.
 if grep -qE '^ARG SKILLS_CLI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' docker/Dockerfile; then echo "ok   Dockerfile pins SKILLS_CLI_VERSION to a release"
 else echo "FAIL Dockerfile does not pin SKILLS_CLI_VERSION to a release: $(grep '^ARG SKILLS_CLI_VERSION' docker/Dockerfile)"; fail=1; fi
+# Docker's cache keeps an unpinned pixi at an old release, so the Dockerfile pins one and hands
+# it to the installer.
+if grep -qE '^ARG PIXI_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' docker/Dockerfile && grep -qF '| PIXI_VERSION=${PIXI_VERSION} ' docker/Dockerfile; then
+  echo "ok   Dockerfile pins PIXI_VERSION to a release and installs it"
+else echo "FAIL Dockerfile does not pin PIXI_VERSION to a release and install it"; fail=1; fi
 # The skills step, run with a stubbed npx, which takes no release of the skills CLI but the one
 # SKILLS_CLI_VERSION names (the Dockerfile's default unless a case gives one; unquoted, a range
 # with a space would reach npx as two arguments).

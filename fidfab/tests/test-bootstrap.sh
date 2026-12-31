@@ -60,6 +60,14 @@ if bootstrap_in "$tmp/restored" && [[ -f "$tmp/restored/.fidfab/run.env" && "$(c
   echo "ok   an untracked .fidfab/ (a fork's restored records) is kept"
 else echo "FAIL an untracked .fidfab/ is not kept"; cat "$tmp/log"; fail=1; fi
 
+# --credentials-only (the dev container, a wrapper after a fork) stops before the workspace: it says
+# so, and writes no run.env.
+git init -q -b main "$tmp/credentials"
+if ( cd "$tmp/credentials" && env -i PATH="$PATH" HOME="$HOME" FIDFAB_CACHE="$tmp/cache" "$bootstrap" --credentials-only ) >"$tmp/log" 2>&1 \
+  && grep -qF 'credentials materialized; skipping workspace setup' "$tmp/log" && [[ ! -e "$tmp/credentials/.fidfab" ]]; then
+  echo "ok   --credentials-only leaves the workspace alone"
+else echo "FAIL --credentials-only does not stop after the credentials"; cat "$tmp/log"; fail=1; fi
+
 # Without origin/<base> no merge base is recorded, rather than HEAD: a review then compares with the
 # base branch (fidfab-coderabbit) instead of starting at HEAD and seeing only uncommitted changes.
 got="$(cd "$tmp/repo1" && . .fidfab/run.env && printf '%s' "${FIDFAB_MERGE_BASE-unset}")"
