@@ -44,7 +44,7 @@ scan_nodes() {
   awk '
     # A node is an agent when it has a prompt: an ACP node is Claude or Codex by its
     # acp.command, any other prompt node is Fabro-native (Gemini via [run.model] or an
-    # explicit provider). Effort is read only from the attribute that backend honours.
+    # explicit provider). Effort is read only from the attribute that backend honors.
     #
     # uncomment cuts a // comment off a line; a // inside a quoted string stays.
     # shortcut: quote state starts fresh on every line, so a string continued over several
@@ -142,7 +142,7 @@ check_nodes() {
   while read -r file node agent effort model cls; do
     key="$file:$node"
     echo "seen $key"
-    [[ "$agent" == unknown-acp ]] && { echo "FAIL: $key: ACP node with an unrecognised acp.command"; continue; }
+    [[ "$agent" == unknown-acp ]] && { echo "FAIL: $key: ACP node with an unrecognized acp.command"; continue; }
     [[ "$agent" != gemini || "$model" == "$gemini_model" ]] \
       || echo "FAIL: $key: a Gemini node selects '$model' (provider:model), expected '$gemini_model'"
     role=""; n=0
@@ -160,13 +160,13 @@ check_nodes() {
   done < <(scan_nodes "$@")
 }
 
-# Self-test of the policy on the fixture: the mis-levelled review node and the node
+# Self-test of the policy on the fixture: the mis-leveled review node and the node
 # without a role must fail, the well-formed review node must pass.
 got="$(check_nodes "$fixture" | grep '^FAIL' | sed "s|$fixture:||")"
 for want in "FAIL: lowrev (claude review): effort is 'medium', expected 'high'" \
   "FAIL: norole: class '' must carry exactly one role word ($roles)" \
   "FAIL: suffix (claude implement): effort is 'medium-high', expected 'xhigh'" \
-  "FAIL: other: ACP node with an unrecognised acp.command" \
+  "FAIL: other: ACP node with an unrecognized acp.command" \
   "FAIL: gem (gemini review): effort is '-', expected 'high'" \
   "FAIL: gemlow (gemini verify): effort is 'high', expected 'medium'" \
   "FAIL: gem: a Gemini node selects '-:-' (provider:model), expected '$gemini_model'" \

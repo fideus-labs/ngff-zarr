@@ -26,5 +26,5 @@
   name with the same suffix in every file (`small-old` in `small`) compares equal, so the name
   is replaced only whole, with a space, a tab or the end of the line after it.
 - `fabro validate` warns that `[run.checkpoint]` and `[run.integrations]` are ignored by the
-  standalone runner. The server honours both (AGENTS.md), so the permissions table is live
+  standalone runner. The server honors both (AGENTS.md), so the permissions table is live
   where a run reads it, and nothing but this check holds it the same in the four files.

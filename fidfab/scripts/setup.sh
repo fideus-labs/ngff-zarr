@@ -264,7 +264,7 @@ toml_key() {
 # True when that key is set for [llm.providers.litellm.models."<model>"] of $SETTINGS, in
 # inline-table, dotted or sub-table form (comments ignored), the table name written as
 # litellm_header reads it: Fabro writes a bare key such as vertex-gemini-4-neon without quotes.
-# shortcut: line-based, so a table value spread over several lines is not recognised.
+# shortcut: line-based, so a table value spread over several lines is not recognized.
 litellm_model_has() {
   awk -v hdr="$(litellm_header "$1")" -v key="$2" '
     BEGIN { level = key; if (!sub(/^capabilities\.reasoning_effort\./, "", level)) level = ""; sub(/ = true$/, "", level) }

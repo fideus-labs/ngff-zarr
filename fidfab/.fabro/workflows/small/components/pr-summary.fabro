@@ -1,0 +1,89 @@
+// Component: pr-summary
+// An evidence-backed summary of the pull request for its reviewers: what changed and why,
+// how the flow of the code changes, where to look and what was checked, for two commits it
+// names. Published as the pull request artifact `change-summary` (HTML), with a short section
+// in the description between two markers. docs/pr-summary.md has the formats and the limits.
+//
+// Import it where the pull request exists and its code stands: after commit-and-pr, and
+// again after logical-commits, when the steward's fixes and the history rewrite are through.
+// It is the one component a workflow imports twice (tests/test-pipeline-order.sh).
+//
+// Five jobs, and a model in one of them only:
+//   collect  facts from git and from GitHub's checks, and, where the run approved it
+//            (-I summary_evidence=true), what the repository's evidence producers measure
+//            (.fidfab-evidence.toml). No agent: fidfab-pr-summary collect.
+//   explain  Claude writes .fidfab/summary/summary.json from the facts and the diff: prose,
+//            a diagram as nodes and edges, a code tour, a verification table, each tied to
+//            the ids of facts.
+//   check    the summary against its schema and the facts: every id cited exists, every path
+//            and line is in the commit named, every status is what its evidence says. A
+//            summary that does not hold goes back to the agent once, with what was found;
+//            after that the facts alone are rendered (facts), so a model that cannot write
+//            a valid summary costs two tries, not the report.
+//   render and publish  one script, the same output for the same input: the HTML report as
+//            the artifact, tied to the head GitHub has once that head has the tree the facts
+//            describe, and the section of the description, whatever else it holds.
+//
+// plan decides which of these run. generate: no summary of this code and base yet, or one
+// from the facts alone, which the second import has the agent write again. rebind:
+// the summary describes this code, and only the commits moved (Fabro's checkpoints, a history
+// rewrite that kept the tree): publish binds it to the new head and names the new commits, no
+// agent. off: the run was started with -I pr_summary=false, the branch has no open pull
+// request or changes no file.
+//
+// Nothing here fails the run: the summary is a reviewer's aid, not a check. Every stage has
+// an outcome=failed edge that leads on, to the summary from the facts where a report can
+// still be had, else to done; publish itself exits 0 when GitHub refuses the artifact and
+// says in the description where the report is. What a stage could not do is in its output
+// and in .fidfab/summary/publish.md.
+//
+// explain runs with fidelity="truncate", as the steward's agents and the history rewrite
+// do: after the steward, the output of earlier stages holds review comment text, which must
+// not reach an agent through the preamble. Its prompt gives it files to read and one file
+// to write; what it writes is data to check, and nothing it writes is run.
+//
+// Between two publications Fabro's checkpoints move the head on, and GitHub lists an
+// artifact for the head it is tied to. So the steward's wait binds the summary again as it
+// begins, and reads the checks again as it ends (fidfab-pr-summary settle, pr-steward.fabro),
+// and a run_complete hook once more after the last push (workflow.toml); each marks the
+// section out of date instead where the code changed. settle writes the section for other
+// code, another report or a failure, not for the checks' progress: the report has that.
+digraph PrSummary {
+  start [shape=Mdiamond, label="Start"]
+  exit  [shape=Msquare,  label="Exit"]
+
+  plan    [label="Summary to write, to bind again, or off?", output_schema="routing", retry_policy="none",
+           script="FIDFAB_PR_SUMMARY={{ inputs.pr_summary }} fidfab-pr-summary plan"]
+  // timeout: the producers of one collection have 30 minutes together (pr_summary.py).
+  collect [label="Collect the facts of the change", timeout="40m", retry_policy="none",
+           script="FIDFAB_SUMMARY_EVIDENCE={{ inputs.summary_evidence }} fidfab-pr-summary collect"]
+  explain [label="Explain the change (Claude opus)", class="claude opus git",
+           backend="acp", acp.command="fidfab-claude-acp --model opus --effort medium",
+           prompt="@prompts/pr-summary.md", fidelity="truncate"]
+  check   [label="Summary holds to its schema and the facts?", output_schema="routing", retry_policy="none",
+           script="fidfab-pr-summary check --route"]
+  facts   [label="Summary from the facts alone", script="fidfab-pr-summary check --fallback", retry_policy="none"]
+  publish [label="Render and publish the summary", script="fidfab-pr-summary publish", timeout="15m", retry_policy="none"]
+  done    [shape=diamond, label="Summary published, kept or off"]
+
+  start   -> plan
+  plan    -> collect [label="generate"]
+  plan    -> publish [label="rebind"]
+  // weight: where no label matches (an image newer than this graph), Fabro takes the heaviest
+  // edge without a condition: no summary, rather than an agent nobody asked for.
+  plan    -> done    [label="off", weight=1]
+  plan    -> done    [condition="outcome=failed"]  // an image without the helper: no summary
+  collect -> explain
+  collect -> done    [condition="outcome=failed"]  // no facts, so nothing to hold a summary to
+  explain -> check
+  explain -> facts   [condition="outcome=failed"]  // a usage limit or another failure: the facts alone
+  check   -> publish [label="valid"]
+  check   -> explain [label="invalid"]              // once: the findings are in validation.md
+  check   -> facts   [label="fallback", weight=1]
+  check   -> facts   [condition="outcome=failed"]
+  facts   -> publish
+  facts   -> done    [condition="outcome=failed"]
+  publish -> done
+  publish -> done    [condition="outcome=failed"]
+  done    -> exit
+}

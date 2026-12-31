@@ -5,7 +5,7 @@ Use the **code-review** skill (CodeRabbit CLI) and follow its section
 and saved its complete review to `.fidfab/reviews/coderabbit.md`, so start from the findings:
 
 1. Read the findings in `.fidfab/reviews/coderabbit.md` and create a task list from them.
-2. Fix the actionable issues within the scope of this branch, prioritising critical and
+2. Fix the actionable issues within the scope of this branch, prioritizing critical and
    major findings. Verify each fix with the repository's tests and linters.
 3. Re-run `fidfab-coderabbit review` once to confirm the fixes (it rewrites `coderabbit.md`
    with the new review; your task list keeps the first). Fix what it finds in your fixes, but

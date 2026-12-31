@@ -31,7 +31,7 @@
   `[llm.providers.litellm]` block from `scripts/setup.sh` to its `settings.toml`, set a
   placeholder `LITELLM_API_KEY` with `fabro secret set`, and `fabro server restart`. Rendering
   the unchanged graphs this way reproduced the committed SVGs byte for byte. Stop the server and
-  delete the scratch `HOME` afterwards.
+  delete the scratch `HOME` afterward.
 - Do not list processes with their command lines in the sandbox (`pgrep -af`, `ps -ef`): the
   sandbox driver's command line carries the run's environment, credentials included. Match on
   the process name instead (`pgrep -x fabro`).

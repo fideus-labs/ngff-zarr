@@ -53,6 +53,17 @@ steward_gate = "true"
 # set chat.allow_non_org_members: false first; docs/workflows.md, Approved reviewers).
 # Empty: none.
 steward_auto = ""
+# Write a summary of the change for its reviewers once the pull request is open, and bring it
+# up to date when the code changed: an HTML report among the pull request's artifacts
+# (`change-summary`, tied to the commit it describes) and a short section of the description
+# between two markers (docs/pr-summary.md). "false" for none (-I pr_summary=false).
+pr_summary = "true"
+# The repository may declare commands whose measurements and figures go into that summary, run
+# at the base and at the head commit (.fidfab-evidence.toml: screenshots, metrics, benchmarks).
+# They are the repository's own commands, so they run only where the run was started with
+# "true" (-I summary_evidence=true): without the run's tokens in their environment, each with
+# a timeout. Left at "false" the summary says that they were declared and not run.
+summary_evidence = "false"
 
 # ---------------------------------------------------------------------------
 # Sandbox: the locally built fidfab image (see docs/setup.md step 4).
@@ -91,7 +102,7 @@ CODERABBIT_API_KEY      = "{{ secrets.CODERABBIT_API_KEY }}"
 # token strategy passes the vault's GITHUB_TOKEN as is and ignores this table.
 [run.integrations.github.permissions]
 contents      = "write"  # clone, push, force-push the rewritten history
-pull_requests = "write"  # open and edit the PR, reply to and resolve review threads
+pull_requests = "write"  # open and edit the PR, publish its review records and change summary artifacts, reply to and resolve review threads
 issues        = "write"  # gh pr comment, the steward-in-progress label
 checks        = "read"   # check runs: fidfab-pr-status, gh pr checks
 statuses      = "read"   # commit statuses: fidfab-pr-status, gh pr checks
@@ -130,3 +141,17 @@ id       = "fidfab-trim-checkpoints"
 event    = "run_complete"
 script   = "fidfab-history-tree trim"
 blocking = true  # the push must be through before the sandbox goes
+
+# GitHub lists a pull request artifact for the head it is tied to, and the stages after the
+# summary's (and the trim above) move the head once more. So the summary is bound to the
+# head as the run leaves it, where that head still has the code the summary describes; where
+# it has not, the summary's section of the description is marked out of date. The order of
+# the two hooks does not matter: each publication also ties the summary to the commit the
+# trim leaves as the head. `settle` never fails and starts no agent. A hook is given no input:
+# in a run started with -I pr_summary=false the summary's `plan` marks its state off, and
+# `settle` publishes nothing, nor a dry run's summary.
+[[run.hooks]]
+id       = "fidfab-settle-summary"
+event    = "run_complete"
+script   = "fidfab-pr-summary settle || true"   # an image older than the helper binds nothing, and blocks nothing
+blocking = true  # the requests must be through before the sandbox goes

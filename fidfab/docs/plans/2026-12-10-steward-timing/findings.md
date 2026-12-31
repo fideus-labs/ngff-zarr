@@ -25,7 +25,7 @@
   (`if [[ "${1:-}" == --preview ]] … fi`, then the push and the replies). A new mode of it,
   named in a prompt, would post and push unapproved in an older image.
 - `.fidfab/` is tarred into a git note with every checkpoint and pushed
-  (`fidfab-state save`). The drafted replies have always travelled that way; the held
+  (`fidfab-state save`). The drafted replies have always traveled that way; the held
   commits now do too. They are readable on origin, in a note, before anyone approved them,
   but they are on no branch and the pull request's CI does not check them out.
 - Between the hold and the approval the branch only gains empty checkpoints, so the held

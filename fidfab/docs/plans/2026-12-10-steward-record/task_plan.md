@@ -4,7 +4,7 @@
 
 Address issue #53: the prompts with which the PR steward answers review threads name the
 response records of the reviews the run made before the pull request was opened, so that a
-thread which repeats a finding one of them decided is recognised, answered with that review
+thread which repeats a finding one of them decided is recognized, answered with that review
 and its decision, and decided again on the code as it is now.
 
 ## Current Phase
@@ -71,7 +71,7 @@ The repository checks in AGENTS.md.
 | The check reads the ungated branch of `pr-steward.md` alone (from the `{% if %}` line to `{% else %}`) | The gated branch tells the agent not to read threads; a sentence moved there would pass a search of the whole file and reach no steward that answers a thread. |
 | A second check: every response record a prompt or a component names ends in `-response.md` | A pattern names a record only if the record's name fits it. Renamed, a record would drop out of what the steward reads without any prompt changing. |
 | The personal-data decision is named beside the pattern (`.fidfab/reviews/personal-data-decision.md`), and the test holds its prompt to that name | It is a decision of the run that a thread can repeat, and when no audit ran the only record of it; its name does not fit the pattern (Claude review). |
-| The coverage check's record is named beside it (`.fidfab/reviews/coverage.md`), and the test holds its prompt to that name | It records behaviour left untested on purpose, with the reason, which an "add a test for X" thread repeats; its name does not fit the pattern (Claude review, second pass of the loop). |
+| The coverage check's record is named beside it (`.fidfab/reviews/coverage.md`), and the test holds its prompt to that name | It records behavior left untested on purpose, with the reason, which an "add a test for X" thread repeats; its name does not fit the pattern (Claude review, second pass of the loop). |
 | The test also holds the other direction: nothing on the steward's side names a record the steward reads, outside the paragraph that names them | The gated steward reads the records without a person screening them; a file written from the pull request under such a name would reach it unscreened (Claude review, second pass of the loop). |
 | `address-security.md` and `address-audit.md` are left as they are | They name no earlier record either (see `findings.md`), but the issue is about the steward; that is a change of its own. |
 | Fabro installed into `~/.fabro` of the sandbox with `scripts/fabro-version.sh install` | `tests/validate-workflows.sh`, which CI runs, cannot finish without it. The pinned release, by its checksum, as CI installs it. |

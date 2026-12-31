@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Publish the review records as a pull request artifact</title>
+<style>:root{color-scheme:light dark;--fg:#1f2328;--muted:#59636e;--bg:#fff;--panel:#f6f8fa;--line:#d1d9e0;--link:#0969da}
+@media (prefers-color-scheme:dark){:root{--fg:#f0f6fc;--muted:#9198a1;--bg:#0d1117;--panel:#151b23;--line:#3d444d;--link:#4493f8}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:58rem;margin:0 auto;padding:1.5rem 1.25rem 3rem}
+h1{font-size:1.55rem;line-height:1.25;margin:.2rem 0 .8rem}
+h2{font-size:1.12rem;margin:2rem 0 .6rem;padding-bottom:.3rem;border-bottom:1px solid var(--line)}
+h3{font-size:1rem;margin:1.1rem 0 .3rem}
+p{margin:.5rem 0}
+a{color:var(--link)}
+code,pre{font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+code{background:var(--panel);border-radius:4px;padding:.08em .3em;overflow-wrap:anywhere}
+pre{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:.6rem .75rem;overflow-x:auto;margin:.5rem 0}
+pre code{background:none;padding:0}
+.kicker,.muted,figcaption,.note{color:var(--muted);font-size:.86rem}
+dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:.15rem .9rem;margin:.6rem 0;font-size:.9rem}
+dl.meta dt{color:var(--muted)}
+dl.meta dd{margin:0}
+table{border-collapse:collapse;width:100%;font-size:.9rem;margin:.5rem 0}
+th,td{border:1px solid var(--line);padding:.35rem .55rem;text-align:left;vertical-align:top}
+th{background:var(--panel);font-weight:600}
+.tag,.st,.basis{display:inline-block;border:1px solid currentColor;border-radius:4px;padding:0 .4em;font:600 11.5px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}
+.tag.added{border-width:2px}
+.tag.changed{border-style:dashed}
+.tag.removed{border-style:dotted;text-decoration:line-through}
+.tag.context,.basis{color:var(--muted)}
+.basis.unverified{border-style:dashed;color:var(--fg)}
+.st.failed{border-width:2px}
+.st.skipped,.st.unavailable,.st.unknown,.st.stale{border-style:dashed}
+ol.tour,ul.changes{padding-left:1.3rem}
+ol.tour li,ul.changes li{margin:.7rem 0}
+figure{margin:.8rem 0}
+.flow{border:1px solid var(--line);border-radius:6px;padding:.75rem;overflow-x:auto}
+.flow svg{max-width:100%;height:auto;display:block;margin:0 auto}
+.flow text.lbl{paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round}
+.pair{display:flex;flex-wrap:wrap;gap:.75rem}
+.pair figure{flex:1 1 16rem;margin:0}
+.pair img{max-width:100%;border:1px solid var(--line);border-radius:4px}
+.ln{color:var(--muted);user-select:none}
+footer{margin-top:2.2rem;padding-top:.7rem;border-top:1px solid var(--line)}</style>
+</head>
+<body>
+<main>
+<header>
+<p class="kicker">Change summary, written by fidfab</p>
+<h1>Publish the review records as a pull request artifact</h1>
+<dl class="meta">
+<dt>Repository</dt><dd><a href="https://github.com/fideus-labs/fidfab" target="_blank" rel="noopener noreferrer">https://github.com/fideus-labs/fidfab</a></dd>
+<dt>Base</dt><dd><a href="https://github.com/fideus-labs/fidfab/commit/e95c0311083ceaf0ff134c1bca876842b503d791" target="_blank" rel="noopener noreferrer"><code>e95c0311083ceaf0ff134c1bca876842b503d791</code></a>, a base named for this report, not the merge base</dd>
+<dt>Head</dt><dd><a href="https://github.com/fideus-labs/fidfab/commit/d60397ee72017c38e0312dfcefbddd8a89ca9d59" target="_blank" rel="noopener noreferrer"><code>d60397ee72017c38e0312dfcefbddd8a89ca9d59</code></a>, tree <code>ed39509b2dade1b650728ef44a9e1b5f19c8fb94</code></dd>
+<dt>Size</dt><dd><a href="https://github.com/fideus-labs/fidfab/compare/e95c0311083ceaf0ff134c1bca876842b503d791..d60397ee72017c38e0312dfcefbddd8a89ca9d59" target="_blank" rel="noopener noreferrer">19 files, +956 -53 lines</a></dd>
+</dl>
+</header>
+<section id="overview">
+<h2>Overview</h2>
+<p>The pull request stage no longer posts the run&#x27;s review records as a comment. It publishes them as one pull request artifact, review-records, and the description links it. A comment remains the way out where GitHub refuses the artifact. The change is a prompt, a test that pins what the prompt says, and the documentation of what GitHub&#x27;s preview needs and what was not verified.</p>
+<p><strong>Why.</strong> Give the records of how each review finding was handled a place of their own beside the code, in the pull request&#x27;s Artifacts tab, replaced by name on each run, instead of one more comment in the conversation. <span class="basis interpretation">Interpretation</span></p>
+<p class="note">Evidence: <code title="commit: Publish the review records as a pull request artifact">commit:8f1acda62d19</code> <code title="added, +124 -0 lines">file:docs/plans/2026-12-17-review-pull-request-artifact/task_plan.md</code></p>
+</section>
+<section id="changes">
+<h2>What changed</h2>
+<ul class="changes">
+<li><span class="tag changed">~ changed</span> <strong>One artifact, by name and without a commit</strong> <span class="basis observed">Observed</span><br>Step 3 of the prompt concatenates the response records of every review pass and sends them with one PUT to the artifact review-records. It adds no commit to the request, so that the artifact stays listed while the head moves.<br><span class="note">Evidence: <code title="modified, +44 -6 lines">file:components/prompts/pull-request.md</code> <code title="lines 6-42 of the head">hunk:components/prompts/pull-request.md#1</code></span></li>
+<li><span class="tag added">+ added</span> <strong>A request without an answer is looked up</strong> <span class="basis observed">Observed</span><br>After no answer or a 5xx, two commands print the number of the run&#x27;s own artifact or the URL of its own comment, and nothing of their text. The prompt calls them the stage&#x27;s only reads of the pull request&#x27;s artifacts and comments.<br><span class="note">Evidence: <code title="lines 6-42 of the head">hunk:components/prompts/pull-request.md#1</code></span></li>
+<li><span class="tag changed">~ changed</span> <strong>The comment becomes the fallback</strong> <span class="basis observed">Observed</span><br>The records go into one abbreviated comment only where GitHub refuses the artifact. The description is written after both and links whichever exists, or says that publishing was not confirmed.<br><span class="note">Evidence: <code title="lines 6-42 of the head">hunk:components/prompts/pull-request.md#1</code> <code title="lines 60-66 of the head">hunk:components/prompts/pull-request.md#2</code></span></li>
+<li><span class="tag added">+ added</span> <strong>A test pins the request and runs the lookups</strong> <span class="basis observed">Observed</span><br>The pipeline order test fails the prompt for a commit on the request, a comment named before the request, or a description written before the artifact, and runs both lookups against a stub of gh.<br><span class="note">Evidence: <code title="modified, +299 -0 lines">file:tests/test-pipeline-order.sh</code> <code title="lines 491-787 of the head">hunk:tests/test-pipeline-order.sh#2</code></span></li>
+<li><span class="tag changed">~ changed</span> <strong>The preview&#x27;s needs and limits are documented</strong> <span class="basis observed">Observed</span><br>The workflow guide gets a section on the review records; the limitations say that no live run had published an artifact; the token guide and the agent instructions say what the request needs.<br><span class="note">Evidence: <code title="modified, +58 -5 lines">file:docs/workflows.md</code> <code title="modified, +18 -0 lines">file:docs/limitations.md</code> <code title="modified, +20 -10 lines">file:docs/github-token.md</code> <code title="modified, +30 -2 lines">file:AGENTS.md</code></span></li>
+<li><span class="tag changed">~ changed</span> <strong>The permission comments name the artifact</strong> <span class="basis interpretation">Interpretation</span><br>One line changes in each workflow.toml: the comment beside the pull_requests permission. That no permission is added is a reading of that one line, not something the facts state.<br><span class="note">Evidence: <code title="modified, +1 -1 lines">file:.fabro/workflows/small/workflow.toml</code> <code title="lines 94-94 of the head">hunk:.fabro/workflows/small/workflow.toml#1</code></span></li>
+<li><span class="tag added">+ added</span> <strong>The planning record of the task</strong> <span class="basis observed">Observed</span><br>The plan, the findings and the progress of the task are added, with one acceptance criterion left open.<br><span class="note">Evidence: <code title="added, +124 -0 lines">file:docs/plans/2026-12-17-review-pull-request-artifact/task_plan.md</code> <code title="added, +149 -0 lines">file:docs/plans/2026-12-17-review-pull-request-artifact/findings.md</code> <code title="added, +32 -0 lines">file:docs/plans/2026-12-17-review-pull-request-artifact/progress.md</code></span></li>
+</ul>
+<p class="note">Observed: the cited evidence shows it. Interpretation: a reading of the cited evidence. Unverified: nothing collected supports it.</p>
+</section>
+<section id="flow">
+<h2>Change flow: Where the review records go in the pull request stage</h2>
+<figure><div class="flow"><svg viewBox="0 0 279 596" width="279" height="596" role="img" aria-labelledby="flow-title flow-desc" font-family="inherit" font-size="13"><title id="flow-title">Where the review records go in the pull request stage</title><desc id="flow-desc">Before, the stage wrote the description and then always posted the records as a comment. Now the records go to the artifact first. A request that got no answer is looked up. A comment is posted only where GitHub refuses the artifact or the lookup finds none. The description is written last and links whichever exists.</desc><path d="M108.5 68C108.5 94 108.5 94 108.5 120" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="104,120 113,120 108.5,128" fill="currentColor"/><path d="M154.8 180V202H215V474H154.8V520" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="150.2,520 159.2,520 154.8,528" fill="currentColor"/><path d="M108.5 180C108.5 214 108.5 214 108.5 248" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="104,248 113,248 108.5,256" fill="currentColor"/><path d="M163.8 180V218H227V330H154.8V392" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="150.2,392 159.2,392 154.8,400" fill="currentColor"/><path d="M154.8 308V346H239V490H163.8V520" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="159.2,520 168.2,520 163.8,528" fill="currentColor"/><path d="M108.5 308C108.5 350 108.5 350 108.5 392" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2.6"/><polygon points="104,392 113,392 108.5,400" fill="currentColor"/><path d="M108.5 452C108.5 486 108.5 486 108.5 520" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="7 4"/><polygon points="104,520 113,520 108.5,528" fill="currentColor"/><path d="M154.8 68V90H251V362H163.8V392" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" stroke-dasharray="2 4"/><polygon points="159.2,392 168.2,392 163.8,400" fill="currentColor"/><rect x="16" y="16" width="185" height="52" rx="6" fill="none" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/><text x="108.5" y="38.5" text-anchor="middle" fill="currentColor">Review records of</text><text x="108.5" y="54.5" text-anchor="middle" fill="currentColor">every pass</text><rect x="16" y="128" width="185" height="52" rx="6" fill="none" stroke="currentColor" stroke-width="2.6"/><text x="108.5" y="150.5" text-anchor="middle" fill="currentColor">+ PUT the artifact</text><text x="108.5" y="166.5" text-anchor="middle" fill="currentColor">review-records</text><rect x="16" y="256" width="185" height="52" rx="6" fill="none" stroke="currentColor" stroke-width="2.6"/><text x="108.5" y="278.5" text-anchor="middle" fill="currentColor">+ Look for the run&#x27;s</text><text x="108.5" y="294.5" text-anchor="middle" fill="currentColor">own artifact</text><rect x="16" y="400" width="185" height="52" rx="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 4"/><text x="108.5" y="422.5" text-anchor="middle" fill="currentColor">~ Comment on the pull</text><text x="108.5" y="438.5" text-anchor="middle" fill="currentColor">request</text><rect x="16" y="528" width="185" height="52" rx="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="7 4"/><text x="108.5" y="550.5" text-anchor="middle" fill="currentColor">~ Write the</text><text x="108.5" y="566.5" text-anchor="middle" fill="currentColor">description</text><text class="lbl" x="108.5" y="110" text-anchor="middle" font-size="11.5" fill="currentColor">+ concatenated</text><text class="lbl" x="184.9" y="206" text-anchor="middle" font-size="11.5" fill="currentColor">+ its number, linked</text><text class="lbl" x="108.5" y="238" text-anchor="middle" font-size="11.5" fill="currentColor">+ no answer or 5xx</text><text class="lbl" x="195.4" y="222" text-anchor="middle" font-size="11.5" fill="currentColor">+ refused</text><text class="lbl" x="196.9" y="350" text-anchor="middle" font-size="11.5" fill="currentColor">+ found</text><text class="lbl" x="108.5" y="382" text-anchor="middle" font-size="11.5" fill="currentColor">+ none</text><text class="lbl" x="108.5" y="510" text-anchor="middle" font-size="11.5" fill="currentColor">~ its URL, linked</text><text class="lbl" x="202.9" y="94" text-anchor="middle" font-size="11.5" fill="currentColor">- always</text></svg></div>
+<figcaption>Before, the stage wrote the description and then always posted the records as a comment. Now the records go to the artifact first. A request that got no answer is looked up. A comment is posted only where GitHub refuses the artifact or the lookup finds none. The description is written last and links whichever exists.</figcaption></figure>
+<p class="note"><span class="tag added">+ added</span> <span class="tag changed">~ changed</span> <span class="tag removed">- removed</span> <span class="tag context">= context</span>. Edges are the author's reading of the code; that a node's evidence exists is checked, the relation an edge shows is not.</p>
+</section>
+<section id="attention">
+<h2>Where to look</h2>
+<table>
+<thead><tr><th>File</th><th>Symbol</th><th>Why</th></tr></thead>
+<tbody>
+<tr><td><span class="tag changed">~ changed</span> <a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/components/prompts/pull-request.md" target="_blank" rel="noopener noreferrer"><code>components/prompts/pull-request.md</code></a></td><td></td><td>An agent follows this text to the letter. The retry rule and the two lookups decide whether the records are published twice, once or not at all.</td></tr>
+<tr><td><span class="tag changed">~ changed</span> <a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/tests/test-pipeline-order.sh" target="_blank" rel="noopener noreferrer"><code>tests/test-pipeline-order.sh</code></a></td><td><code>published</code></td><td>It pins the prompt by its words. Its own comment says what a text check cannot see: a condition added inside the parenthesis.</td></tr>
+<tr><td><span class="tag changed">~ changed</span> <a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/docs/limitations.md" target="_blank" rel="noopener noreferrer"><code>docs/limitations.md</code></a></td><td></td><td>It states what was not verified when this was merged: a request that succeeds, and the Artifacts tab after the head has moved.</td></tr>
+</tbody>
+</table>
+</section>
+<section id="tour">
+<h2>Code tour</h2>
+<ol class="tour">
+<li><strong>The request</strong> <span class="tag changed">~ changed</span><br><a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/components/prompts/pull-request.md#L6-L14" target="_blank" rel="noopener noreferrer"><code>components/prompts/pull-request.md:6-14</code></a><br>The records of every pass, one PUT by name, and the sentence that keeps a commit off the request.
+<pre><code><span class="ln">   6</span>  3. Publish the review records as a pull request artifact, so reviewers can see how each
+<span class="ln">   7</span>     finding was handled (the pull request&#x27;s Artifacts tab): concatenate the `*-response.md`
+<span class="ln">   8</span>     files from any `.fidfab/reviews-&lt;n&gt;/` in order, then `.fidfab/reviews/`, each under the
+<span class="ln">   9</span>     name of its folder, in full, into one Markdown file, and
+<span class="ln">  10</span>     `gh api -X PUT &quot;repos/{owner}/{repo}/pulls/&lt;number&gt;/artifacts/review-records&quot; -f type=generic -F body=@&lt;file&gt; -i --jq .number`.
+<span class="ln">  11</span>     It prints GitHub&#x27;s status line and headers, then the artifact&#x27;s number: its page is
+<span class="ln">  12</span>     `&lt;PR URL&gt;/artifacts/&lt;that number&gt;`. Add no
+<span class="ln">  13</span>     `commit_oid` field: GitHub&#x27;s listing leaves out an artifact tied to a commit once the
+<span class="ln">  14</span>     pull request&#x27;s head moves, as it will. Where no folder has such a file, publish nothing.</code></pre>
+</li>
+<li><strong>Retry, then look</strong> <span class="tag changed">~ changed</span><br><a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/components/prompts/pull-request.md#L15-L29" target="_blank" rel="noopener noreferrer"><code>components/prompts/pull-request.md:15-29</code></a><br>Which answers pass by themselves and how long to wait, then the lookup that prints only the number of the run&#x27;s own artifact.
+<pre><code><span class="ln">  15</span>     If GitHub answers that the file is too long, abbreviate the records of the earlier passes
+<span class="ln">  16</span>     and publish again. A `5xx` answer passes by itself, and so does a rate limit: a `429`, or
+<span class="ln">  17</span>     a `403` with a `Retry-After` header, with `x-ratelimit-remaining: 0` or with a message
+<span class="ln">  18</span>     that names a rate limit; so does no answer at all (gh&#x27;s error has no status line: a
+<span class="ln">  19</span>     timeout, a lost connection), where the request may have gone through and sending it
+<span class="ln">  20</span>     again only saves a new version. Then wait as many seconds as `Retry-After` says, else until
+<span class="ln">  21</span>     `x-ratelimit-reset` (seconds since the epoch) where `x-ratelimit-remaining` is `0`, else
+<span class="ln">  22</span>     a minute, and send the request once more; a wait above 300 seconds counts as a refusal.
+<span class="ln">  23</span>     A request that got no answer or a `5xx` may have gone through all the same, so before a
+<span class="ln">  24</span>     comment look whether GitHub has it:
+<span class="ln">  25</span>     `gh api --paginate &quot;repos/{owner}/{repo}/pulls/&lt;number&gt;/artifacts&quot; | jq -nr --rawfile b &lt;file&gt; --argjson me &quot;$(gh api graphql -f query=&#x27;{ viewer { databaseId } }&#x27; --jq .data.viewer.databaseId)&quot; &#x27;de
+<span class="ln">  26</span>     prints the number of your own account&#x27;s `review-records`, tied to no commit, that holds
+<span class="ln">  27</span>     the file&#x27;s text (`\r\n` and whitespace at the end aside), which is published and needs no
+<span class="ln">  28</span>     comment; nothing printed means there is none, and an error from gh or jq that the look
+<span class="ln">  29</span>     failed.</code></pre>
+</li>
+<li><strong>The comment, where the artifact is refused</strong> <span class="tag changed">~ changed</span><br><a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/components/prompts/pull-request.md#L30-L41" target="_blank" rel="noopener noreferrer"><code>components/prompts/pull-request.md:30-41</code></a><br>The fallback, its own lookup, and the rule that these two filters are the only reads of what anyone may write on a pull request.
+<pre><code><span class="ln">  30</span>     If it refuses the artifact otherwise, or again (artifacts are a preview on
+<span class="ln">  31</span>     `github.com`, which a repository, a token or another host may be without), post the
+<span class="ln">  32</span>     records as one PR comment instead (`gh pr comment &lt;number&gt; --body-file &lt;file&gt;`, which
+<span class="ln">  33</span>     prints the comment&#x27;s URL), abbreviated to some 400 lines and fewer than 60000 characters
+<span class="ln">  34</span>     (`wc -m`; a comment holds 65536), and quote GitHub&#x27;s answer in your reply, and the
+<span class="ln">  35</span>     comment&#x27;s where that fails too. Where the comment&#x27;s request gets no answer or a `5xx`,
+<span class="ln">  36</span>     look for it as well, with the file you posted:
+<span class="ln">  37</span>     `gh pr view &lt;number&gt; --json comments | jq -r --rawfile b &lt;file&gt; &#x27;def t: gsub(&quot;\r\n&quot;; &quot;\n&quot;) | sub(&quot;\\s+$&quot;; &quot;&quot;); first(.comments[] | select(.viewerDidAuthor and (.body | t) == ($b | t))) | .url&#x27;`
+<span class="ln">  38</span>     prints the URL of your comment that holds it, which is posted; nothing printed means there
+<span class="ln">  39</span>     is none, and an error from gh or jq that the look failed. Read the pull request&#x27;s
+<span class="ln">  40</span>     artifacts and comments only through these two filters, which print a number or a URL and
+<span class="ln">  41</span>     none of their text: anyone may comment on a pull request.</code></pre>
+</li>
+<li><strong>What the description says</strong> <span class="tag changed">~ changed</span><br><a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/components/prompts/pull-request.md#L60-L66" target="_blank" rel="noopener noreferrer"><code>components/prompts/pull-request.md:60-66</code></a><br>The description is written after the records are published and ends its verification section with where they are.
+<pre><code><span class="ln">  60</span>       *Verification* ends with where the review records are: a link to the artifact of
+<span class="ln">  61</span>       step 3, which GitHub shows to those who enabled **Pull Request Artifacts** under
+<span class="ln">  62</span>       **Feature preview**; or a link to the comment, by the URL step 3 printed or found once
+<span class="ln">  63</span>       it was posted; else that publishing them was not confirmed where step 3 could not look
+<span class="ln">  64</span>       whether a request went through, and otherwise that GitHub took neither, so they are not
+<span class="ln">  65</span>       on the pull request (leave this out when step 3 had no records to publish).
+<span class="ln">  66</span>  5. Update the PR with `gh pr edit &lt;number&gt; --title ... --body-file &lt;file&gt;`.</code></pre>
+</li>
+<li><strong>What the test holds the prompt to</strong> <span class="tag changed">~ changed</span><br><a href="https://github.com/fideus-labs/fidfab/blob/d60397ee72017c38e0312dfcefbddd8a89ca9d59/tests/test-pipeline-order.sh#L512-L530" target="_blank" rel="noopener noreferrer"><code>tests/test-pipeline-order.sh:512-530</code></a><br>The request pinned whole, and the four rules a prompt must hold to: the artifact, no commit, the comment only after a refusal, the description last.
+<pre><code><span class="ln"> 512</span>  sent=&quot;(-[fF][ =]?|--(raw-)?field[ =])[\&quot;&#x27;]?commit_oid=&quot;
+<span class="ln"> 513</span>  publish=&#x27;gh api -X PUT &quot;repos/{owner}/{repo}/pulls/&lt;number&gt;/artifacts/review-records&quot; -f type=generic -F body=@&lt;file&gt; -i --jq .number&#x27;
+<span class="ln"> 514</span>  refused=&#x27;If it refuses the artifact otherwise, or again (&#x27;
+<span class="ln"> 515</span>  published() {
+<span class="ln"> 516</span>    local text before said
+<span class="ln"> 517</span>    text=&quot;$(tr -s &#x27; \n&#x27; &#x27;  &#x27; &lt; &quot;$1&quot;)&quot;
+<span class="ln"> 518</span>    before=&quot;${text%%&quot;$publish&quot;*}&quot;
+<span class="ln"> 519</span>    said=&quot;${text#*&quot;$publish&quot;}&quot;
+<span class="ln"> 520</span>    said=&quot;${said%%&#x27;gh pr comment&#x27;*}&quot;
+<span class="ln"> 521</span>    said=&quot;${said##*. }&quot;
+<span class="ln"> 522</span>    [[ &quot;$text&quot; == *&#x27;`*-response.md`&#x27;*&#x27;`.fidfab/reviews-&lt;n&gt;/`&#x27;*&#x27;`.fidfab/reviews/`&#x27;*&quot;$publish&quot;* ]] \
+<span class="ln"> 523</span>      || echo &quot;artifact: does not publish the records of every pass as one pull request artifact (\`*-response.md\`, \`.fidfab/reviews-&lt;n&gt;/\` and \`.fidfab/reviews/\`, then \`$publish\`)&quot;
+<span class="ln"> 524</span>    [[ ! &quot;$text&quot; =~ $sent &amp;&amp; &quot;$text&quot; != *&quot;$publish&quot;[!\`]* &amp;&amp; &quot;$text&quot; == *&#x27;Add no `commit_oid` field&#x27;* ]] \
+<span class="ln"> 525</span>      || echo &quot;commit: sends a commit with the artifact (\`-f commit_oid=\`), adds to the request after \`--jq .number\` (where gh takes a commit in many forms), or does not say \&quot;Add no \`commit_oid\` 
+<span class="ln"> 526</span>    [[ &quot;$before&quot; != *&#x27;gh pr comment&#x27;* &amp;&amp; &quot;$(grep -oF &#x27;gh pr comment&#x27; &lt;&lt;&lt;&quot;$text&quot; | wc -l)&quot; -eq 1 &amp;&amp; &quot;$said&quot; == &quot;$refused&quot;*&#x27;), post &#x27;* ]] \
+<span class="ln"> 527</span>      || echo &quot;comment: does not name \`gh pr comment\` once, after the request for the artifact, in a sentence that begins \&quot;$refused…), post\&quot;: a comment is the way out where GitHub refuses the artifa
+<span class="ln"> 528</span>    [[ &quot;$text&quot; == *&quot;$publish&quot;*&#x27;a link to the artifact&#x27;*&#x27;gh pr edit&#x27;* &amp;&amp; &quot;${text#*&#x27;gh pr edit&#x27;}&quot; != *&quot;$refused&quot;* ]] \
+<span class="ln"> 529</span>      || echo &quot;description: does not write the description after the artifact is published, or the comment posted where GitHub refuses it, with \&quot;a link to the artifact\&quot; (then \`gh pr edit\`, after the
+<span class="ln"> 530</span>  }</code></pre>
+</li>
+</ol>
+</section>
+<section id="verification">
+<h2>Verification</h2>
+<p class="note">A status is what the cited evidence says. A review record shows that a review ran and how its findings were handled; it is no verdict, so such a row is unknown.</p>
+<table>
+<thead><tr><th>Check</th><th>Status</th><th>Evidence</th><th>Note</th></tr></thead>
+<tbody>
+<tr><td>GitHub&#x27;s checks of the head commit</td><td><span class="st unavailable">unavailable</span></td><td>none collected</td><td>Not read: this example was rendered from the two commits alone, without asking GitHub.</td></tr>
+<tr><td>The pipeline order test on this change</td><td><span class="st unknown">unknown</span></td><td><code>hunk:tests/test-pipeline-order.sh#2</code> lines 491-787 of the head</td><td>The change adds the test. No result of running it was collected for this report.</td></tr>
+<tr><td>An artifact published on a real pull request</td><td><span class="st unknown">unknown</span></td><td><code>hunk:docs/limitations.md#1</code> lines 19-36 of the head</td><td>The change&#x27;s own limitations say that no live run had published one.</td></tr>
+</tbody>
+</table>
+</section>
+<section id="evidence">
+<h2>Evidence cited</h2>
+<table>
+<thead><tr><th>Id</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><code>commit:8f1acda62d19</code></td><td>commit: Publish the review records as a pull request artifact</td></tr>
+<tr><td><code>file:docs/plans/2026-12-17-review-pull-request-artifact/task_plan.md</code></td><td>added, +124 -0 lines</td></tr>
+<tr><td><code>file:components/prompts/pull-request.md</code></td><td>modified, +44 -6 lines</td></tr>
+<tr><td><code>hunk:components/prompts/pull-request.md#1</code></td><td>lines 6-42 of the head</td></tr>
+<tr><td><code>hunk:components/prompts/pull-request.md#2</code></td><td>lines 60-66 of the head</td></tr>
+<tr><td><code>file:tests/test-pipeline-order.sh</code></td><td>modified, +299 -0 lines</td></tr>
+<tr><td><code>hunk:tests/test-pipeline-order.sh#2</code></td><td>lines 491-787 of the head</td></tr>
+<tr><td><code>file:docs/workflows.md</code></td><td>modified, +58 -5 lines</td></tr>
+<tr><td><code>file:docs/limitations.md</code></td><td>modified, +18 -0 lines</td></tr>
+<tr><td><code>file:docs/github-token.md</code></td><td>modified, +20 -10 lines</td></tr>
+<tr><td><code>file:AGENTS.md</code></td><td>modified, +30 -2 lines</td></tr>
+<tr><td><code>file:.fabro/workflows/small/workflow.toml</code></td><td>modified, +1 -1 lines</td></tr>
+<tr><td><code>hunk:.fabro/workflows/small/workflow.toml#1</code></td><td>lines 94-94 of the head</td></tr>
+<tr><td><code>file:docs/plans/2026-12-17-review-pull-request-artifact/findings.md</code></td><td>added, +149 -0 lines</td></tr>
+<tr><td><code>file:docs/plans/2026-12-17-review-pull-request-artifact/progress.md</code></td><td>added, +32 -0 lines</td></tr>
+<tr><td><code>hunk:docs/limitations.md#1</code></td><td>lines 19-36 of the head</td></tr>
+</tbody>
+</table>
+</section>
+<section id="limitations">
+<h2>Limitations</h2>
+<ul>
+<li>Written after the merge, as an example, from the two commits alone: the run&#x27;s review records and GitHub&#x27;s checks were not at hand.</li>
+<li>The four vendored copies of the prompt under .fabro/workflows/ were not read one by one: the facts mark each as the same content as components/prompts/pull-request.md.</li>
+<li>GitHub&#x27;s checks were not read (no pull request was read: this was an offline collection).</li>
+<li>The diagram&#x27;s edges are the author&#x27;s reading of the code. Checked: each node cites evidence that exists; not checked: that the relation an edge shows holds.</li>
+</ul>
+</section>
+<footer>
+<h2>Provenance</h2>
+<ul>
+<li>Facts: collected by fidfab-pr-summary 1 at 2026-12-20T00:00:00Z with <code>git diff -M e95c0311083c d60397ee7201</code>, from the commits and not from a work tree.</li>
+<li>Explanation: written by a file given to the dry run; held to the schema <code>fidfab.pr-summary/1</code> and to the facts before it was rendered.</li>
+<li>Rendering: by the same helper, the same for the same facts and explanation. No image here is generated; a figure is a file an evidence producer of the repository wrote.</li>
+<li>Freshness: the report describes the two commits above and nothing later. Published as an artifact, it is tied to the pull request's head, and written again when the code or the base changes.</li>
+</ul>
+</footer>
+</main>
+</body>
+</html>

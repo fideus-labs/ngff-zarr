@@ -89,7 +89,9 @@ RUN mkdir -p ${FIDFAB_HOME} ${FIDFAB_CACHE} ${FIDFAB_REPO}
 # ---------------------------------------------------------------------------
 ENV PIXI_HOME=/opt/pixi \
     PIXI_CACHE_DIR=/opt/fidfab/cache/pixi
-RUN curl -fsSL https://pixi.sh/install.sh | PIXI_HOME=${PIXI_HOME} PIXI_NO_PATH_UPDATE=1 bash
+# Pinned so that a bump reruns this layer, which Docker's cache otherwise keeps at an old release.
+ARG PIXI_VERSION=0.87.0
+RUN curl -fsSL https://pixi.sh/install.sh | PIXI_VERSION=${PIXI_VERSION} PIXI_HOME=${PIXI_HOME} PIXI_NO_PATH_UPDATE=1 bash
 ENV PATH="${PIXI_HOME}/bin:${PATH}"
 # Keep pixi environments outside the project tree so a fresh clone can reuse them.
 RUN pixi config set --global detached-environments ${FIDFAB_CACHE}/pixi-envs
@@ -232,8 +234,9 @@ ENV MCP_TIMEOUT=60000
 # Agents: Claude Code, Codex, and their ACP adapters
 # ---------------------------------------------------------------------------
 # In the last stage, below everything that is installed without an agent: docker/build.sh
-# passes the host's claude and codex versions as floors, so this layer and every layer after
-# it are rebuilt whenever the host's agents have moved on, which is often. The toolchains,
+# passes the host's claude and codex versions as floors (and claude's own, 2.1.354, where the
+# host's is older), so this layer and every layer after it are rebuilt whenever the host's
+# agents have moved on, which is often. The toolchains,
 # the CodeRabbit CLI, Serena and cocoindex-code with its torch (gigabytes of download) are
 # above it and stay cached. What is installed for an agent comes after: the skills, and the
 # ponytail plugin, which needs one (Claude Code installs it, and its step keeps the
@@ -350,8 +353,8 @@ ENV PONYTAIL_DEFAULT_MODE=off
 # helpers comes after it as well, hence --chmod here. tests/test-build.sh holds this order.
 COPY docker/rootfs/etc/ssh/ssh_known_hosts /etc/ssh/ssh_known_hosts
 COPY --chmod=0755 docker/rootfs/usr/local/bin/fidfab-warm-cache /usr/local/bin/fidfab-warm-cache
-# The repository this image is specialised for. The clone is used as a warm
-# cache (compiled artefacts, pixi environments, node_modules) and as a
+# The repository this image is specialized for. The clone is used as a warm
+# cache (compiled artifacts, pixi environments, node_modules) and as a
 # `git clone --reference` source when Fabro does not clone the repo itself.
 # Declared here rather than at the top so that building for another repository
 # reuses every cached layer above.

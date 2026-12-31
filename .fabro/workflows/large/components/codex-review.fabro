@@ -31,7 +31,7 @@ digraph CodexReview {
   down     [label="Record Codex down for the rest of the run", script="fidfab-walls down codex",
             output_schema="routing"]
   skipped  [label="Record the skipped independent review",
-            script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Independent review skipped: neither Codex nor Gemini could review (a usage limit, a login or another error) and a person chose to continue without it. No independent finding was addressed.' | tee .fidfab/reviews/codex-review.md > .fidfab/reviews/codex-review-response.md && echo '{\"context_updates\":{\"walls_independent\":\"skipped\"}}'",
+            script="{ fidfab-state stage || [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/reviews && echo 'Independent review skipped: neither Codex nor Gemini could review (a usage limit, a login or another error) and a person chose to continue without it. No independent finding was addressed.' | tee .fidfab/reviews/codex-review.md > .fidfab/reviews/codex-review-response.md && echo '{\"context_updates\":{\"walls_independent\":\"skipped\"}}'",
             output_schema="routing"]
   address  [label="Verify & address (Claude opus)", class="claude opus verify",
             backend="acp", acp.command="fidfab-claude-acp --model opus --effort xhigh",

@@ -32,7 +32,7 @@ digraph Preflight {
   // as down; like every writer of .fidfab/ it restores it first, since a fork may start at it.
   codex_down_too [shape=diamond, label="Codex down in this check?"]
   gemini_failed  [shape=diamond, label="Gemini failed earlier in this run?"]
-  gemini_skipped [label="Gemini not probed again", script="{ [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/walls && echo skipped > .fidfab/walls/gemini"]
+  gemini_skipped [label="Gemini not probed again", script="{ fidfab-state stage || [ -f .fidfab/run.env ] || fidfab-state restore; }; mkdir -p .fidfab/walls && echo skipped > .fidfab/walls/gemini"]
   // An image older than the workflow knows DeepSeek where this one knows Gemini: its fidfab-walls
   // exits 64 on gemini, and its verdict reads DeepSeek's marker. So gemini_down records Gemini
   // down itself, over the marker a probe that failed after answering left, and the verdict, which
