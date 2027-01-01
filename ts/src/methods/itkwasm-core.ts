@@ -353,11 +353,15 @@ async function downsampleBinShrinkImpl(
 
   // Determine if we should use vector mode for multi-channel images.
   // Only use vector mode for small channel counts (≤ MAX_VECTOR_COMPONENTS)
-  // to avoid itkwasm limitations with VariableLengthVector images.
+  // and floats: on vector images downsampleBinShrink rejects some integer
+  // types and truncates the means of the others.
   const cIndex = image.dims.indexOf("c");
   const hasChannels = cIndex !== -1;
   const numChannels = hasChannels ? image.data.shape[cIndex] : 1;
-  const isVector = hasChannels && numChannels <= MAX_VECTOR_COMPONENTS;
+  const isFloat =
+    image.data.dtype === "float32" || image.data.dtype === "float64";
+  const isVector =
+    hasChannels && isFloat && numChannels <= MAX_VECTOR_COMPONENTS;
 
   // Handle channel dimension by processing each channel independently when not using vector mode
   if (hasChannels && !isVector) {
