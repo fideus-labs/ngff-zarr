@@ -51,12 +51,12 @@ repos:
         exclude: ^(.*package-lock\.json|py/examples/.*\.ipynb)$
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: "v0.11.0.1-1"
+    rev: "v0.12.0.1"
     hooks:
       - id: shellcheck
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix]
@@ -69,7 +69,7 @@ repos:
         exclude: ^AGENTS\.md$
 
   - repo: https://github.com/commitizen-tools/commitizen
-    rev: "v4.20.1"
+    rev: "v4.21.3"
     hooks:
       - id: commitizen
         stages: [commit-msg]
