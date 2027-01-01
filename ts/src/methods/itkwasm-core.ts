@@ -351,9 +351,20 @@ async function downsampleBinShrinkImpl(
     );
   }
 
-  // On vector images downsampleBinShrink rejects int8, int32 and uint32 and
-  // truncates the means of other integers, so channels go one by one.
-  if (image.dims.includes("c")) {
+  // Determine if we should use vector mode for multi-channel images.
+  // Only use vector mode for small channel counts (≤ MAX_VECTOR_COMPONENTS)
+  // and floats: on vector images downsampleBinShrink rejects some integer
+  // types and truncates the means of the others.
+  const cIndex = image.dims.indexOf("c");
+  const hasChannels = cIndex !== -1;
+  const numChannels = hasChannels ? image.data.shape[cIndex] : 1;
+  const isFloat =
+    image.data.dtype === "float32" || image.data.dtype === "float64";
+  const isVector =
+    hasChannels && isFloat && numChannels <= MAX_VECTOR_COMPONENTS;
+
+  // Handle channel dimension by processing each channel independently when not using vector mode
+  if (hasChannels && !isVector) {
     return await downsamplePerSlice(
       "c",
       (...args) => downsampleBinShrinkImpl(fns, ...args),
@@ -366,7 +377,7 @@ async function downsampleBinShrinkImpl(
   }
 
   // Convert to ITK-Wasm format
-  const itkImage = await zarrToItkImage(image.data, image.dims, false);
+  const itkImage = await zarrToItkImage(image.data, image.dims, isVector);
 
   // Prepare shrink factors - only for spatial dimensions in ITK order (reversed)
   const shrinkFactors: number[] = [];

@@ -81,6 +81,7 @@ for (const PixelArray of [
   Int32Array,
   Uint32Array,
   Float32Array,
+  Float64Array,
 ]) {
   test(`bin shrink gives each ${PixelArray.name} channel the values it has alone`, async () => {
     const size = 16;
